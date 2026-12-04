@@ -1,0 +1,25 @@
+- insert:
+    - id: devstudio
+      name: '@devstudio/dsh-coding'
+      config:
+        coding:
+          gateway: 'https://{team}.coding.net/open-api'
+          team: ''
+          authMode: 'token'
+          tokenRef: 'CODING_ACCESS_TOKEN'
+          pageSize: 50
+          maxPages: 10
+          timeoutMs: 15000
+        cache:
+          projectsTtlMs: 600000
+          iterationsTtlMs: 300000
+          issuesTtlMs: 120000
+          detailTtlMs: 60000
+          relationsTtlMs: 300000
+        workspace:
+          root: '.'
+          projectMap: {}
+        agent:
+          readOnly: true
+          stageOrder: ['analyze', 'testcases', 'design', 'verify']
+          maxFileBytes: 1048576

@@ -1,0 +1,27 @@
+{
+  "Response": {
+    "Data": {
+      "TotalCount": 2,
+      "List": [
+        {
+          "Code": 1001,
+          "Type": "REQUIREMENT",
+          "Name": "支持批量导入",
+          "IssueStatusName": "处理中",
+          "IssueStatusType": "PROCESSING",
+          "Priority": "P1",
+          "AssigneeId": 7,
+          "UpdatedAt": 1700000000000
+        },
+        {
+          "Code": 1002,
+          "Type": "DEFECT",
+          "Name": "导入超时",
+          "IssueStatusName": "待处理",
+          "IssueStatusType": "WAIT_PROCESS",
+          "Iteration": { "Code": 8, "Name": "Sprint 1" }
+        }
+      ]
+    }
+  }
+}

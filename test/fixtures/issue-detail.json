@@ -1,0 +1,19 @@
+{
+  "Response": {
+    "Issue": {
+      "Code": 1001,
+      "Type": "REQUIREMENT",
+      "Name": "支持批量导入",
+      "Description": "<p>导入 CSV 时需要校验表头。</p>",
+      "IssueStatusName": "处理中",
+      "Priority": "P1",
+      "Assignee": { "Name": "张三" },
+      "Iteration": { "Code": 8, "Name": "Sprint 1" },
+      "Files": [
+        { "FileId": 501, "Name": "import-spec.pdf", "Type": "PDF", "Size": 2048 },
+        { "FileId": 502, "Name": "mock.csv", "Size": 128 }
+      ],
+      "UpdatedAt": 1700000000000
+    }
+  }
+}

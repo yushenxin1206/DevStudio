@@ -1,0 +1,244 @@
+import type {
+  Attachment,
+  Comment,
+  IssueDetail,
+  IssueRelation,
+  IssueSummary,
+  IssueType,
+  IterationSummary,
+  ProjectSummary,
+} from '../domain.js'
+
+type UnknownRecord = Record<string, unknown>
+
+/** Project list: `Response.Data.ProjectList` (also tolerates `Response.ProjectList`). */
+export function normalizeProjects(payload: unknown): ProjectSummary[] {
+  const list = listFrom(payload, ['ProjectList', 'Projects', 'List'])
+  return list.map((item) => {
+    const record = asRecord(item)
+    return {
+      name: str(record.Name) ?? str(record.name) ?? '',
+      displayName: str(record.DisplayName) ?? str(record.Name) ?? '',
+      icon: str(record.Icon),
+      archived: bool(record.Archived),
+    }
+  }).filter((item) => item.name !== '')
+}
+
+/** Iteration list: `Response.Data.List`; the API identifies iterations by Code. */
+export function normalizeIterations(payload: unknown): IterationSummary[] {
+  const list = listFrom(payload, ['List', 'IterationList', 'Iterations'])
+  return list.map((item) => {
+    const record = asRecord(item)
+    const code = record.Code ?? record.Id ?? ''
+    const rawId = record.Id ?? record.Code ?? code
+    return {
+      id: typeof rawId === 'number' || typeof rawId === 'string' ? rawId : String(rawId),
+      code: String(code),
+      name: str(record.Name) ?? '',
+      status: str(record.Status) ?? 'WAIT_PROCESS',
+      startDate: dateStr(record.StartAt ?? record.StartDate),
+      endDate: dateStr(record.EndAt ?? record.EndDate),
+    }
+  }).filter((item) => item.code !== '')
+}
+
+/** Issue list: `Response.Data.List`. */
+export function normalizeIssues(payload: unknown): IssueSummary[] {
+  const list = listFrom(payload, ['List', 'IssueList', 'Issues'])
+  return list.map(normalizeIssueSummary).filter((item): item is IssueSummary => item !== undefined)
+}
+
+export function normalizeIssueSummary(input: unknown): IssueSummary | undefined {
+  const record = asRecord(input)
+  const code = num(record.Code ?? record.IssueCode ?? record.code)
+  if (code === undefined) return undefined
+  const iteration = asRecord(record.Iteration)
+  const assignee = asRecord(record.Assignee)
+  return {
+    code,
+    type: normalizeIssueType(record.Type ?? record.IssueType) as Exclude<IssueType, 'ALL'>,
+    title: str(record.Name) ?? str(record.Title) ?? `#${code}`,
+    statusName: str(record.IssueStatusName) ?? str(record.StatusName),
+    statusType: str(record.IssueStatusType),
+    priority: str(record.Priority),
+    assigneeName: str(assignee.Name) ?? str(record.AssigneeName),
+    iterationCode: codeText(iteration.Code) ?? codeText(record.IterationCode),
+    updatedAt: num(record.UpdatedAt),
+  }
+}
+
+/** Issue detail: `Response.Issue` (also tolerates `Response.Data`). */
+export function normalizeIssueDetail(payload: unknown): IssueDetail {
+  const record = asRecord(extractIssue(payload))
+  const summary = normalizeIssueSummary(record) ?? {
+    code: num(record.Code) ?? 0,
+    type: 'REQUIREMENT' as const,
+    title: str(record.Name) ?? '',
+  }
+  const iteration = asRecord(record.Iteration)
+  return {
+    ...summary,
+    description: str(record.Description) ?? '',
+    attachments: normalizeAttachments(record.Files),
+    comments: [],
+    relations: [],
+    iterationName: str(iteration.Name),
+  }
+}
+
+/** Comments: `Response.CommentList` (also tolerates `Response.Data.List`). */
+export function normalizeComments(payload: unknown): Comment[] {
+  const list = listFrom(payload, ['CommentList', 'List', 'Comments'])
+  return list.map((item) => {
+    const record = asRecord(item)
+    return {
+      id: String(record.CommentId ?? record.Id ?? ''),
+      author: str(record.CreatorName) ?? str(asRecord(record.Creator).Name) ?? str(record.Author),
+      content: stripHtml(str(record.RawContent) ?? str(record.Content) ?? ''),
+      rawContent: str(record.Content),
+      createdAt: num(record.CreatedAt),
+      parentId: record.ParentId ? String(record.ParentId) : undefined,
+    }
+  })
+}
+
+/** Relations: `Response.Issues` (requirement → related items). */
+export function normalizeRelations(payload: unknown): IssueRelation[] {
+  const list = listFrom(payload, ['Issues', 'IssueList', 'List'])
+  return list.map((item) => {
+    const record = asRecord(item)
+    return {
+      code: num(record.Code) ?? 0,
+      title: str(record.Name) ?? '',
+      type: normalizeIssueType(record.Type ?? record.IssueType),
+      statusName: str(record.IssueStatusName),
+      relation: 'related',
+    }
+  })
+}
+
+/** Attachment URL: `Response.Url`, or a list of pre-signed URLs. */
+export function normalizeAttachmentUrl(payload: unknown): string | undefined {
+  const record = asRecord(payload)
+  return (
+    str(record.Url) ??
+    firstString(record.AttachmentFileUrl) ??
+    firstString(record.DescriptionImageUrl) ??
+    firstString(record.CommentImageUrl)
+  )
+}
+
+export function normalizeAttachmentUrlFrom(payload: unknown, fileId: string): string | undefined {
+  const direct = normalizeAttachmentUrl(payload)
+  if (direct) return direct
+  const record = asRecord(payload)
+  const items = asArray(record.AttachmentFileUrl)
+  for (const item of items) {
+    if (typeof item === 'string') return item
+    const entry = asRecord(item)
+    if (String(entry.FileId ?? '') === fileId) return str(entry.Url) ?? str(entry.DownloadUrl)
+  }
+  return undefined
+}
+
+function normalizeAttachments(input: unknown): Attachment[] {
+  return asArray(input).map((item) => {
+    const record = asRecord(item)
+    return {
+      fileId: String(record.FileId ?? record.Id ?? ''),
+      name: str(record.Name) ?? '',
+      type: record.Type as string | number | undefined,
+      size: num(record.Size),
+      url: str(record.Url),
+    }
+  }).filter((item) => item.fileId !== '')
+}
+
+function extractIssue(payload: unknown): unknown {
+  const root = unwrap(payload)
+  if (root.Issue) return root.Issue
+  const data = asRecord(root.Data)
+  if (data.Issue) return data.Issue
+  return payload
+}
+
+function listFrom(payload: unknown, keys: string[]): unknown[] {
+  const record = unwrap(payload)
+  const data = asRecord(record.Data)
+  for (const key of keys) {
+    if (Array.isArray(record[key])) return record[key] as unknown[]
+    if (Array.isArray(data[key])) return data[key] as unknown[]
+  }
+  if (Array.isArray(payload)) return payload
+  return []
+}
+
+/** Tolerate both the full CODING envelope and its already-unwrapped `Response`. */
+function unwrap(payload: unknown): UnknownRecord {
+  const record = asRecord(payload)
+  const response = asRecord(record.Response)
+  return Object.keys(response).length ? response : record
+}
+
+export function normalizeIssueType(value: unknown): IssueType {
+  const text = String(value ?? '').toUpperCase()
+  if (text === 'DEFECT') return 'DEFECT'
+  if (text === 'MISSION') return 'MISSION'
+  if (text === 'EPIC') return 'EPIC'
+  if (text === 'SUB_TASK' || text === 'SUBTASK') return 'SUB_TASK'
+  if (text === 'ALL') return 'ALL'
+  return 'REQUIREMENT'
+}
+
+function asRecord(value: unknown): UnknownRecord {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as UnknownRecord) : {}
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+function str(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+function num(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value)
+  return undefined
+}
+
+function codeText(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return str(value)
+}
+
+function bool(value: unknown): boolean {
+  return value === true || value === 'true' || value === 1
+}
+
+function dateStr(value: unknown): string | undefined {
+  const n = num(value)
+  if (n !== undefined && n > 0) {
+    const date = new Date(n)
+    if (!Number.isNaN(date.getTime())) return date.toISOString().slice(0, 10)
+  }
+  return str(value)
+}
+
+function firstString(value: unknown): string | undefined {
+  return asArray(value).find((item): item is string => typeof item === 'string')
+}
+
+function stripHtml(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .trim()
+}
