@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import type { ArtifactEntry, RunStage } from '../domain.js'
 
 export interface ArtifactManifest {
@@ -61,8 +61,7 @@ export async function saveArtifact(input: {
     model: input.model ?? 'unknown',
     stages: [...(manifest?.stages ?? []), entry],
   }
-  await mkdir(dirname(join(runDir, 'manifest.json')), { recursive: true })
-  await writeFile(join(runDir, 'manifest.json'), JSON.stringify(nextManifest, null, 2), 'utf8')
+  await writeManifest(runDir, nextManifest)
 
   return { path: relative, version, sha256 }
 }
@@ -70,6 +69,67 @@ export async function saveArtifact(input: {
 export async function readManifest(runDir: string): Promise<ArtifactManifest> {
   const raw = await readFile(join(runDir, 'manifest.json'), 'utf8')
   return JSON.parse(raw) as ArtifactManifest
+}
+
+/** Latest artifact for a stage, optionally pinned to a version. */
+export async function readArtifact(
+  workspaceRoot: string,
+  sessionId: string,
+  stage: RunStage,
+  version?: number,
+): Promise<{ entry: ArtifactEntry; content: string } | undefined> {
+  const root = resolve(workspaceRoot)
+  const runDir = safeJoin(root, '.devstudio', 'runs', sessionId)
+  const manifest = await readManifest(runDir).catch(() => undefined)
+  const entry = latestEntry(manifest, stage, version)
+  if (!entry) return undefined
+  const content = await readFile(safeJoin(root, entry.path), 'utf8')
+  return { entry, content }
+}
+
+/** Mark the latest artifact of a stage approved and persist the manifest. */
+export async function markStageApproved(
+  workspaceRoot: string,
+  sessionId: string,
+  stage: RunStage,
+): Promise<ArtifactEntry | undefined> {
+  const root = resolve(workspaceRoot)
+  const runDir = safeJoin(root, '.devstudio', 'runs', sessionId)
+  const manifest = await readManifest(runDir).catch(() => undefined)
+  const entry = latestEntry(manifest, stage)
+  if (!manifest || !entry) return undefined
+  const approved: ArtifactEntry = { ...entry, approved: true }
+  await writeManifest(runDir, {
+    ...manifest,
+    stages: manifest.stages.map((item) =>
+      item.stage === stage && item.version === entry.version ? approved : item,
+    ),
+  })
+  return approved
+}
+
+/** True when any version of the stage has already been persisted. */
+export async function hasStage(workspaceRoot: string, sessionId: string, stage: RunStage): Promise<boolean> {
+  const runDir = safeJoin(resolve(workspaceRoot), '.devstudio', 'runs', sessionId)
+  const manifest = await readManifest(runDir).catch(() => undefined)
+  return Boolean(manifest?.stages.some((entry) => entry.stage === stage))
+}
+
+function latestEntry(
+  manifest: ArtifactManifest | undefined,
+  stage: RunStage,
+  version?: number,
+): ArtifactEntry | undefined {
+  if (!manifest) return undefined
+  const entries = manifest.stages.filter((entry) => entry.stage === stage)
+  if (!entries.length) return undefined
+  if (version !== undefined) return entries.find((entry) => entry.version === version)
+  return entries.reduce((latest, entry) => (entry.version > latest.version ? entry : latest))
+}
+
+async function writeManifest(runDir: string, manifest: ArtifactManifest): Promise<void> {
+  await mkdir(runDir, { recursive: true })
+  await writeFile(join(runDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8')
 }
 
 function nextVersion(manifest: ArtifactManifest | undefined, stage: RunStage): number {

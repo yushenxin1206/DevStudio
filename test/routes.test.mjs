@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
-import { dispatch, normalizeConfig } from '../lib/index.js'
+import { dispatch, normalizeConfig, saveArtifact } from '../lib/index.js'
 
 const config = normalizeConfig({})
 
@@ -35,6 +38,76 @@ test('health route reports auth state', async () => {
   assert.equal(reply.status, 200)
   assert.equal(reply.body.data.ok, true)
   assert.equal(reply.body.data.auth.configured, true)
+})
+
+test('health route exposes the data mode', async () => {
+  const reply = await dispatch(
+    {},
+    makeService({ mode: 'mock' }),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/health'),
+  )
+  assert.equal(reply.body.data.mode, 'mock')
+})
+
+test('mock attachment preview bypasses the JSON envelope', async () => {
+  const reply = await dispatch(
+    {},
+    makeService({ mode: 'mock', attachmentPreview: (fileId) => (fileId === 'file-1' ? 'log line' : undefined) }),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/mock/attachments/file-1'),
+  )
+  assert.equal(reply.status, 200)
+  assert.equal(reply.raw.contentType, 'text/plain; charset=utf-8')
+  assert.equal(reply.raw.data, 'log line')
+})
+
+test('run artifact route reads the latest version', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'devstudio-route-'))
+  const binding = {
+    sessionId: 'ds-route',
+    workspaceRoot: root,
+    team: '',
+    project: 'demo',
+    issueCode: 1,
+    issueType: 'REQUIREMENT',
+    title: 'demo',
+    lastStage: 'analyze',
+    stageStatus: 'waiting_approval',
+    artifacts: [],
+    updatedAt: Date.now(),
+  }
+  const kvStore = { get: async () => binding, set: async () => {}, delete: async () => {} }
+  try {
+    await saveArtifact({
+      workspaceRoot: root,
+      sessionId: binding.sessionId,
+      project: binding.project,
+      issueCode: binding.issueCode,
+      issueType: binding.issueType,
+      stage: 'analyze',
+      format: 'md',
+      content: '# 分析产物',
+    })
+    const reply = await dispatch(
+      {},
+      makeService({ kvStore }),
+      {},
+      config,
+      logger,
+      makeReq('/devstudio/api/runs/ds-route/artifacts/analyze'),
+    )
+    assert.equal(reply.status, 200)
+    assert.equal(reply.body.data.version, 1)
+    assert.match(reply.body.data.content, /分析产物/)
+    assert.equal(reply.body.data.approved, false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('projects route returns data and meta', async () => {

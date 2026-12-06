@@ -1,4 +1,25 @@
-import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary } from '../domain.js'
+import type {
+  ArtifactEntry,
+  Comment,
+  IssueBinding,
+  IssueDetail,
+  IssueRelation,
+  IssueSummary,
+  IterationSummary,
+  ProjectSummary,
+  RunStage,
+} from '../domain.js'
+
+export interface RunView {
+  binding: IssueBinding
+  manifest: { stages: ArtifactEntry[] }
+}
+
+export interface ArtifactView extends ArtifactEntry {
+  content: string
+}
+
+export type StageAction = 'start' | 'approve' | 'reject' | 'retry'
 
 export class ApiError extends Error {
   readonly code: string
@@ -39,7 +60,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<Envelope<T>
 }
 
 export const api = {
-  health: () => request<{ ok: boolean; version: string; auth: { configured: boolean } }>('/api/health'),
+  health: () =>
+    request<{ ok: boolean; version: string; mode: 'mock' | 'real'; auth: { configured: boolean } }>('/api/health'),
   projects: (refresh = false) => request<ProjectSummary[]>(`/api/projects?refresh=${refresh ? 1 : 0}`),
   iterations: (project: string, refresh = false) =>
     request<IterationSummary[]>(`/api/projects/${encodeURIComponent(project)}/iterations?refresh=${refresh ? 1 : 0}`),
@@ -67,5 +89,13 @@ export const api = {
     request<{ sessionId: string; created: boolean; stage: string }>('/api/runs', {
       method: 'POST',
       body: JSON.stringify({ project, issueCode, stage }),
+    }),
+  run: (sessionId: string) => request<RunView>(`/api/runs/${encodeURIComponent(sessionId)}`),
+  artifact: (sessionId: string, stage: RunStage) =>
+    request<ArtifactView>(`/api/runs/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(stage)}`),
+  stageAction: (sessionId: string, action: StageAction, stage: RunStage, note?: string) =>
+    request<{ binding: IssueBinding }>(`/api/runs/${encodeURIComponent(sessionId)}/stage`, {
+      method: 'POST',
+      body: JSON.stringify({ action, stage, note }),
     }),
 } as const

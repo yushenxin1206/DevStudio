@@ -1,6 +1,8 @@
-import type { Config } from './config.js'
+import type { CodingMode, Config } from './config.js'
 import { resolveGateway } from './config.js'
+import type { CodingApi } from './coding/api.js'
 import { CodingClient } from './coding/client.js'
+import { MockCodingClient } from './coding/mock.js'
 import { TtlCache, type CacheResult } from './coding/cache.js'
 import { CodingError } from './coding/errors.js'
 import {
@@ -27,22 +29,31 @@ import { resolveRoot, shortHash } from './paths.js'
 import type { Context } from './types.js'
 
 export class CodingService {
-  readonly client: CodingClient
+  readonly client: CodingApi
+  readonly mode: CodingMode
+  private readonly mock?: MockCodingClient
   private readonly cache: TtlCache
   private readonly kv: FileKV
 
   constructor(private readonly ctx: Context, private readonly config: Config, private readonly logger: Logger) {
-    this.client = new CodingClient({
-      gateway: resolveGateway(config),
-      authMode: config.coding.authMode,
-      timeoutMs: config.coding.timeoutMs,
-      resolveToken: () => this.resolveToken(),
-    })
+    this.mode = config.coding.mode
+    if (this.mode === 'mock') {
+      this.mock = new MockCodingClient()
+      this.client = this.mock
+    } else {
+      this.client = new CodingClient({
+        gateway: resolveGateway(config),
+        authMode: config.coding.authMode,
+        timeoutMs: config.coding.timeoutMs,
+        resolveToken: () => this.resolveToken(),
+      })
+    }
     this.kv = new FileKV(`${resolveRoot(config.workspace.root)}/.devstudio/cache`)
     this.cache = new TtlCache(this.kv)
   }
 
   async authState(): Promise<{ configured: boolean }> {
+    if (this.mode === 'mock') return { configured: true }
     try {
       const credentials = this.credentials()
       if (!credentials) return { configured: Boolean(await this.resolveToken()) }
@@ -57,7 +68,7 @@ export class CodingService {
 
   async listProjects(team: string, force = false): Promise<CacheResult<ProjectSummary[]>> {
     return this.cache.get(
-      `devstudio.cache.projects:${team}`,
+      `devstudio.cache.projects:${this.mode}:${team}`,
       this.config.cache.projectsTtlMs,
       () => this.fetchProjects(),
       force,
@@ -66,7 +77,7 @@ export class CodingService {
 
   async listIterations(project: string, force = false): Promise<CacheResult<IterationSummary[]>> {
     return this.cache.get(
-      `devstudio.cache.iterations:${project}`,
+      `devstudio.cache.iterations:${this.mode}:${project}`,
       this.config.cache.iterationsTtlMs,
       () => this.fetchIterations(project),
       force,
@@ -74,7 +85,7 @@ export class CodingService {
   }
 
   async listIssues(project: string, query: IssueQuery, force = false): Promise<CacheResult<IssueSummary[]>> {
-    const key = `devstudio.cache.issues:${project}:${query.iteration ?? ''}:${shortHash(JSON.stringify(query))}`
+    const key = `devstudio.cache.issues:${this.mode}:${project}:${query.iteration ?? ''}:${shortHash(JSON.stringify(query))}`
     return this.cache.get(
       key,
       this.config.cache.issuesTtlMs,
@@ -85,7 +96,7 @@ export class CodingService {
 
   async getIssue(project: string, code: number, force = false): Promise<CacheResult<IssueDetail>> {
     return this.cache.get(
-      `devstudio.cache.issue:${project}:${code}`,
+      `devstudio.cache.issue:${this.mode}:${project}:${code}`,
       this.config.cache.detailTtlMs,
       async () => normalizeIssueDetail(await this.client.call('DescribeIssue', {
         ProjectName: project,
@@ -98,7 +109,7 @@ export class CodingService {
 
   async getComments(project: string, code: number, force = false): Promise<CacheResult<Comment[]>> {
     return this.cache.get(
-      `devstudio.cache.comments:${project}:${code}`,
+      `devstudio.cache.comments:${this.mode}:${project}:${code}`,
       this.config.cache.detailTtlMs,
       async () => normalizeComments(await this.client.call('DescribeIssueCommentList', {
         ProjectName: project,
@@ -111,7 +122,7 @@ export class CodingService {
 
   async getRelations(project: string, code: number, force = false): Promise<CacheResult<IssueRelation[]>> {
     return this.cache.get(
-      `devstudio.cache.relations:${project}:${code}`,
+      `devstudio.cache.relations:${this.mode}:${project}:${code}`,
       this.config.cache.relationsTtlMs,
       async () => normalizeRelations(await this.client.call('DescribeRequirementDefectRelation', {
         ProjectName: project,
@@ -134,6 +145,11 @@ export class CodingService {
 
   get kvStore(): FileKV {
     return this.kv
+  }
+
+  /** Mock-only attachment preview; returns undefined in real mode. */
+  attachmentPreview(fileId: string): string | undefined {
+    return this.mock?.attachmentContent(fileId)
   }
 
   dispose(): void {

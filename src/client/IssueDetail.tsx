@@ -16,6 +16,7 @@ export function IssueDetail(props: {
   runSessionId?: string
   onOpenSession: (sessionId: string) => void
   analyzeError?: ApiErrorView
+  mockMode?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
   const [commentLimit, setCommentLimit] = useState(20)
@@ -114,7 +115,7 @@ export function IssueDetail(props: {
       <div style={{ display: 'flex', gap: 8, marginTop: 16, alignItems: 'center' }}>
         {props.runSessionId ? (
           <button type="button" style={styles.button} onClick={() => props.onOpenSession(props.runSessionId!)}>
-            打开会话
+            {props.mockMode ? '查看阶段产物' : '打开会话'}
           </button>
         ) : (
           <button
@@ -126,7 +127,9 @@ export function IssueDetail(props: {
             {props.analyzing ? '创建会话中…' : '让 Agent 分析'}
           </button>
         )}
-        <span style={styles.hint}>将写入 .devstudio/context 并切换到原生 Chat</span>
+        <span style={styles.hint}>
+          {props.mockMode ? '演示数据：产物与审批均在 DevStudio 内完成' : '将写入 .devstudio/context 并切换到原生 Chat'}
+        </span>
       </div>
     </div>
   )

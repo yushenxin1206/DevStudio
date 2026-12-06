@@ -1,8 +1,9 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { IssueDetail } from './IssueDetail.js'
 import { IssueList } from './IssueList.js'
 import { IterationList } from './IterationList.js'
 import { ProjectList } from './ProjectList.js'
+import { RunPanel } from './RunPanel.js'
 import {
   analyze,
   getSnapshot,
@@ -10,7 +11,10 @@ import {
   loadIssues,
   loadIterations,
   loadProjects,
+  loadRun,
+  loadStageArtifact,
   refreshCurrent,
+  runStageAction,
   selectIssue,
   selectIteration,
   selectProject,
@@ -24,6 +28,7 @@ export interface WorkbenchProps {
 
 export function Workbench({ openSession }: WorkbenchProps) {
   const state = useSyncExternalStore(subscribe, getSnapshot)
+  const [tab, setTab] = useState<'detail' | 'run'>('detail')
 
   useEffect(() => {
     void hydrate()
@@ -31,7 +36,10 @@ export function Workbench({ openSession }: WorkbenchProps) {
 
   const onAnalyze = async () => {
     const sessionId = await analyze()
-    if (sessionId) openSession(sessionId)
+    if (!sessionId) return
+    setTab('run')
+    // A mock session has no native chat counterpart; keep the demo in-panel.
+    if (state.health?.mode === 'real') openSession(sessionId)
   }
 
   return (
@@ -40,9 +48,11 @@ export function Workbench({ openSession }: WorkbenchProps) {
         <span style={styles.title}>DevStudio</span>
         <span style={styles.hint}>
           {state.health
-            ? state.health.configured
-              ? `CODING 已配置 · v${state.health.version}`
-              : '未配置 CODING 令牌（设置 → 凭据）'
+            ? state.health.mode === 'mock'
+              ? `演示数据 · v${state.health.version}`
+              : state.health.configured
+                ? `CODING 已配置 · v${state.health.version}`
+                : '未配置 CODING 令牌（设置 → 凭据）'
             : '连接中…'}
         </span>
         <span style={styles.spacer} />
@@ -56,7 +66,10 @@ export function Workbench({ openSession }: WorkbenchProps) {
           <ProjectList
             items={state.projects}
             selected={state.project}
-            onSelect={(name) => void selectProject(name)}
+            onSelect={(name) => {
+              setTab('detail')
+              void selectProject(name)
+            }}
             loading={state.loading.projects}
             error={state.errors.projects}
             meta={state.meta.projects}
@@ -68,7 +81,10 @@ export function Workbench({ openSession }: WorkbenchProps) {
           <IterationList
             items={state.iterations}
             selected={state.iteration}
-            onSelect={(code) => void selectIteration(code)}
+            onSelect={(code) => {
+              setTab('detail')
+              void selectIteration(code)
+            }}
             loading={state.loading.iterations}
             error={state.errors.iterations}
             meta={state.meta.iterations}
@@ -80,7 +96,10 @@ export function Workbench({ openSession }: WorkbenchProps) {
           <IssueList
             items={state.issues}
             selected={state.issueCode}
-            onSelect={(code) => void selectIssue(code)}
+            onSelect={(code) => {
+              setTab('detail')
+              void selectIssue(code)
+            }}
             loading={state.loading.issues}
             error={state.errors.issues}
             meta={state.meta.issues}
@@ -89,19 +108,67 @@ export function Workbench({ openSession }: WorkbenchProps) {
         </section>
 
         <section style={styles.detailColumn} aria-label="详情">
-          <IssueDetail
-            project={state.project}
-            detail={state.detail}
-            comments={state.comments}
-            relations={state.relations}
-            loading={state.loading.detail}
-            error={state.errors.detail}
-            analyzeError={state.errors.analyze}
-            analyzing={state.analyzing}
-            runSessionId={state.runSessionId}
-            onAnalyze={() => void onAnalyze()}
-            onOpenSession={openSession}
-          />
+          <div style={styles.tabBar} role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'detail'}
+              style={{ ...styles.tab, ...(tab === 'detail' ? styles.tabActive : {}) }}
+              onClick={() => setTab('detail')}
+            >
+              事项详情
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'run'}
+              style={{ ...styles.tab, ...(tab === 'run' ? styles.tabActive : {}) }}
+              onClick={() => setTab('run')}
+            >
+              Agent 产物
+              {state.runSessionId ? <span style={styles.tabBadge}>{state.run?.manifest.stages.length ?? 0}</span> : null}
+            </button>
+            <span style={styles.spacer} />
+            {tab === 'run' && state.runSessionId ? (
+              <span style={styles.hint}>{state.health?.mode === 'mock' ? '演示 Agent · 可审批' : '真实 Agent'}</span>
+            ) : null}
+          </div>
+
+          {tab === 'detail' ? (
+            <IssueDetail
+              project={state.project}
+              detail={state.detail}
+              comments={state.comments}
+              relations={state.relations}
+              loading={state.loading.detail}
+              error={state.errors.detail}
+              analyzeError={state.errors.analyze}
+              analyzing={state.analyzing}
+              runSessionId={state.runSessionId}
+              onAnalyze={() => void onAnalyze()}
+              onOpenSession={(sessionId) => {
+                if (state.health?.mode === 'mock') setTab('run')
+                else openSession(sessionId)
+              }}
+              mockMode={state.health?.mode === 'mock'}
+            />
+          ) : state.runSessionId ? (
+            <RunPanel
+              run={state.run}
+              artifact={state.artifact}
+              loading={state.loading.run}
+              error={state.errors.run}
+              busy={state.runBusy}
+              notice={state.runNotice}
+              canOpenSession={state.health?.mode === 'real'}
+              onAction={(action, stage, note) => void runStageAction(action, stage, note)}
+              onSelectStage={(stage) => void loadStageArtifact(stage)}
+              onRefresh={() => void loadRun()}
+              onOpenSession={() => openSession(state.runSessionId!)}
+            />
+          ) : (
+            <div style={styles.empty}>选择事项并点击“让 Agent 分析”，这里会显示阶段产物与审批按钮。</div>
+          )}
         </section>
       </div>
     </div>

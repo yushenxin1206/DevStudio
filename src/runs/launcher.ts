@@ -6,6 +6,7 @@ import { resolveRoot } from '../paths.js'
 import type { Agent, AgentHandle, Context, UserMessage } from '../types.js'
 import { getBinding, putBinding } from './bindings.js'
 import { contextPackPath, writeContextPack } from './context-pack.js'
+import { shouldFallbackToMock, startMockStage, useMockAgent } from './mock-agent.js'
 import type { CodingService } from '../service.js'
 
 /** Locally constructed user message (no runtime `@deepseek-ai/*` import). */
@@ -105,23 +106,15 @@ export async function ensureIssueSession(
 ): Promise<{ sessionId: string; created: boolean }> {
   const existing = await getBinding(service.kvStore, config.coding.team, input.project, input.issueCode)
   if (existing) {
+    if (useMockAgent(config)) {
+      await startMockStage(service, existing, existing.lastStage ?? input.stage, config)
+    }
     return { sessionId: existing.sessionId, created: false }
   }
 
   const detail = (await service.getIssue(input.project, input.issueCode)).value
   const workspaceRoot = resolveWorkspaceRoot(config, input.project)
   const sessionId = `ds-${randomUUID()}`
-  const handle = await ctx.agents.create({
-    sessionId,
-    meta: { cwd: workspaceRoot },
-  })
-  runtime.track(sessionId, handle)
-
-  const contextPath = await writeContextPack(workspaceRoot, input.project, detail, {
-    team: config.coding.team,
-    project: input.project,
-  })
-
   const binding: IssueBinding = {
     sessionId,
     workspaceRoot,
@@ -135,6 +128,33 @@ export async function ensureIssueSession(
     artifacts: [],
     updatedAt: Date.now(),
   }
+
+  const contextPath = await writeContextPack(workspaceRoot, input.project, detail, {
+    team: config.coding.team,
+    project: input.project,
+  })
+
+  if (useMockAgent(config)) {
+    await putBinding(service.kvStore, binding)
+    await startMockStage(service, binding, input.stage, config)
+    return { sessionId, created: true }
+  }
+
+  let handle: AgentHandle
+  try {
+    handle = await ctx.agents.create({
+      sessionId,
+      meta: { cwd: workspaceRoot },
+    })
+  } catch (error) {
+    if (!shouldFallbackToMock(config)) throw error
+    // No model/agent in this deployment: keep the demo flow usable.
+    await putBinding(service.kvStore, binding)
+    await startMockStage(service, binding, input.stage, config)
+    return { sessionId, created: true }
+  }
+
+  runtime.track(sessionId, handle)
   await putBinding(service.kvStore, binding)
 
   handle.agent.followup(

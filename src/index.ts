@@ -43,6 +43,10 @@ function redactGateway(gateway: string): string {
 
 // Testable seams (also handy for other plugins that want the same adapters).
 export { normalizeConfig } from './config.js'
+export { MockCodingClient, mockAttachmentContent } from './coding/mock.js'
+export { applyMockStageAction, renderMockArtifact, useMockAgent } from './runs/mock-agent.js'
+export { readArtifact, readManifest, saveArtifact } from './runs/artifacts.js'
+export { getBindingBySession, putBinding } from './runs/bindings.js'
 export { normalizeComments, normalizeIssueDetail, normalizeIssues, normalizeIterations, normalizeProjects, normalizeRelations } from './coding/normalize.js'
 export { TtlCache } from './coding/cache.js'
 export { CodingError, mapEnvelopeError, mapUpstreamStatus, toErrorPayload } from './coding/errors.js'

@@ -3,6 +3,8 @@
       name: '@devstudio/dsh-coding'
       config:
         coding:
+          # mock: 使用内置演示数据，无需令牌；real: 走真实 CODING 网关
+          mode: 'mock'
           gateway: 'https://{team}.coding.net/open-api'
           team: ''
           authMode: 'token'
@@ -20,6 +22,8 @@
           root: '.'
           projectMap: {}
         agent:
+          # auto: 真实模式下优先真实 Agent，失败时回退演示 Agent
+          mode: 'auto'
           readOnly: true
           stageOrder: ['analyze', 'testcases', 'design', 'verify']
           maxFileBytes: 1048576

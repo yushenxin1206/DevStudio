@@ -4,8 +4,9 @@ import type { IssueQuery, IssueType, RunStage } from './domain.js'
 import { CodingError, toErrorPayload } from './coding/errors.js'
 import type { Logger } from './logging.js'
 import { getBindingBySession, updateBinding } from './runs/bindings.js'
-import { readManifest } from './runs/artifacts.js'
+import { readArtifact, readManifest } from './runs/artifacts.js'
 import { advanceStage, ensureIssueSession, type SessionRuntime } from './runs/launcher.js'
+import { applyMockStageAction, useMockAgent, type StageAction } from './runs/mock-agent.js'
 import type { CodingService } from './service.js'
 import type { Context } from './types.js'
 import { join } from 'node:path'
@@ -15,7 +16,9 @@ const MAX_BODY_BYTES = 1_048_576
 
 interface Reply {
   status: number
-  body: unknown
+  body?: unknown
+  /** Binary/text payloads (mock attachment preview) bypass the JSON envelope. */
+  raw?: { contentType: string; data: string }
 }
 
 /** Register every `/devstudio/api/*` route on the DSH web server. */
@@ -32,6 +35,14 @@ export function registerRoutes(
       path: '/devstudio',
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         const reply = await dispatch(ctx, service, runtime, config, logger, req)
+        if (reply.raw) {
+          res.writeHead(reply.status, {
+            'content-type': reply.raw.contentType,
+            'cache-control': 'no-store',
+          })
+          res.end(reply.raw.data)
+          return
+        }
         res.writeHead(reply.status, {
           'content-type': 'application/json; charset=utf-8',
           'cache-control': 'no-store',
@@ -69,7 +80,19 @@ export async function dispatch(
 
   try {
     if (method === 'GET' && path === '/api/health') {
-      return ok({ ok: true, version: config.version, auth: await service.authState() })
+      return ok({ ok: true, version: config.version, mode: service.mode, auth: await service.authState() })
+    }
+
+    if (
+      method === 'GET' &&
+      segments[0] === 'api' &&
+      segments[1] === 'mock' &&
+      segments[2] === 'attachments' &&
+      segments[3]
+    ) {
+      const content = service.attachmentPreview(segments[3])
+      if (content === undefined) throw new CodingError('NOT_FOUND', '演示附件不存在')
+      return { status: 200, raw: { contentType: 'text/plain; charset=utf-8', data: content } }
     }
 
     if (method === 'GET' && segments[0] === 'api' && segments[1] === 'projects' && segments.length === 2) {
@@ -143,6 +166,30 @@ export async function dispatch(
         return ok({ binding, manifest: manifest ?? { stages: [] } })
       }
 
+      if (segments.length === 5 && segments[3] === 'artifacts' && method === 'GET') {
+        const stage = segments[4]
+        if (!STAGES.includes(stage as RunStage)) {
+          throw new CodingError('INVALID_ARGUMENT', '阶段无效')
+        }
+        const artifact = await readArtifact(
+          binding.workspaceRoot,
+          sessionId,
+          stage as RunStage,
+          numberParam(url.searchParams.get('version')),
+        )
+        if (!artifact) throw new CodingError('NOT_FOUND', '阶段产物不存在')
+        return ok({
+          stage,
+          version: artifact.entry.version,
+          format: artifact.entry.format,
+          path: artifact.entry.path,
+          sha256: artifact.entry.sha256,
+          approved: artifact.entry.approved,
+          createdAt: artifact.entry.createdAt,
+          content: artifact.content,
+        })
+      }
+
       if (segments.length === 4 && segments[3] === 'stage' && method === 'POST') {
         const body = await readJson(req)
         const action = String(body.action ?? '')
@@ -150,13 +197,27 @@ export async function dispatch(
           throw new CodingError('INVALID_ARGUMENT', 'action 无效')
         }
         const stage = STAGES.includes(body.stage as RunStage) ? (body.stage as RunStage) : binding.lastStage ?? 'analyze'
+        const note = typeof body.note === 'string' ? body.note : undefined
+
+        if (useMockAgent(config)) {
+          const updated = await applyMockStageAction(
+            service,
+            binding,
+            action as StageAction,
+            stage,
+            config,
+            note,
+          )
+          return ok({ binding: updated })
+        }
+
         const delivered = await advanceStage(
           ctx,
           runtime,
           binding,
           action as 'start' | 'approve' | 'reject' | 'retry',
           stage,
-          typeof body.note === 'string' ? body.note : undefined,
+          note,
         )
         if (!delivered) throw new CodingError('DSH_UNAVAILABLE', '会话当前不可用')
         const status =

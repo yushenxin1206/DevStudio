@@ -1,7 +1,7 @@
-import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary } from '../domain.js'
-import { ApiError, api } from './api.js'
+import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary, RunStage } from '../domain.js'
+import { ApiError, api, type ArtifactView, type RunView, type StageAction } from './api.js'
 
-export type Scope = 'projects' | 'iterations' | 'issues' | 'detail' | 'analyze' | 'health'
+export type Scope = 'projects' | 'iterations' | 'issues' | 'detail' | 'analyze' | 'health' | 'run'
 
 export interface ApiErrorView {
   scope: Scope
@@ -10,7 +10,7 @@ export interface ApiErrorView {
 }
 
 export interface ViewState {
-  health?: { configured: boolean; version: string }
+  health?: { configured: boolean; version: string; mode: 'mock' | 'real' }
   projects: ProjectSummary[]
   project?: string
   iterations: IterationSummary[]
@@ -24,6 +24,10 @@ export interface ViewState {
   errors: Partial<Record<Scope, ApiErrorView>>
   meta: Partial<Record<Scope, { stale: boolean; fetchedAt: number }>>
   runSessionId?: string
+  run?: RunView
+  artifact?: ArtifactView
+  runBusy: boolean
+  runNotice?: string
   analyzing: boolean
 }
 
@@ -38,6 +42,7 @@ const initial: ViewState = {
   loading: {},
   errors: {},
   meta: {},
+  runBusy: false,
   analyzing: false,
 }
 
@@ -89,7 +94,9 @@ function setMeta(scope: Scope, meta: { stale?: boolean; fetchedAt?: number } | u
 export async function hydrate(): Promise<void> {
   try {
     const health = await api.health()
-    set({ health: { configured: health.data.auth.configured, version: health.data.version } })
+    set({
+      health: { configured: health.data.auth.configured, version: health.data.version, mode: health.data.mode },
+    })
   } catch (error) {
     setError('health', error)
   }
@@ -110,7 +117,9 @@ export async function loadProjects(refresh: boolean): Promise<void> {
   clearError('projects')
   try {
     const result = await api.projects(refresh)
-    const project = state.projects.some((item) => item.name === state.project) ? state.project : undefined
+    const project = result.data.some((item) => item.name === state.project)
+      ? state.project
+      : result.data[0]?.name
     set({ projects: result.data, project })
     persistSelection()
     setMeta('projects', result.meta)
@@ -126,7 +135,10 @@ export async function loadIterations(project: string, refresh: boolean): Promise
   clearError('iterations')
   try {
     const result = await api.iterations(project, refresh)
-    const iteration = state.iterations.some((item) => item.code === state.iteration) ? state.iteration : undefined
+    const current = state.project === project ? state.iteration : undefined
+    const iteration = result.data.some((item) => item.code === current)
+      ? current
+      : result.data[0]?.code
     set({ iterations: result.data, iteration })
     persistSelection()
     setMeta('iterations', result.meta)
@@ -189,7 +201,16 @@ export async function selectIteration(iteration: string | undefined): Promise<vo
 }
 
 export async function selectIssue(code: number): Promise<void> {
-  set({ issueCode: code, detail: undefined, comments: [], relations: [], runSessionId: undefined })
+  set({
+    issueCode: code,
+    detail: undefined,
+    comments: [],
+    relations: [],
+    runSessionId: undefined,
+    run: undefined,
+    artifact: undefined,
+    runNotice: undefined,
+  })
   persistSelection()
   if (state.project) await loadDetail(state.project, code)
 }
@@ -208,6 +229,7 @@ export async function analyze(): Promise<string | undefined> {
   try {
     const result = await api.startRun(state.project, state.issueCode)
     set({ runSessionId: result.data.sessionId })
+    await loadRun(result.data.sessionId)
     return result.data.sessionId
   } catch (error) {
     setError('analyze', error)
@@ -215,6 +237,69 @@ export async function analyze(): Promise<string | undefined> {
   } finally {
     set({ analyzing: false })
   }
+}
+
+/** Reload binding + manifest and the latest artifact for the active stage. */
+export async function loadRun(sessionId = state.runSessionId): Promise<void> {
+  if (!sessionId) return
+  setLoading('run', true)
+  clearError('run')
+  try {
+    const result = await api.run(sessionId)
+    set({ run: result.data })
+    const stage = result.data.binding.lastStage
+    if (stage) {
+      const artifact = await api.artifact(sessionId, stage).catch(() => undefined)
+      set({ artifact: artifact?.data })
+    } else {
+      set({ artifact: undefined })
+    }
+  } catch (error) {
+    setError('run', error)
+  } finally {
+    setLoading('run', false)
+  }
+}
+
+export async function loadStageArtifact(stage: RunStage): Promise<void> {
+  const sessionId = state.runSessionId ?? state.run?.binding.sessionId
+  if (!sessionId) return
+  clearError('run')
+  try {
+    const artifact = await api.artifact(sessionId, stage)
+    set({ artifact: artifact.data })
+  } catch (error) {
+    setError('run', error)
+  }
+}
+
+export async function runStageAction(action: StageAction, stage: RunStage, note?: string): Promise<void> {
+  const sessionId = state.runSessionId ?? state.run?.binding.sessionId
+  if (!sessionId) return
+  set({ runBusy: true, runNotice: undefined })
+  clearError('run')
+  try {
+    const result = await api.stageAction(sessionId, action, stage, note?.trim() || undefined)
+    set({
+      runSessionId: sessionId,
+      run: state.run ? { ...state.run, binding: result.data.binding } : state.run,
+    })
+    await loadRun(sessionId)
+    set({ runNotice: actionNotice(action, state.run?.binding.stageStatus) })
+  } catch (error) {
+    setError('run', error)
+  } finally {
+    set({ runBusy: false })
+  }
+}
+
+function actionNotice(action: StageAction, status: string | undefined): string {
+  if (action === 'approve') {
+    return status === 'approved' ? '全部阶段已通过。' : '已通过，进入下一阶段并生成产物。'
+  }
+  if (action === 'reject') return '已打回，同阶段生成了新版本产物。'
+  if (action === 'retry') return '已重试当前阶段，生成了新版本产物。'
+  return '阶段已启动。'
 }
 
 function persistSelection(): void {

@@ -76,3 +76,43 @@ Node：v26.0.0
 2. 配置模型后验证 `agents.create` + `followup`，以及 `openSession` 后原生 Chat 的可见性。
 3. 用真实响应校准 `ITERATION` 条件、评论分页与附件 URL 字段。
 4. M2 的产物面板（会话打开后 Markdown 渲染）与 M3 的审批状态机端到端测试。
+
+## 演示数据与审批闭环（2026-12-06）
+
+当前环境没有真实 CODING 令牌与模型，因此默认走完整 Mock 链路，保证开箱即用；
+真实链路保留在同一个 `CodingApi` 边界后面，切换只改配置。
+
+| 开关 | 默认 | 说明 |
+|---|---|---|
+| `coding.mode` | `mock` | `mock` 使用内置确定性数据；`real` 走真实网关（需 `coding.tokenRef`） |
+| `agent.mode` | `auto` | `mock` 固定演示 Agent；`real` 固定真实 Agent；`auto` 在 Mock CODING 下用演示 Agent，真实模式下创建失败则回退演示 Agent |
+
+Mock 覆盖：
+
+- 项目、迭代、事项列表（按迭代/类型/状态/关键字过滤与分页）
+- 事项详情、附件元数据、评论（HTML 清洗）、需求关联缺陷
+- 附件 URL 与 `/devstudio/api/mock/attachments/<fileId>` 纯文本预览
+- 缓存 key 带模式前缀，避免 Mock/真实数据互相污染
+
+审批闭环：
+
+- `POST /api/runs`：Mock 模式直接生成 analyze 产物，状态为 `waiting_approval`
+- `GET /api/runs/:sessionId`：绑定 + manifest
+- `GET /api/runs/:sessionId/artifacts/:stage`：读取指定阶段最新版本内容
+- `POST /api/runs/:sessionId/stage`：`start` / `approve` / `reject` / `retry`
+- 通过后自动推进到下一阶段并生成产物；打回/重试生成新版本并保留历史
+- 客户端新增“Agent 产物”页签：阶段时间线、Markdown 原文、审批按钮与打回意见
+
+验证结果：
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| Mock 浏览链路 | 通过 | `test/mock.test.mjs` 覆盖 projects→iterations→issues→detail→comments→relations→attachment |
+| Mock 阶段推进 | 通过 | start→approve→reject(v2)→approve→…→approved，manifest 共 4 个已批版本 |
+| 插件级开箱流程 | 通过 | `test/e2e.test.mjs` 以 DSH 同款 `apply + webServer` 走通全链路，无需令牌/模型 |
+| 路由 | 通过 | 新增 health.mode、Mock 附件 raw 响应、产物读取路由测试 |
+| DSH 运行时 | 通过 | `dsh@0.2.2-rc.5` 加载 `[devstudio] plugin loaded v0.1.0`，health 返回 `mode=mock` |
+| 浏览器演示 | 通过 | 侧边栏 DevStudio → 3 个项目/2 个迭代/事项 #101 → 分析 → 产物页签 → 通过后时间线推进 |
+| 构建/类型/测试 | 通过 | `npm run check`：29 项测试全部通过 |
+
+尚未验证：真实 CODING 响应、真实模型下的 Agent 产物。

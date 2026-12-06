@@ -1,8 +1,15 @@
 import type { RunStage } from './domain.js'
 
 export type AuthMode = 'token' | 'oauth'
+export type CodingMode = 'mock' | 'real'
+export type AgentMode = 'auto' | 'mock' | 'real'
 
 export interface CodingConfig {
+  /**
+   * `mock` serves deterministic fixtures so the workbench is fully usable
+   * without a token. Switch to `real` only after `coding.tokenRef` is set.
+   */
+  mode: CodingMode
   gateway: string
   team: string
   authMode: AuthMode
@@ -26,6 +33,11 @@ export interface WorkspaceConfig {
 }
 
 export interface AgentConfig {
+  /**
+   * `auto` uses the mock stage runner when CODING itself is mocked, and falls
+   * back to it if a real agent cannot be created.
+   */
+  mode: AgentMode
   readOnly: boolean
   stageOrder: RunStage[]
   maxFileBytes: number
@@ -51,6 +63,7 @@ export function normalizeConfig(raw: unknown): Config {
   return {
     version: typeof input.version === 'string' ? input.version : '0.1.0',
     coding: {
+      mode: coding.mode === 'real' ? 'real' : 'mock',
       gateway: stringOr(coding.gateway, 'https://{team}.coding.net/open-api'),
       team: stringOr(coding.team, ''),
       authMode: coding.authMode === 'oauth' ? 'oauth' : 'token',
@@ -71,6 +84,7 @@ export function normalizeConfig(raw: unknown): Config {
       projectMap: isRecord(workspace.projectMap) ? workspace.projectMap : {},
     },
     agent: {
+      mode: agent.mode === 'mock' || agent.mode === 'real' ? agent.mode : 'auto',
       readOnly: agent.readOnly !== false,
       stageOrder: Array.isArray(agent.stageOrder)
         ? agent.stageOrder.filter((stage: unknown): stage is RunStage => DEFAULT_STAGE_ORDER.includes(stage as RunStage))
