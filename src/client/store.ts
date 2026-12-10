@@ -1,7 +1,35 @@
-import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary, RunStage } from '../domain.js'
-import { ApiError, api, type ArtifactView, type RunView, type StageAction } from './api.js'
+import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary } from '../domain.js'
+import { ApiError, api } from './api.js'
 
-export type Scope = 'projects' | 'iterations' | 'issues' | 'detail' | 'analyze' | 'health' | 'run'
+export type Scope = 'projects' | 'iterations' | 'issues' | 'detail' | 'open' | 'health'
+export type ColumnKey = 'scope' | 'issues'
+
+export interface ColumnLayout {
+  collapsed: Record<ColumnKey, boolean>
+}
+
+export interface IssueFilters {
+  keyword: string
+  type: string
+  status: string
+  assignee: string
+  priority: string
+}
+
+export interface FilterOption {
+  value: string
+  label: string
+}
+
+const COLUMN_KEYS: ColumnKey[] = ['scope', 'issues']
+
+export const EMPTY_FILTERS: IssueFilters = {
+  keyword: '',
+  type: 'ALL',
+  status: '',
+  assignee: '',
+  priority: '',
+}
 
 export interface ApiErrorView {
   scope: Scope
@@ -11,11 +39,15 @@ export interface ApiErrorView {
 
 export interface ViewState {
   health?: { configured: boolean; version: string; mode: 'mock' | 'real' }
+  layout: ColumnLayout
+  filters: IssueFilters
   projects: ProjectSummary[]
   project?: string
   iterations: IterationSummary[]
   iteration?: string
   issues: IssueSummary[]
+  statusOptions: string[]
+  assigneeOptions: FilterOption[]
   issueCode?: number
   detail?: IssueDetail
   comments: Comment[]
@@ -23,31 +55,35 @@ export interface ViewState {
   loading: Partial<Record<Scope, boolean>>
   errors: Partial<Record<Scope, ApiErrorView>>
   meta: Partial<Record<Scope, { stale: boolean; fetchedAt: number }>>
-  runSessionId?: string
-  run?: RunView
-  artifact?: ArtifactView
-  runBusy: boolean
-  runNotice?: string
-  analyzing: boolean
+  opening: boolean
 }
 
 const SELECTION_KEY = 'devstudio.selection.v1'
+const LAYOUT_KEY = 'devstudio.layout.v2'
 
 const initial: ViewState = {
+  layout: { collapsed: { scope: false, issues: false } },
+  filters: { ...EMPTY_FILTERS },
   projects: [],
   iterations: [],
   issues: [],
+  statusOptions: [],
+  assigneeOptions: [],
   comments: [],
   relations: [],
   loading: {},
   errors: {},
   meta: {},
-  runBusy: false,
-  analyzing: false,
+  opening: false,
 }
 
-let state: ViewState = { ...initial, ...restoreSelection() }
+let state: ViewState = { ...initial, ...restoreSelection(), ...restoreLayout() }
 const listeners = new Set<() => void>()
+
+let issueSeq = 0
+let detailSeq = 0
+let filterTimer: ReturnType<typeof setTimeout> | undefined
+let optionsScope = ''
 
 export function subscribe(listener: () => void): () => void {
   listeners.add(listener)
@@ -107,9 +143,6 @@ export async function hydrate(): Promise<void> {
   if (state.project && state.iteration) {
     await loadIssues(state.project, state.iteration, false)
   }
-  if (state.project && state.issueCode) {
-    await loadDetail(state.project, state.issueCode)
-  }
 }
 
 export async function loadProjects(refresh: boolean): Promise<void> {
@@ -138,7 +171,7 @@ export async function loadIterations(project: string, refresh: boolean): Promise
     const current = state.project === project ? state.iteration : undefined
     const iteration = result.data.some((item) => item.code === current)
       ? current
-      : result.data[0]?.code
+      : pickDefaultIteration(result.data)?.code
     set({ iterations: result.data, iteration })
     persistSelection()
     setMeta('iterations', result.meta)
@@ -149,23 +182,68 @@ export async function loadIterations(project: string, refresh: boolean): Promise
   }
 }
 
-export async function loadIssues(project: string, iteration: string | undefined, refresh: boolean): Promise<void> {
+export async function loadIssues(
+  project: string,
+  iteration: string | undefined,
+  refresh: boolean,
+  filters: IssueFilters = state.filters,
+): Promise<void> {
+  const seq = ++issueSeq
   setLoading('issues', true)
   clearError('issues')
+  const scopeKey = `${project}::${iteration ?? ''}`
   try {
-    const result = await api.issues(project, iteration ? { iteration } : {}, refresh)
-    const issueCode = result.data.some((item) => item.code === state.issueCode) ? state.issueCode : undefined
-    set({ issues: result.data, issueCode })
+    const result = await api.issues(
+      project,
+      {
+        iteration,
+        type: filters.type !== 'ALL' ? filters.type : undefined,
+        status: filters.status || undefined,
+        assignee: filters.assignee || undefined,
+        priority: filters.priority || undefined,
+        keyword: filters.keyword.trim() || undefined,
+      },
+      refresh,
+    )
+    if (seq !== issueSeq) return
+
+    const resetOptions = scopeKey !== optionsScope
+    optionsScope = scopeKey
+    const statuses = unique(
+      result.data.map((issue) => issue.statusName).filter((value): value is string => Boolean(value)),
+    )
+    const assignees = assigneeOptionsFrom(result.data)
+    const currentCode = state.issueCode
+    const issueCode = result.data.some((item) => item.code === currentCode)
+      ? currentCode
+      : result.data[0]?.code
+    const selectionChanged = issueCode !== currentCode
+
+    set({
+      issues: result.data,
+      issueCode,
+      statusOptions: resetOptions ? statuses : unique([...state.statusOptions, ...statuses]),
+      assigneeOptions: resetOptions
+        ? assignees
+        : mergeOptions(state.assigneeOptions, assignees),
+      ...(issueCode === undefined || selectionChanged
+        ? { detail: undefined, comments: [], relations: [] }
+        : {}),
+    })
     persistSelection()
     setMeta('issues', result.meta)
+    if (issueCode !== undefined && (selectionChanged || !state.detail)) {
+      void loadDetail(project, issueCode)
+    }
   } catch (error) {
-    setError('issues', error)
+    if (seq === issueSeq) setError('issues', error)
   } finally {
-    setLoading('issues', false)
+    if (seq === issueSeq) setLoading('issues', false)
   }
 }
 
 export async function loadDetail(project: string, code: number): Promise<void> {
+  const seq = ++detailSeq
   setLoading('detail', true)
   clearError('detail')
   try {
@@ -174,6 +252,7 @@ export async function loadDetail(project: string, code: number): Promise<void> {
       api.comments(project, code).catch(() => undefined),
       api.relations(project, code).catch(() => undefined),
     ])
+    if (seq !== detailSeq) return
     set({
       detail: detail.data,
       comments: comments?.data ?? [],
@@ -181,38 +260,63 @@ export async function loadDetail(project: string, code: number): Promise<void> {
     })
     setMeta('detail', detail.meta)
   } catch (error) {
-    setError('detail', error)
+    if (seq === detailSeq) setError('detail', error)
   } finally {
-    setLoading('detail', false)
+    if (seq === detailSeq) setLoading('detail', false)
   }
 }
 
 export async function selectProject(project: string): Promise<void> {
   if (state.project === project) return
-  set({ project, iterations: [], iteration: undefined, issues: [], issueCode: undefined, detail: undefined, comments: [], relations: [] })
+  invalidateIssueLoad()
+  detailSeq += 1
+  optionsScope = ''
+  set({
+    project,
+    iterations: [],
+    iteration: undefined,
+    issues: [],
+    issueCode: undefined,
+    detail: undefined,
+    comments: [],
+    relations: [],
+    filters: { ...EMPTY_FILTERS },
+    statusOptions: [],
+    assigneeOptions: [],
+  })
   persistSelection()
   await loadIterations(project, false)
+  if (state.iteration) await loadIssues(project, state.iteration, false)
 }
 
 export async function selectIteration(iteration: string | undefined): Promise<void> {
+  if (state.iteration === iteration) return
+  invalidateIssueLoad()
+  detailSeq += 1
   set({ iteration, issues: [], issueCode: undefined, detail: undefined, comments: [], relations: [] })
   persistSelection()
   if (state.project) await loadIssues(state.project, iteration, false)
 }
 
 export async function selectIssue(code: number): Promise<void> {
-  set({
-    issueCode: code,
-    detail: undefined,
-    comments: [],
-    relations: [],
-    runSessionId: undefined,
-    run: undefined,
-    artifact: undefined,
-    runNotice: undefined,
-  })
+  set({ issueCode: code, detail: undefined, comments: [], relations: [] })
+  clearError('open')
   persistSelection()
   if (state.project) await loadDetail(state.project, code)
+}
+
+export function updateIssueFilter<K extends keyof IssueFilters>(
+  key: K,
+  value: IssueFilters[K],
+  immediate = false,
+): void {
+  set({ filters: { ...state.filters, [key]: value } })
+  scheduleIssueLoad(immediate)
+}
+
+export function clearIssueFilters(): void {
+  set({ filters: { ...EMPTY_FILTERS } })
+  scheduleIssueLoad(true)
 }
 
 export async function refreshCurrent(): Promise<void> {
@@ -222,84 +326,128 @@ export async function refreshCurrent(): Promise<void> {
   if (state.project && state.issueCode) await loadDetail(state.project, state.issueCode)
 }
 
-export async function analyze(): Promise<string | undefined> {
+/**
+ * Create or reuse the issue's single conversation. Returns the session id so
+ * the panel can hand off to DSH's native chat.
+ */
+export async function openConversation(): Promise<string | undefined> {
   if (!state.project || !state.issueCode) return undefined
-  set({ analyzing: true })
-  clearError('analyze')
+  set({ opening: true })
+  clearError('open')
   try {
-    const result = await api.startRun(state.project, state.issueCode)
-    set({ runSessionId: result.data.sessionId })
-    await loadRun(result.data.sessionId)
+    const result = await api.openSession(state.project, state.issueCode)
     return result.data.sessionId
   } catch (error) {
-    setError('analyze', error)
+    setError('open', error)
     return undefined
   } finally {
-    set({ analyzing: false })
+    set({ opening: false })
   }
 }
 
-/** Reload binding + manifest and the latest artifact for the active stage. */
-export async function loadRun(sessionId = state.runSessionId): Promise<void> {
-  if (!sessionId) return
-  setLoading('run', true)
-  clearError('run')
+function scheduleIssueLoad(immediate: boolean): void {
+  if (!state.project) return
+  if (filterTimer) {
+    clearTimeout(filterTimer)
+    filterTimer = undefined
+  }
+  if (immediate) {
+    invalidateIssueLoad(false)
+    void loadIssues(state.project, state.iteration, false)
+    return
+  }
+  filterTimer = setTimeout(() => {
+    filterTimer = undefined
+    if (state.project) void loadIssues(state.project, state.iteration, false)
+  }, 220)
+}
+
+function invalidateIssueLoad(clearTimer = true): void {
+  issueSeq += 1
+  if (clearTimer && filterTimer) {
+    clearTimeout(filterTimer)
+    filterTimer = undefined
+  }
+}
+
+function persistLayout(): void {
   try {
-    const result = await api.run(sessionId)
-    set({ run: result.data })
-    const stage = result.data.binding.lastStage
-    if (stage) {
-      const artifact = await api.artifact(sessionId, stage).catch(() => undefined)
-      set({ artifact: artifact?.data })
-    } else {
-      set({ artifact: undefined })
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(state.layout))
+  } catch {
+    // storage may be unavailable
+  }
+}
+
+/** Toggle a sidebar; `solo` keeps only one sidebar open on narrow screens. */
+export function toggleColumn(key: ColumnKey, solo = false): void {
+  const collapsed = { ...state.layout.collapsed }
+  const expanding = collapsed[key]
+  collapsed[key] = !collapsed[key]
+  if (expanding && solo) {
+    for (const other of COLUMN_KEYS) {
+      if (other !== key) collapsed[other] = true
     }
-  } catch (error) {
-    setError('run', error)
-  } finally {
-    setLoading('run', false)
   }
+  set({ layout: { collapsed } })
+  persistLayout()
 }
 
-export async function loadStageArtifact(stage: RunStage): Promise<void> {
-  const sessionId = state.runSessionId ?? state.run?.binding.sessionId
-  if (!sessionId) return
-  clearError('run')
-  try {
-    const artifact = await api.artifact(sessionId, stage)
-    set({ artifact: artifact.data })
-  } catch (error) {
-    setError('run', error)
+export function collapseColumns(keys: ColumnKey[]): void {
+  const collapsed = { ...state.layout.collapsed }
+  let changed = false
+  for (const key of keys) {
+    if (!collapsed[key]) {
+      collapsed[key] = true
+      changed = true
+    }
   }
+  if (!changed) return
+  set({ layout: { collapsed } })
+  persistLayout()
 }
 
-export async function runStageAction(action: StageAction, stage: RunStage, note?: string): Promise<void> {
-  const sessionId = state.runSessionId ?? state.run?.binding.sessionId
-  if (!sessionId) return
-  set({ runBusy: true, runNotice: undefined })
-  clearError('run')
-  try {
-    const result = await api.stageAction(sessionId, action, stage, note?.trim() || undefined)
-    set({
-      runSessionId: sessionId,
-      run: state.run ? { ...state.run, binding: result.data.binding } : state.run,
-    })
-    await loadRun(sessionId)
-    set({ runNotice: actionNotice(action, state.run?.binding.stageStatus) })
-  } catch (error) {
-    setError('run', error)
-  } finally {
-    set({ runBusy: false })
-  }
+export function hasActiveFilters(filters: IssueFilters): boolean {
+  return (
+    filters.keyword.trim() !== '' ||
+    filters.type !== 'ALL' ||
+    filters.status !== '' ||
+    filters.assignee !== '' ||
+    filters.priority !== ''
+  )
 }
 
-function actionNotice(action: StageAction, status: string | undefined): string {
-  if (action === 'approve') {
-    return status === 'approved' ? '全部阶段已通过。' : '已通过，进入下一阶段并生成产物。'
+function unique(values: string[]): string[] {
+  return [...new Set(values)]
+}
+
+/** Prefer the active iteration, then the one with the latest start date. */
+function pickDefaultIteration(iterations: IterationSummary[]): IterationSummary | undefined {
+  if (iterations.length === 0) return undefined
+  const active = iterations.filter((item) => item.status === 'PROCESSING')
+  const pool = active.length > 0 ? active : iterations
+  return [...pool].sort((left, right) => iterationTime(right) - iterationTime(left))[0] ?? iterations[0]
+}
+
+function iterationTime(iteration: IterationSummary): number {
+  const start = Date.parse(iteration.startDate ?? '')
+  if (!Number.isNaN(start)) return start
+  const end = Date.parse(iteration.endDate ?? '')
+  return Number.isNaN(end) ? 0 : end
+}
+
+function mergeOptions(previous: FilterOption[], next: FilterOption[]): FilterOption[] {
+  const map = new Map(previous.map((option) => [option.value, option]))
+  for (const option of next) map.set(option.value, option)
+  return [...map.values()]
+}
+
+function assigneeOptionsFrom(issues: IssueSummary[]): FilterOption[] {
+  const map = new Map<string, string>()
+  for (const issue of issues) {
+    if (!issue.assigneeId || issue.assigneeId === '0') continue
+    map.set(issue.assigneeId, issue.assigneeName || `用户 #${issue.assigneeId}`)
   }
-  if (action === 'reject') return '已打回，同阶段生成了新版本产物。'
-  if (action === 'retry') return '已重试当前阶段，生成了新版本产物。'
-  return '阶段已启动。'
+  return [...map.entries()].map(([value, label]) => ({ value, label }))
 }
 
 function persistSelection(): void {
@@ -323,6 +471,21 @@ function restoreSelection(): Partial<ViewState> {
       iteration: parsed.iteration,
       issueCode: typeof parsed.issueCode === 'number' ? parsed.issueCode : undefined,
     }
+  } catch {
+    return {}
+  }
+}
+
+function restoreLayout(): Partial<ViewState> {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as { collapsed?: Partial<Record<ColumnKey, boolean>> }
+    const collapsed = { ...initial.layout.collapsed }
+    for (const key of COLUMN_KEYS) {
+      if (typeof parsed.collapsed?.[key] === 'boolean') collapsed[key] = parsed.collapsed[key] as boolean
+    }
+    return { layout: { collapsed } }
   } catch {
     return {}
   }

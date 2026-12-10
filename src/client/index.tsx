@@ -1,9 +1,11 @@
+import { ConfigPage } from './ConfigPage.js'
+import { IssueTemplates } from './IssueTemplates.js'
 import { Workbench } from './Workbench.js'
 
 /** Mirrors DSH's branded `MainPanelId`; `main` is keyed by this id. */
 const PANEL_ID = 'devstudio'
 
-export const inject = ['slots', 'uiWorkspace']
+export const inject = ['slots', 'uiWorkspace', 'configForms']
 
 /**
  * Client half: one sidebar entry plus its keyed main panel. Browsing stays in
@@ -35,6 +37,40 @@ export function apply(ctx: any): void {
       },
       Workbench,
     ),
+  )
+
+  // Common instruction templates next to the native chat input. The component
+  // hides itself unless the session is bound to a DevStudio issue.
+  ctx.slots.inject('conversation.input.left', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.left',
+        id: 'devstudio-templates',
+        order: 30,
+      },
+      IssueTemplates,
+    ),
+  )
+
+  // The bundle detail page in the DSH Plugins module. `devstudio` is this
+  // bundle's profile entry id; the page only appears while the Host serves its
+  // config namespace.
+  const form = ctx.configForms.get('devstudio')
+  ctx.effect(() => () => { void form.dispose?.() }, 'devstudio: config form')
+  ctx.effect(
+    () =>
+      ctx.configForms.whileServed(['devstudio'], () =>
+        ctx.slots.inject('plugins.bundle.config', () =>
+          ctx.slots.register(
+            {
+              name: 'plugins.bundle.config',
+              key: '@devstudio/dsh-coding',
+            },
+            () => <ConfigPage form={form} />,
+          ),
+        ),
+      ),
+    'devstudio: config page',
   )
 }
 

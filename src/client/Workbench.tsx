@@ -1,176 +1,199 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ColumnRail } from './ColumnRail.js'
 import { IssueDetail } from './IssueDetail.js'
 import { IssueList } from './IssueList.js'
-import { IterationList } from './IterationList.js'
-import { ProjectList } from './ProjectList.js'
-import { RunPanel } from './RunPanel.js'
+import { formatIterationLabel } from './presentation.js'
+import { ScopePane } from './ScopePane.js'
 import {
-  analyze,
+  clearIssueFilters,
+  collapseColumns,
   getSnapshot,
   hydrate,
   loadIssues,
-  loadIterations,
-  loadProjects,
-  loadRun,
-  loadStageArtifact,
+  openConversation,
   refreshCurrent,
-  runStageAction,
   selectIssue,
   selectIteration,
   selectProject,
   subscribe,
+  toggleColumn,
+  updateIssueFilter,
 } from './store.js'
-import { styles } from './styles.js'
+import { workspaceCss } from './styles.js'
 
 export interface WorkbenchProps {
   openSession: (sessionId: string) => void
 }
 
+const SCOPE_PANE_ID = 'devstudio-scope-pane'
+const ISSUE_PANE_ID = 'devstudio-issue-pane'
+
 export function Workbench({ openSession }: WorkbenchProps) {
   const state = useSyncExternalStore(subscribe, getSnapshot)
-  const [tab, setTab] = useState<'detail' | 'run'>('detail')
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const [paneWidth, setPaneWidth] = useState(0)
+  const compactTier = useRef(0)
 
   useEffect(() => {
     void hydrate()
   }, [])
 
-  const onAnalyze = async () => {
-    const sessionId = await analyze()
-    if (!sessionId) return
-    setTab('run')
-    // A mock session has no native chat counterpart; keep the demo in-panel.
-    if (state.health?.mode === 'real') openSession(sessionId)
+  useEffect(() => {
+    const node = rootRef.current
+    if (!node) return
+    setPaneWidth(node.getBoundingClientRect().width)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (entry) setPaneWidth(entry.contentRect.width)
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  const tier = paneWidth === 0 ? 0 : paneWidth < 760 ? 2 : paneWidth < 1000 ? 1 : 0
+  const narrow = tier >= 2
+  useEffect(() => {
+    if (tier === compactTier.current) return
+    const previous = compactTier.current
+    compactTier.current = tier
+    if (tier <= previous) return
+    // Only shrink when crossing into a narrower tier; never fight a manual expand.
+    if (tier === 2) collapseColumns(['scope', 'issues'])
+    else if (tier === 1) collapseColumns(['scope'])
+  }, [tier])
+
+  const collapsed = state.layout.collapsed
+  const project = state.projects.find((item) => item.name === state.project)
+  const projectLabel = project?.displayName || state.project || '选择项目'
+  const iterationLabel = formatIterationLabel(state.iterations, state.iteration)
+  const refreshing = Boolean(
+    state.loading.projects || state.loading.iterations || state.loading.issues || state.loading.detail,
+  )
+
+  const onOpenConversation = async () => {
+    const sessionId = await openConversation()
+    if (sessionId) openSession(sessionId)
   }
 
   return (
-    <div style={styles.root}>
-      <div style={styles.toolbar}>
-        <span style={styles.title}>DevStudio</span>
-        <span style={styles.hint}>
-          {state.health
-            ? state.health.mode === 'mock'
-              ? `演示数据 · v${state.health.version}`
-              : state.health.configured
-                ? `CODING 已配置 · v${state.health.version}`
-                : '未配置 CODING 令牌（设置 → 凭据）'
-            : '连接中…'}
+    <div ref={rootRef} className={`devstudio-root${narrow ? ' is-narrow' : ''}`}>
+      <style>{workspaceCss}</style>
+
+      <div className="ds-topbar">
+        <div className="ds-brand">
+          <span className="ds-brand-dot">DS</span>
+          DevStudio
+        </div>
+        <div className="ds-crumb">
+          <span>项目</span>
+          <strong>{projectLabel}</strong>
+          <span className="ds-crumb-sep">/</span>
+          <span>迭代</span>
+          <strong>{iterationLabel}</strong>
+        </div>
+        <span className="ds-spacer" />
+        <span className="ds-status-pill">
+          <span className="ds-pulse" />
+          {healthLabel(state.health)}
         </span>
-        <span style={styles.spacer} />
-        <button type="button" style={styles.buttonSecondary} onClick={() => void refreshCurrent()}>
+        <button
+          type="button"
+          className="ds-ghost-btn"
+          disabled={refreshing}
+          onClick={() => void refreshCurrent()}
+        >
           全部刷新
         </button>
       </div>
 
-      <div style={styles.columns}>
-        <section style={styles.projectColumn} aria-label="项目">
-          <ProjectList
-            items={state.projects}
-            selected={state.project}
-            onSelect={(name) => {
-              setTab('detail')
-              void selectProject(name)
-            }}
-            loading={state.loading.projects}
-            error={state.errors.projects}
-            meta={state.meta.projects}
-            onRefresh={() => void loadProjects(true)}
-          />
-        </section>
-
-        <section style={styles.iterationColumn} aria-label="迭代">
-          <IterationList
-            items={state.iterations}
-            selected={state.iteration}
-            onSelect={(code) => {
-              setTab('detail')
-              void selectIteration(code)
-            }}
-            loading={state.loading.iterations}
-            error={state.errors.iterations}
-            meta={state.meta.iterations}
-            onRefresh={() => state.project && void loadIterations(state.project, true)}
-          />
-        </section>
-
-        <section style={styles.issueColumn} aria-label="事项">
-          <IssueList
-            items={state.issues}
-            selected={state.issueCode}
-            onSelect={(code) => {
-              setTab('detail')
-              void selectIssue(code)
-            }}
-            loading={state.loading.issues}
-            error={state.errors.issues}
-            meta={state.meta.issues}
-            onRefresh={() => state.project && void loadIssues(state.project, state.iteration, true)}
-          />
-        </section>
-
-        <section style={styles.detailColumn} aria-label="详情">
-          <div style={styles.tabBar} role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'detail'}
-              style={{ ...styles.tab, ...(tab === 'detail' ? styles.tabActive : {}) }}
-              onClick={() => setTab('detail')}
-            >
-              事项详情
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'run'}
-              style={{ ...styles.tab, ...(tab === 'run' ? styles.tabActive : {}) }}
-              onClick={() => setTab('run')}
-            >
-              Agent 产物
-              {state.runSessionId ? <span style={styles.tabBadge}>{state.run?.manifest.stages.length ?? 0}</span> : null}
-            </button>
-            <span style={styles.spacer} />
-            {tab === 'run' && state.runSessionId ? (
-              <span style={styles.hint}>{state.health?.mode === 'mock' ? '演示 Agent · 可审批' : '真实 Agent'}</span>
-            ) : null}
-          </div>
-
-          {tab === 'detail' ? (
-            <IssueDetail
-              project={state.project}
-              detail={state.detail}
-              comments={state.comments}
-              relations={state.relations}
-              loading={state.loading.detail}
-              error={state.errors.detail}
-              analyzeError={state.errors.analyze}
-              analyzing={state.analyzing}
-              runSessionId={state.runSessionId}
-              onAnalyze={() => void onAnalyze()}
-              onOpenSession={(sessionId) => {
-                if (state.health?.mode === 'mock') setTab('run')
-                else openSession(sessionId)
-              }}
-              mockMode={state.health?.mode === 'mock'}
-            />
-          ) : state.runSessionId ? (
-            <RunPanel
-              run={state.run}
-              artifact={state.artifact}
-              loading={state.loading.run}
-              error={state.errors.run}
-              busy={state.runBusy}
-              notice={state.runNotice}
-              canOpenSession={state.health?.mode === 'real'}
-              onAction={(action, stage, note) => void runStageAction(action, stage, note)}
-              onSelectStage={(stage) => void loadStageArtifact(stage)}
-              onRefresh={() => void loadRun()}
-              onOpenSession={() => openSession(state.runSessionId!)}
+      <div className="ds-body">
+        <section
+          id={SCOPE_PANE_ID}
+          className={`ds-pane ds-scope-pane${collapsed.scope ? ' is-collapsed' : ''}`}
+          aria-label="范围"
+        >
+          {collapsed.scope ? (
+            <ColumnRail
+              label="范围"
+              count={state.iterations.length}
+              active={Boolean(state.project)}
+              controlsId={SCOPE_PANE_ID}
+              onExpand={() => toggleColumn('scope', narrow)}
             />
           ) : (
-            <div style={styles.empty}>选择事项并点击“让 Agent 分析”，这里会显示阶段产物与审批按钮。</div>
+            <ScopePane
+              projects={state.projects}
+              project={state.project}
+              iterations={state.iterations}
+              iteration={state.iteration}
+              loadingProjects={state.loading.projects}
+              loadingIterations={state.loading.iterations}
+              error={state.errors.projects ?? state.errors.iterations}
+              health={state.health}
+              controlsId={SCOPE_PANE_ID}
+              onSelectProject={(name) => void selectProject(name)}
+              onSelectIteration={(code) => void selectIteration(code)}
+              onCollapse={() => toggleColumn('scope')}
+            />
           )}
+        </section>
+
+        <section
+          id={ISSUE_PANE_ID}
+          className={`ds-pane ds-issue-pane${collapsed.issues ? ' is-collapsed' : ''}`}
+          aria-label="事项"
+        >
+          {collapsed.issues ? (
+            <ColumnRail
+              label="事项"
+              count={state.issues.length}
+              active={state.issueCode !== undefined}
+              controlsId={ISSUE_PANE_ID}
+              onExpand={() => toggleColumn('issues', narrow)}
+            />
+          ) : (
+            <IssueList
+              items={state.issues}
+              selected={state.issueCode}
+              onSelect={(code) => void selectIssue(code)}
+              loading={state.loading.issues}
+              error={state.errors.issues}
+              meta={state.meta.issues}
+              filters={state.filters}
+              statusOptions={state.statusOptions}
+              assigneeOptions={state.assigneeOptions}
+              onFilterChange={updateIssueFilter}
+              onClearFilters={clearIssueFilters}
+              onRefresh={() => {
+                if (state.project) void loadIssues(state.project, state.iteration, true)
+              }}
+              onCollapse={() => toggleColumn('issues')}
+              controlsId={ISSUE_PANE_ID}
+            />
+          )}
+        </section>
+
+        <section className="ds-pane ds-detail-pane" aria-label="详情">
+          <IssueDetail
+            project={state.project}
+            detail={state.detail}
+            comments={state.comments}
+            relations={state.relations}
+            loading={state.loading.detail}
+            error={state.errors.detail}
+            opening={state.opening}
+            openError={state.errors.open}
+            onOpenConversation={() => void onOpenConversation()}
+          />
         </section>
       </div>
     </div>
   )
+}
+
+function healthLabel(health: ReturnType<typeof getSnapshot>['health']): string {
+  if (!health) return '连接中…'
+  if (health.mode === 'mock') return `CODING Mock · v${health.version}`
+  return health.configured ? `CODING 已连接 · v${health.version}` : '未配置 CODING 令牌'
 }
