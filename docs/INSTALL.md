@@ -1,0 +1,101 @@
+# 安装与本地运行
+
+本文承接 README，包含依赖安装、DSH Profile 创建、启动与访问方式。数据源切换、插件配置页和凭据说明见 [MOCK-REAL.md](MOCK-REAL.md)。
+
+## 环境要求
+
+- Node.js >= 22.19（实测 v26.13.1）
+- npm（实测 v11.20.0）
+- DSH `0.2.2-rc.5`（插件要求 `>=0.2.0 <0.3.0`）
+
+## 1. 安装依赖并构建插件
+
+```bash
+cd /path/to/devstudio-dsh
+npm install
+npm run build        # 生成 lib/index.js 与 lib/client.js
+npm run check        # 可选：构建 + 类型检查 + 测试
+```
+
+## 2. 安装 DSH CLI
+
+独立目录安装，避免污染插件仓库：
+
+```bash
+export DSH_RUNNER="$HOME/dsh-runner"
+mkdir -p "$DSH_RUNNER"
+cd "$DSH_RUNNER"
+npm init -y
+npm install --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5 pnpm@10.34.9
+export PATH="$DSH_RUNNER/node_modules/.bin:$PATH"
+dsh --version        # 应输出 0.2.2-rc.5
+```
+
+`dsh plugin add` 会调用 pnpm，因此需要把 pnpm 一并装在同一个目录。
+
+## 3. 创建 DSH Profile 并安装插件
+
+```bash
+export DSH_HOME="$HOME/.dsh-devstudio"
+export PLUGIN_DIR="/path/to/devstudio-dsh"
+
+# 用 web 模板创建 devstudio-test profile；--dump-config 只初始化不启动
+dsh --profile devstudio-test --from-default-profile web --dump-config
+
+# 以 link 方式安装本地插件（修改源码后重新 npm run build 即可生效）
+dsh plugin --profile devstudio-test add "$PLUGIN_DIR"
+```
+
+## 4. 启动 DSH
+
+```bash
+dsh --profile devstudio-test --no-open --port 5181 > /tmp/dsh-web.log 2>&1 &
+tail -f /tmp/dsh-web.log
+```
+
+看到以下两行即启动成功：
+
+```text
+[devstudio] plugin loaded v0.1.1 (gateway=https://<team>.coding.net/open-api)
+dsh web: http://127.0.0.1:5181/?token=<token>
+```
+
+## 5. 访问地址与 token
+
+token 就是启动日志里 URL 的 `token` 查询参数。直接复制整条 URL 打开即可，
+首次访问会写入 Cookie：
+
+```text
+http://127.0.0.1:5181/?token=<token>
+```
+
+也可以从日志提取并用命令行验证：
+
+```bash
+TOKEN=$(grep -o 'token=[A-Za-z0-9_-]*' /tmp/dsh-web.log | tail -1 | cut -d= -f2)
+open "http://127.0.0.1:5181/?token=$TOKEN"
+
+curl -c /tmp/ds-cookies.txt "http://127.0.0.1:5181/?token=$TOKEN" -o /dev/null
+curl -b /tmp/ds-cookies.txt http://127.0.0.1:5181/devstudio/api/health
+```
+
+进入页面后，在左侧栏点击 **DevStudio** 即可打开工作台。
+
+## 6. 修改端口与停止服务
+
+```bash
+dsh --profile devstudio-test --no-open --port 5182 > /tmp/dsh-web.log 2>&1 &
+```
+
+日志中的访问 URL 会同步变成 `http://127.0.0.1:5182/?token=...`。
+
+停止服务：
+
+```bash
+lsof -ti tcp:5181 | xargs kill
+```
+
+## 下一步
+
+- 在另一台机器的 DSH 桌面端安装：见 [INSTALL-DESKTOP.md](INSTALL-DESKTOP.md)。
+- 插件配置页、Mock/真实数据切换与凭据：见 [MOCK-REAL.md](MOCK-REAL.md)。

@@ -1,0 +1,1 @@
+Browse CODING projects and issues in DSH and open the single persistent conversation for each issue; setup and configuration are documented in [INSTALL.md](INSTALL.md) and [MOCK-REAL.md](MOCK-REAL.md).
