@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "DevStudio",
-    "description": "浏览 CODING 项目与事项，并把事项交给 Agent 做阶段化分析。"
+    "description": "浏览 CODING 项目与事项，打开常驻对话；写操作执行前需确认。",
+    "detail": "docs/PLUGIN-DETAIL.zh.md"
   }
 }

@@ -4,39 +4,124 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
-import { apply } from '../lib/index.js'
+import { apply, DEFAULT_ACTION_WHITELIST } from '../lib/index.js'
 
-const logger = { info() {}, warn() {}, error() {} }
+const logs = []
+const logger = {
+  info(...args) {
+    logs.push(args.join(' '))
+  },
+  warn() {},
+  error() {},
+}
 
-/**
- * Boots the plugin the same way DSH does (apply + captured web route) and walks
- * the complete demo flow with no token and no model configured.
- */
-test('plugin runs the complete mock demo out of the box', async () => {
+function fakeAgents(created, injected) {
+  const live = new Map()
+  const make = (sessionId) => ({
+    id: sessionId,
+    session: { id: sessionId },
+    followup() {},
+    steer() {},
+    inject(message) {
+      injected.push({ sessionId, text: message.content.map((part) => part.text).join('\n') })
+    },
+  })
+  return {
+    create: async ({ sessionId }) => {
+      created.push(sessionId)
+      const agent = make(sessionId)
+      live.set(sessionId, agent)
+      return { agent, dispose: async () => live.delete(sessionId) }
+    },
+    resume: async ({ resumeSessionId }) => {
+      const agent = make(resumeSessionId)
+      live.set(resumeSessionId, agent)
+      return { agent, dispose: async () => live.delete(resumeSessionId) }
+    },
+    get: (id) => live.get(id),
+  }
+}
+
+function invoke(route, path, method = 'GET', body) {
+  return new Promise((resolve, reject) => {
+    const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
+    req.url = path
+    req.method = method
+    req.headers = {}
+    let status = 0
+    let headers = {}
+    const res = {
+      writeHead: (code, nextHeaders) => {
+        status = code
+        headers = nextHeaders
+      },
+      end: (data) => {
+        const text = typeof data === 'string' ? data : String(data ?? '')
+        let json
+        try {
+          json = JSON.parse(text)
+        } catch {
+          json = undefined
+        }
+        resolve({ status, headers, text, json })
+      },
+    }
+    try {
+      void route.handler(req, res)
+    } catch (error) {
+      reject(error)
+    }
+  })
+}
+
+test('mock CODING + real Agent session: browse, bind, read, write', async () => {
   const root = await mkdtemp(join(tmpdir(), 'devstudio-e2e-'))
-  const tools = []
-  const commands = []
+  const created = []
+  const injected = []
   const disposers = []
+  const tools = new Map()
   let route
+  let preExecute
+  let approvalRequest
+  let volatile
+  let preset = 'workspace-write'
+  const listeners = new Map()
 
   const ctx = {
-    get: (name) => (name === 'logger' ? logger : undefined),
+    get: (name) => {
+      if (name === 'logger') return logger
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-model' }) }
+      if (name === 'permissionPresets') return { current: () => preset }
+      if (name === 'approval') {
+        return { overrideOf: () => undefined, request: async () => 'allowed-once', config: { policy: 'ask' } }
+      }
+      return undefined
+    },
     effect: (fn) => {
       const dispose = fn()
       if (typeof dispose === 'function') disposers.push(dispose)
     },
-    tools: { register: (definition) => tools.push(definition) },
-    agents: {
-      create: async () => {
-        throw new Error('no model configured')
-      },
-      resume: async () => {
-        throw new Error('no model configured')
-      },
-      get: () => undefined,
+    on: (event, listener) => {
+      if (event === 'tools/pre-execute') preExecute = listener
+      if (event === 'approval/request') approvalRequest = listener
+      if (event === 'loader/volatile-update') volatile = listener
+      const list = listeners.get(event) ?? []
+      list.push(listener)
+      listeners.set(event, list)
+      return () => {}
     },
-    commands: { register: (definition) => commands.push(definition) },
-    skills: { register: () => {} },
+    emit: (event, payload) => {
+      for (const listener of listeners.get(event) ?? []) listener(payload)
+    },
+    parallel: async (event, payload) => {
+      return Promise.all((listeners.get(event) ?? []).map((listener) => listener(payload)))
+    },
+    tools: {
+      register: (definition) => {
+        tools.set(definition.name, definition)
+      },
+    },
+    agents: fakeAgents(created, injected),
     webServer: {
       register: (registered) => {
         route = registered
@@ -45,116 +130,232 @@ test('plugin runs the complete mock demo out of the box', async () => {
     },
   }
 
-  const call = (path, method = 'GET', body) =>
-    new Promise((resolve, reject) => {
-      const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
-      req.url = path
-      req.method = method
-      req.headers = {}
-      let status = 0
-      let headers = {}
-      const res = {
-        writeHead: (code, nextHeaders) => {
-          status = code
-          headers = nextHeaders
-        },
-        end: (data) => {
-          const text = typeof data === 'string' ? data : String(data ?? '')
-          let json
-          try {
-            json = JSON.parse(text)
-          } catch {
-            json = undefined
-          }
-          resolve({ status, headers, text, json })
-        },
-      }
-      try {
-        void route.handler(req, res)
-      } catch (error) {
-        reject(error)
-      }
-    })
+  const rawConfig = { workspace: { root }, coding: { mode: 'mock' } }
 
   try {
-    apply(ctx, { workspace: { root }, coding: { mode: 'mock' }, agent: { mode: 'auto' } })
+    apply(ctx, rawConfig)
     assert.ok(route, 'web route registered')
-    assert.equal(tools.length, 8)
-    assert.equal(commands.length, 5)
 
-    const health = await call('/devstudio/api/health')
-    assert.equal(health.status, 200)
+    const health = await invoke(route, '/devstudio/api/health')
     assert.equal(health.json.data.mode, 'mock')
 
-    const projects = await call('/devstudio/api/projects')
+    const projects = await invoke(route, '/devstudio/api/projects')
     assert.equal(projects.json.data[0].name, 'devstudio-demo')
 
-    const iterations = await call('/devstudio/api/projects/devstudio-demo/iterations')
+    const iterations = await invoke(route, '/devstudio/api/projects/devstudio-demo/iterations')
     assert.equal(iterations.json.data[0].code, '2601')
 
-    const issues = await call('/devstudio/api/projects/devstudio-demo/issues?iteration=2601')
+    const issues = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues?iteration=2601')
     assert.equal(issues.json.data.length, 3)
-    const issueCode = issues.json.data[0].code
-    assert.equal(issueCode, 101)
 
-    const detail = await call(`/devstudio/api/projects/devstudio-demo/issues/${issueCode}`)
+    const byAssignee = await invoke(
+      route,
+      '/devstudio/api/projects/devstudio-demo/issues?iteration=2601&assignee=2',
+    )
+    assert.deepEqual(byAssignee.json.data.map((issue) => issue.code), [102])
+    const byPriority = await invoke(
+      route,
+      '/devstudio/api/projects/devstudio-demo/issues?iteration=2601&priority=2',
+    )
+    assert.deepEqual(byPriority.json.data.map((issue) => issue.code), [101])
+
+    const detail = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101')
     assert.match(detail.json.data.description, /验收标准/)
     assert.equal(detail.json.data.attachments.length, 2)
 
-    const comments = await call(`/devstudio/api/projects/devstudio-demo/issues/${issueCode}/comments`)
+    const comments = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101/comments')
     assert.equal(comments.json.data.length, 2)
+    assert.equal(comments.json.data[0].creatorId, 1)
 
-    const relations = await call(`/devstudio/api/projects/devstudio-demo/issues/${issueCode}/relations`)
+    const relations = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101/relations')
     assert.equal(relations.json.data[0].code, 102)
 
-    const attachment = await call(
-      `/devstudio/api/projects/devstudio-demo/issues/${issueCode}/attachments/file-101-1/url`,
+    const attachment = await invoke(
+      route,
+      '/devstudio/api/projects/devstudio-demo/issues/101/attachments/10101/url',
     )
-    assert.match(attachment.json.data.url, /^\/devstudio\/api\/mock\/attachments\//)
-
-    const file = await call(attachment.json.data.url)
+    assert.equal(attachment.json.data.url, '/devstudio/api/mock/attachments/10101')
+    const file = await invoke(route, attachment.json.data.url)
     assert.equal(file.status, 200)
     assert.match(file.text, /需求说明/)
 
-    const started = await call('/devstudio/api/runs', 'POST', {
+    // Open conversation: context contains only project, type and id.
+    const opened = await invoke(route, '/devstudio/api/sessions', 'POST', {
       project: 'devstudio-demo',
       issueCode: 101,
-      stage: 'analyze',
     })
-    assert.equal(started.status, 200)
-    const sessionId = started.json.data.sessionId
-    assert.ok(sessionId)
+    assert.equal(opened.status, 200)
+    assert.equal(opened.json.data.created, true)
+    assert.equal(created.length, 1)
+    assert.equal(injected.length, 1)
+    assert.match(injected[0].text, /项目名称：devstudio-demo/)
+    assert.match(injected[0].text, /事项类型：REQUIREMENT/)
+    assert.match(injected[0].text, /事项 ID：101/)
+    assert.doesNotMatch(injected[0].text, /一键打开常驻对话/)
+    assert.doesNotMatch(injected[0].text, /验收标准/)
+    const sessionId = opened.json.data.sessionId
 
-    const run = await call(`/devstudio/api/runs/${sessionId}`)
-    assert.equal(run.json.data.binding.stageStatus, 'waiting_approval')
-    assert.deepEqual(
-      run.json.data.manifest.stages.map((entry) => `${entry.stage}:v${entry.version}`),
-      ['analyze:v1'],
+    // One issue, one persistent conversation.
+    const reopened = await invoke(route, '/devstudio/api/sessions', 'POST', {
+      project: 'devstudio-demo',
+      issueCode: 101,
+    })
+    assert.equal(reopened.json.data.sessionId, sessionId)
+    assert.equal(reopened.json.data.created, false)
+    assert.equal(created.length, 1)
+    assert.equal(injected.length, 1)
+
+    const session = await invoke(route, `/devstudio/api/sessions/${sessionId}`)
+    assert.equal(session.json.data.sessionId, sessionId)
+    assert.equal(session.json.data.issueType, 'REQUIREMENT')
+    assert.equal(session.json.data.issueCode, 101)
+    assert.equal('lastStage' in session.json.data, false)
+    assert.equal('artifacts' in session.json.data, false)
+
+    // Approval: Describe actions never ask; writes follow the host preset.
+    const nextCalls = []
+    const gate = (action, agent = { session: {} }) =>
+      preExecute({ name: 'coding_open_api', arguments: { Action: action }, agent }, async () => {
+        nextCalls.push('next')
+        return { kind: 'allow' }
+      })
+
+    preset = 'workspace-write'
+    assert.equal((await gate('DescribeIssue')).kind, 'allow')
+    const writeDecision = await gate('CreateIssueComment')
+    assert.equal(writeDecision.kind, 'ask')
+    assert.ok(writeDecision.displayReason?.zh)
+    assert.equal((await gate('DeleteProject')).kind, 'deny')
+    preset = 'danger-full-access'
+    assert.equal((await gate('CreateIssueComment')).kind, 'allow')
+    preset = 'auto'
+    assert.equal((await gate('CreateIssueComment')).kind, 'allow')
+    preset = 'read-only'
+    assert.equal((await gate('CreateIssueComment')).kind, 'deny')
+    preset = 'workspace-write'
+
+    // Config-page edits reach the running gate without a remount.
+    rawConfig.coding.actionWhitelist = ['DescribeIssue']
+    volatile()
+    assert.equal((await gate('CreateIssueComment')).kind, 'deny')
+    rawConfig.coding.actionWhitelist = [...DEFAULT_ACTION_WHITELIST]
+    volatile()
+    assert.equal((await gate('CreateIssueComment')).kind, 'ask')
+    assert.equal(nextCalls.length, 0)
+
+    const other = await preExecute({ name: 'other_tool' }, async () => {
+      nextCalls.push('other')
+      return { kind: 'allow' }
+    })
+    assert.equal(other.kind, 'allow')
+    assert.deepEqual(nextCalls, ['other'])
+
+    const tool = tools.get('coding_open_api')
+    assert.doesNotMatch(tool.description, /DescribeUserProjects|CreateIssueComment/)
+    assert.doesNotMatch(tool.description, /默认白名单|常用参数|100000/)
+    assert.match(tool.description, /已截断|truncated/)
+    const exec = { agent: { id: sessionId, session: { id: sessionId } } }
+    await assert.rejects(
+      () => tool.execute({ Action: 'DeleteProject', params: '{}' }, exec),
+      /不在允许列表/,
+    )
+    await assert.rejects(
+      () => tool.execute({ Action: 'DescribeIssue', params: '{bad' }, exec),
+      /不是合法 JSON/,
+    )
+    await assert.rejects(
+      () => tool.execute({ Action: 'DescribeIssue', params: '[]' }, exec),
+      /解析后必须是对象/,
+    )
+    await assert.rejects(
+      () => tool.execute({ Action: 'DescribeIssue', params: { ProjectName: 'devstudio-demo' } }, exec),
+      /params.*字符串/,
     )
 
-    const analyze = await call(`/devstudio/api/runs/${sessionId}/artifacts/analyze`)
-    assert.match(analyze.json.data.content, /Mock 演示数据/)
+    const read = await tool.execute(
+      {
+        Action: 'DescribeIssue',
+        params: JSON.stringify({ ProjectName: 'devstudio-demo', IssueCode: 101 }),
+      },
+      exec,
+    )
+    assert.equal(read.action, 'DescribeIssue')
+    assert.equal(typeof read.data, 'string')
+    assert.equal(read.truncated, undefined)
+    const readData = JSON.parse(read.data)
+    assert.match(readData.Issue.Name, /支持从 CODING/)
+    assert.equal(readData.Issue.name, undefined)
 
-    const approved = await call(`/devstudio/api/runs/${sessionId}/stage`, 'POST', { action: 'approve' })
-    assert.equal(approved.json.data.binding.lastStage, 'testcases')
+    // Truncation follows the live config and appends the marker with the limit.
+    rawConfig.coding.maxResultChars = 1000
+    volatile()
+    const truncated = await tool.execute(
+      {
+        Action: 'DescribeIssue',
+        params: JSON.stringify({ ProjectName: 'devstudio-demo', IssueCode: 101 }),
+      },
+      exec,
+    )
+    assert.equal(truncated.truncated, true)
+    assert.match(truncated.data, /\[已截断\].*前 1000 字符/)
+    rawConfig.coding.maxResultChars = 100000
+    volatile()
 
-    const rejected = await call(`/devstudio/api/runs/${sessionId}/stage`, 'POST', {
-      action: 'reject',
-      stage: 'testcases',
-      note: '补充异常场景',
-    })
-    assert.equal(rejected.json.data.binding.stageStatus, 'waiting_approval')
-    const testcases = await call(`/devstudio/api/runs/${sessionId}/artifacts/testcases`)
-    assert.equal(testcases.json.data.version, 2)
-    assert.match(testcases.json.data.content, /补充异常场景/)
+    await tool.execute(
+      {
+        Action: 'CreateIssueComment',
+        params: JSON.stringify({
+          ProjectName: 'devstudio-demo',
+          IssueCode: 101,
+          Content: '来自 Agent 的评论',
+        }),
+      },
+      exec,
+    )
+    const afterComment = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101/comments')
+    assert.equal(afterComment.json.data.length, 3)
+    assert.equal(afterComment.json.data.at(-1).content, '来自 Agent 的评论')
 
-    await call(`/devstudio/api/runs/${sessionId}/stage`, 'POST', { action: 'approve', stage: 'testcases' })
-    await call(`/devstudio/api/runs/${sessionId}/stage`, 'POST', { action: 'approve', stage: 'design' })
-    const done = await call(`/devstudio/api/runs/${sessionId}/stage`, 'POST', { action: 'approve', stage: 'verify' })
-    assert.equal(done.json.data.binding.stageStatus, 'approved')
+    await tool.execute(
+      {
+        Action: 'ModifyIssue',
+        params: JSON.stringify({ ProjectName: 'devstudio-demo', IssueCode: 101, StatusId: 2 }),
+      },
+      exec,
+    )
+    const afterStatus = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101')
+    assert.equal(afterStatus.json.data.statusName, '处理中')
 
-    const finalRun = await call(`/devstudio/api/runs/${sessionId}`)
-    assert.equal(finalRun.json.data.manifest.stages.filter((entry) => entry.approved).length, 4)
+    await tool.execute(
+      {
+        Action: 'CreateRequirementDefectRelation',
+        params: JSON.stringify({
+          ProjectName: 'devstudio-demo',
+          RequirementCode: 101,
+          DefectCode: 103,
+        }),
+      },
+      exec,
+    )
+    const afterRelation = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101/relations')
+    assert.ok(afterRelation.json.data.some((item) => item.code === 103))
+
+    const auditLines = () => logs.filter((line) => line.includes('allowed without confirmation'))
+    assert.ok(auditLines().some((line) => line.includes('action=CreateIssueComment')))
+    assert.ok(auditLines().every((line) => !line.includes('来自 Agent 的评论')))
+    assert.ok(auditLines().every((line) => !line.includes('ProjectName')))
+
+    const modifyAudit = () => auditLines().filter((line) => line.includes('action=ModifyIssue')).length
+    const beforeApprovedWrite = modifyAudit()
+    await approvalRequest({ callId: 'call-approved' }, async () => 'allowed-once')
+    await tool.execute(
+      {
+        Action: 'ModifyIssue',
+        params: JSON.stringify({ ProjectName: 'devstudio-demo', IssueCode: 101, StatusId: 3 }),
+      },
+      { ...exec, callId: 'call-approved' },
+    )
+    assert.equal(modifyAudit(), beforeApprovedWrite)
   } finally {
     for (const dispose of disposers.reverse()) {
       try {

@@ -71,7 +71,7 @@ Node：v26.0.0
 
 ## 未覆盖 / 下一步
 
-1. 配置真实 `CODING_ACCESS_TOKEN` 后跑通
+1. 在「插件 → 已安装插件 → DevStudio → 连接」中填写真实 CODING 访问令牌后跑通
    `projects → iterations → issues → detail → comments → relations`。
 2. 配置模型后验证 `agents.create` + `followup`，以及 `openSession` 后原生 Chat 的可见性。
 3. 用真实响应校准 `ITERATION` 条件、评论分页与附件 URL 字段。

@@ -1,4 +1,5 @@
 import { CodingError, mapEnvelopeError, mapUpstreamStatus } from './errors.js'
+import type { CodingEnvelope } from './envelope.js'
 
 export interface CodingClientOptions {
   gateway: string
@@ -20,20 +21,26 @@ export class CodingClient {
     this.fetchImpl = options.fetchImpl ?? fetch
   }
 
-  async call<T>(action: string, body: Record<string, unknown> = {}): Promise<T> {
+  async call<T>(
+    action: string,
+    body: Record<string, unknown> = {},
+    options: { retry?: boolean } = {},
+  ): Promise<CodingEnvelope<T>> {
     const token = await this.options.resolveToken()
     if (!token) throw new CodingError('AUTH_REQUIRED', '未配置 CODING 令牌')
 
+    const retry = options.retry !== false
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       Authorization: this.options.authMode === 'oauth' ? `Bearer ${token}` : `token ${token}`,
     }
     const payload = JSON.stringify({ Action: action, ...body })
-    const urls = candidateUrls(this.options.gateway, action)
+    const urls = retry ? candidateUrls(this.options.gateway, action) : [this.options.gateway.replace(/\/$/, '')]
+    const maxAttempts = retry ? 3 : 1
 
     let lastError: unknown
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       for (const url of urls) {
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), this.options.timeoutMs)
@@ -45,38 +52,55 @@ export class CodingClient {
             signal: controller.signal,
           })
           clearTimeout(timer)
+          const requestId = response.headers.get('x-request-id') ?? undefined
 
           if (response.status === 404 || response.status === 405) {
-            lastError = mapUpstreamStatus(response.status, await safeText(response))
+            lastError = mapUpstreamStatus(response.status, await safeText(response), requestId)
+            if (!retry) throw lastError
             continue
           }
           if (response.status === 401) {
-            const text = await safeText(response)
-            throw new CodingError('AUTH_EXPIRED', `CODING 令牌已失效${text ? '' : ''}`)
+            throw withRequestId(new CodingError('AUTH_EXPIRED', 'CODING 令牌已失效'), requestId)
           }
-          if (response.status === 403) throw new CodingError('FORBIDDEN', '无项目权限')
+          if (response.status === 403) {
+            throw withRequestId(new CodingError('FORBIDDEN', '无项目权限'), requestId)
+          }
           if (response.status === 429) {
             const retryAfter = Number(response.headers.get('retry-after') ?? 1)
-            lastError = new CodingError('RATE_LIMITED', '请求过于频繁', retryAfter)
-            await sleep(Math.max(1, retryAfter) * 1000)
+            lastError = withRequestId(new CodingError('RATE_LIMITED', '请求过于频繁', retryAfter), requestId)
+            if (retry) await sleep(Math.max(1, retryAfter) * 1000)
             break
           }
           if (response.status >= 500) {
-            lastError = new CodingError('UPSTREAM_ERROR', `CODING ${response.status}`)
-            await sleep(300 * 3 ** attempt)
+            lastError = withRequestId(new CodingError('UPSTREAM_ERROR', `CODING ${response.status}`), requestId)
+            if (retry) await sleep(300 * 3 ** attempt)
             break
           }
-          if (!response.ok) throw mapUpstreamStatus(response.status, await safeText(response))
+          if (!response.ok) {
+            throw mapUpstreamStatus(response.status, await safeText(response), requestId)
+          }
 
-          const json = (await response.json()) as Record<string, unknown>
-          const envelope = (json.Response ?? json) as Record<string, unknown>
-          if (envelope.Error) throw mapEnvelopeError(envelope.Error)
-          if (json.Error) throw mapEnvelopeError(json.Error)
-          return envelope as T
+          const json = (await response.json()) as CodingEnvelope<T> & {
+            Response?: { Error?: unknown }
+            Error?: unknown
+          }
+          const envelope = json.Response ?? (json as unknown as T)
+          const responseRecord = envelope as Record<string, unknown>
+          const bodyRequestId =
+            typeof (json as { RequestId?: unknown }).RequestId === 'string'
+              ? (json as { RequestId: string }).RequestId
+              : undefined
+          const effectiveRequestId = bodyRequestId ?? requestId
+          if (responseRecord?.Error) throw mapEnvelopeError(responseRecord.Error, effectiveRequestId)
+          if (json.Error) throw mapEnvelopeError(json.Error, effectiveRequestId)
+          return {
+            Response: envelope,
+            ...(effectiveRequestId ? { RequestId: effectiveRequestId } : {}),
+          }
         } catch (error) {
           clearTimeout(timer)
           if (error instanceof CodingError) {
-            if (error.code === 'RATE_LIMITED' || error.code === 'UPSTREAM_ERROR') {
+            if (retry && (error.code === 'RATE_LIMITED' || error.code === 'UPSTREAM_ERROR')) {
               lastError = error
               break
             }
@@ -86,7 +110,7 @@ export class CodingClient {
           break
         }
       }
-      if (attempt < 2) await sleep(300 * 3 ** attempt)
+      if (retry && attempt < maxAttempts - 1) await sleep(300 * 3 ** attempt)
     }
     throw lastError ?? new CodingError('UPSTREAM_ERROR', '未知错误')
   }
@@ -103,6 +127,11 @@ function candidateUrls(gateway: string, action: string): string[] {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+function withRequestId(error: CodingError, requestId: string | undefined): CodingError {
+  if (requestId) error.requestId = requestId
+  return error
+}
 
 async function safeText(response: Response): Promise<string> {
   try {

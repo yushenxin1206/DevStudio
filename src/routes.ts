@@ -1,17 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Config } from './config.js'
-import type { IssueQuery, IssueType, RunStage } from './domain.js'
+import type { IssueQuery, IssueType } from './domain.js'
 import { CodingError, toErrorPayload } from './coding/errors.js'
 import type { Logger } from './logging.js'
-import { getBindingBySession, updateBinding } from './runs/bindings.js'
-import { readArtifact, readManifest } from './runs/artifacts.js'
-import { advanceStage, ensureIssueSession, type SessionRuntime } from './runs/launcher.js'
-import { applyMockStageAction, useMockAgent, type StageAction } from './runs/mock-agent.js'
+import { getBindingBySession } from './runs/bindings.js'
+import { ensureIssueSession, type SessionRuntime } from './runs/launcher.js'
 import type { CodingService } from './service.js'
 import type { Context } from './types.js'
-import { join } from 'node:path'
 
-const STAGES: RunStage[] = ['analyze', 'testcases', 'design', 'verify']
 const MAX_BODY_BYTES = 1_048_576
 
 interface Reply {
@@ -80,7 +76,32 @@ export async function dispatch(
 
   try {
     if (method === 'GET' && path === '/api/health') {
-      return ok({ ok: true, version: config.version, mode: service.mode, auth: await service.authState() })
+      return ok({
+        ok: true,
+        version: config.version,
+        mode: service.mode,
+        auth: await service.authState(),
+        configError: service.configError,
+      })
+    }
+
+    if (method === 'GET' && path === '/api/credentials/status') {
+      const ref = url.searchParams.get('ref')
+      if (!ref) throw new CodingError('INVALID_ARGUMENT', 'ref 必填')
+      return ok(await service.credentialStatus(ref))
+    }
+
+    if (method === 'POST' && path === '/api/credentials') {
+      const body = await readJson(req)
+      const ref = requireString(body.ref, 'ref')
+      const value = requireString(body.value, 'value')
+      return ok(await service.setCredential(ref, value))
+    }
+
+    if (method === 'POST' && path === '/api/credentials/clear') {
+      const body = await readJson(req)
+      const ref = requireString(body.ref, 'ref')
+      return ok(await service.clearCredential(ref))
     }
 
     if (
@@ -91,7 +112,7 @@ export async function dispatch(
       segments[3]
     ) {
       const content = service.attachmentPreview(segments[3])
-      if (content === undefined) throw new CodingError('NOT_FOUND', '演示附件不存在')
+      if (content === undefined) throw new CodingError('NOT_FOUND', 'Mock 附件不存在')
       return { status: 200, raw: { contentType: 'text/plain; charset=utf-8', data: content } }
     }
 
@@ -112,6 +133,8 @@ export async function dispatch(
           iteration: url.searchParams.get('iteration') ?? undefined,
           type: (url.searchParams.get('type') as IssueType | null) ?? undefined,
           status: url.searchParams.get('status') ?? undefined,
+          assignee: url.searchParams.get('assignee') ?? undefined,
+          priority: url.searchParams.get('priority') ?? undefined,
           keyword: url.searchParams.get('keyword') ?? undefined,
           limit: numberParam(url.searchParams.get('limit')),
         }
@@ -138,97 +161,21 @@ export async function dispatch(
       }
     }
 
-    if (method === 'POST' && path === '/api/runs') {
+    if (method === 'POST' && path === '/api/sessions') {
       const body = await readJson(req)
       const project = requireString(body.project, 'project')
       const issueCode = Number(body.issueCode)
       if (!Number.isFinite(issueCode) || issueCode <= 0) {
         throw new CodingError('INVALID_ARGUMENT', 'issueCode 无效')
       }
-      const stage = STAGES.includes(body.stage as RunStage) ? (body.stage as RunStage) : 'analyze'
-      const result = await ensureIssueSession(ctx, service, runtime, config, {
-        project,
-        issueCode,
-        stage,
-      })
-      return ok({ ...result, stage })
+      const result = await ensureIssueSession(ctx, service, runtime, config, { project, issueCode })
+      return ok(result)
     }
 
-    if (segments[0] === 'api' && segments[1] === 'runs' && segments[2]) {
-      const sessionId = segments[2]
-      const binding = await getBindingBySession(service.kvStore, sessionId)
+    if (method === 'GET' && segments[0] === 'api' && segments[1] === 'sessions' && segments[2]) {
+      const binding = await getBindingBySession(service.kvStore, segments[2])
       if (!binding) throw new CodingError('NOT_FOUND', '会话绑定不存在')
-
-      if (segments.length === 3 && method === 'GET') {
-        const manifest = await readManifest(join(binding.workspaceRoot, '.devstudio', 'runs', sessionId)).catch(
-          () => undefined,
-        )
-        return ok({ binding, manifest: manifest ?? { stages: [] } })
-      }
-
-      if (segments.length === 5 && segments[3] === 'artifacts' && method === 'GET') {
-        const stage = segments[4]
-        if (!STAGES.includes(stage as RunStage)) {
-          throw new CodingError('INVALID_ARGUMENT', '阶段无效')
-        }
-        const artifact = await readArtifact(
-          binding.workspaceRoot,
-          sessionId,
-          stage as RunStage,
-          numberParam(url.searchParams.get('version')),
-        )
-        if (!artifact) throw new CodingError('NOT_FOUND', '阶段产物不存在')
-        return ok({
-          stage,
-          version: artifact.entry.version,
-          format: artifact.entry.format,
-          path: artifact.entry.path,
-          sha256: artifact.entry.sha256,
-          approved: artifact.entry.approved,
-          createdAt: artifact.entry.createdAt,
-          content: artifact.content,
-        })
-      }
-
-      if (segments.length === 4 && segments[3] === 'stage' && method === 'POST') {
-        const body = await readJson(req)
-        const action = String(body.action ?? '')
-        if (!['start', 'approve', 'reject', 'retry'].includes(action)) {
-          throw new CodingError('INVALID_ARGUMENT', 'action 无效')
-        }
-        const stage = STAGES.includes(body.stage as RunStage) ? (body.stage as RunStage) : binding.lastStage ?? 'analyze'
-        const note = typeof body.note === 'string' ? body.note : undefined
-
-        if (useMockAgent(config)) {
-          const updated = await applyMockStageAction(
-            service,
-            binding,
-            action as StageAction,
-            stage,
-            config,
-            note,
-          )
-          return ok({ binding: updated })
-        }
-
-        const delivered = await advanceStage(
-          ctx,
-          runtime,
-          binding,
-          action as 'start' | 'approve' | 'reject' | 'retry',
-          stage,
-          note,
-        )
-        if (!delivered) throw new CodingError('DSH_UNAVAILABLE', '会话当前不可用')
-        const status =
-          action === 'approve' ? 'approved' : action === 'reject' ? 'running' : action === 'retry' ? 'running' : 'running'
-        const updated = await updateBinding(service.kvStore, sessionId, (current) => ({
-          ...current,
-          lastStage: stage,
-          stageStatus: status,
-        }))
-        return ok({ binding: updated })
-      }
+      return ok(binding)
     }
 
     return notFound()

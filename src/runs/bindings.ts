@@ -26,15 +26,3 @@ export async function putBinding(kv: KV, binding: IssueBinding): Promise<void> {
   await kv.set(bindingKey(binding.team, binding.project, binding.issueCode), binding)
   await kv.set(sessionBindingKey(binding.sessionId), binding)
 }
-
-export async function updateBinding(
-  kv: KV,
-  sessionId: string,
-  mutate: (binding: IssueBinding) => IssueBinding,
-): Promise<IssueBinding | undefined> {
-  const current = await getBindingBySession(kv, sessionId)
-  if (!current) return undefined
-  const next = mutate({ ...current, updatedAt: Date.now() })
-  await putBinding(kv, next)
-  return next
-}

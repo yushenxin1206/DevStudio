@@ -1,11 +1,9 @@
 {
   "Response": {
-    "Data": {
-      "ProjectList": [
-        { "Name": "demo", "DisplayName": "Demo 项目", "Archived": false },
-        { "Name": "old", "DisplayName": "旧项目", "Archived": true }
-      ],
-      "TotalCount": 2
-    }
+    "ProjectList": [
+      { "Name": "demo", "DisplayName": "Demo 项目", "Archived": false },
+      { "Name": "old", "DisplayName": "旧项目", "Archived": true }
+    ],
+    "RequestId": "fixture-projects"
   }
 }

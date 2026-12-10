@@ -30,9 +30,23 @@ export function registerTool(ctx: Context, spec: ToolSpec): void {
     },
     execute: async (args: unknown, exec: ToolRunContext) => {
       validateArguments((args ?? {}) as Record<string, unknown>, spec.parameters)
-      return spec.run((args ?? {}) as Record<string, any>, exec)
+      return losslessJson(await spec.run((args ?? {}) as Record<string, any>, exec))
     },
   })
+}
+
+/** DSH requires tool output to be lossless JSON; strip `undefined` recursively. */
+export function losslessJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(losslessJson)
+  if (value && typeof value === 'object') {
+    const output: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value)) {
+      if (item !== undefined) output[key] = losslessJson(item)
+    }
+    return output
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) return null
+  return value
 }
 
 /** Minimal validation for raw JSON Schema tools (DSH validates typed `defineTool` tools itself). */

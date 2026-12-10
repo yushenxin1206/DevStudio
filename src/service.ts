@@ -1,19 +1,23 @@
 import type { CodingMode, Config } from './config.js'
+import { isReadAction, isValidActionName } from './actions.js'
 import { resolveGateway } from './config.js'
 import type { CodingApi } from './coding/api.js'
 import { CodingClient } from './coding/client.js'
+import { readEnvelope, readResponse } from './coding/envelope.js'
 import { MockCodingClient } from './coding/mock.js'
 import { TtlCache, type CacheResult } from './coding/cache.js'
-import { CodingError } from './coding/errors.js'
+import { CodingError, isCodingError } from './coding/errors.js'
 import {
   normalizeAttachmentUrlFrom,
   normalizeComments,
+  normalizeCurrentUser,
   normalizeIssueDetail,
-  normalizeIterations,
   normalizeIssues,
+  normalizeIterations,
   normalizeProjects,
   normalizeRelations,
 } from './coding/normalize.js'
+import { stringifyResult } from './coding/result.js'
 import type {
   Comment,
   IssueDetail,
@@ -28,32 +32,119 @@ import type { Logger } from './logging.js'
 import { resolveRoot, shortHash } from './paths.js'
 import type { Context } from './types.js'
 
+/** Minimal metadata emitted after a successful raw write; never contains params. */
+export interface OpenApiWriteEvent {
+  action: string
+  callId?: string
+  project?: string
+  issueCode?: number
+  requirementCode?: number
+}
+
 export class CodingService {
-  readonly client: CodingApi
-  readonly mode: CodingMode
-  private readonly mock?: MockCodingClient
+  private client: CodingApi
+  private mock?: MockCodingClient
+  private config: Config
+  private cacheScope: string
+  private configurationError?: string
   private readonly cache: TtlCache
   private readonly kv: FileKV
+  /** DescribeCodingCurrentUser result, scoped so a connection change refetches. */
+  private cachedUserId?: number
+  private cachedUserIdScope?: string
 
-  constructor(private readonly ctx: Context, private readonly config: Config, private readonly logger: Logger) {
-    this.mode = config.coding.mode
-    if (this.mode === 'mock') {
-      this.mock = new MockCodingClient()
-      this.client = this.mock
-    } else {
-      this.client = new CodingClient({
-        gateway: resolveGateway(config),
-        authMode: config.coding.authMode,
-        timeoutMs: config.coding.timeoutMs,
-        resolveToken: () => this.resolveToken(),
-      })
-    }
+  constructor(private readonly ctx: Context, config: Config, private readonly logger: Logger) {
+    this.config = config
     this.kv = new FileKV(`${resolveRoot(config.workspace.root)}/.devstudio/cache`)
     this.cache = new TtlCache(this.kv)
+    const built = createCodingClient(config, () => this.resolveToken())
+    this.client = built.client
+    this.mock = built.mock
+    this.cacheScope = cacheScopeFor(config)
+  }
+
+  get mode(): CodingMode {
+    return this.config.coding.mode
+  }
+
+  /** Last volatile reconfiguration failure, surfaced through health. */
+  get configError(): string | undefined {
+    return this.configurationError
+  }
+
+  /** Live Action allowlist; edits take effect without remounting the plugin. */
+  get allowedActions(): readonly string[] {
+    return this.config.coding.actionWhitelist
+  }
+
+  /** Live truncation limit for the generic tool result. */
+  get maxResultChars(): number {
+    return this.config.coding.maxResultChars
+  }
+
+  /**
+   * One raw CODING OpenAPI call. Reads keep the client's retry and URL
+   * fallback; writes make exactly one request because they are not idempotent.
+   * The result is always a string; truncation and its marker are applied here.
+   */
+  async callOpenApi(
+    action: string,
+    params: Record<string, unknown>,
+    callId?: string,
+  ): Promise<{ action: string; data: string; truncated?: boolean }> {
+    if (!isValidActionName(action) || !this.allowedActions.includes(action)) {
+      throw new CodingError('INVALID_ARGUMENT', `Action ${action} 不在允许列表`)
+    }
+    const write = !isReadAction(action)
+    try {
+      const result = readEnvelope(await this.client.call<unknown>(action, params, { retry: !write }))
+      const text = stringifyResult(result.data, this.maxResultChars)
+      if (write) {
+        const event = writeEvent(action, params, callId)
+        if (this.ctx.parallel) await this.ctx.parallel('devstudio/openapi-write', event)
+        else this.ctx.emit?.('devstudio/openapi-write', event)
+      }
+      return { action, ...text }
+    } catch (error) {
+      throw toolError(error)
+    }
+  }
+
+  /**
+   * Apply a volatile settings change. Structural connection fields rebuild the
+   * client; cache TTL and list limits are read live from `this.config`.
+   */
+  reconfigure(next: Config): void {
+    const previous = {
+      config: this.config,
+      client: this.client,
+      mock: this.mock,
+      cacheScope: this.cacheScope,
+    }
+    const rebuild = connectionChanged(previous.config, next)
+    try {
+      this.config = next
+      this.cacheScope = cacheScopeFor(next)
+      this.cachedUserId = undefined
+      this.cachedUserIdScope = undefined
+      if (rebuild) {
+        const built = createCodingClient(next, () => this.resolveToken())
+        this.client = built.client
+        this.mock = built.mock
+        this.cache.clear()
+      }
+      this.configurationError = undefined
+    } catch (error) {
+      this.config = previous.config
+      this.client = previous.client
+      this.mock = previous.mock
+      this.cacheScope = previous.cacheScope
+      this.configurationError = String((error as Error)?.message ?? error)
+      throw error
+    }
   }
 
   async authState(): Promise<{ configured: boolean }> {
-    if (this.mode === 'mock') return { configured: true }
     try {
       const credentials = this.credentials()
       if (!credentials) return { configured: Boolean(await this.resolveToken()) }
@@ -62,13 +153,70 @@ export class CodingService {
       }
       return { configured: Boolean(info?.configured) }
     } catch {
-      return { configured: Boolean(await this.resolveToken()) }
+      try {
+        return { configured: Boolean(await this.resolveToken()) }
+      } catch {
+        return { configured: false }
+      }
     }
+  }
+
+  /** Read-only credential presence for a reference name; never returns a secret. */
+  async credentialStatus(ref: string): Promise<{
+    ref: string
+    configured: boolean
+    writable: boolean
+    source?: string
+  }> {
+    const credentials = this.credentials()
+    if (!credentials) return { ref, configured: false, writable: false }
+    try {
+      const info = (await credentials.describe(ref as never)) as
+        | { configured?: boolean; writable?: boolean; source?: string }
+        | undefined
+      return {
+        ref,
+        configured: Boolean(info?.configured),
+        writable: Boolean(info?.writable),
+        ...(info?.source ? { source: info.source } : {}),
+      }
+    } catch {
+      return { ref, configured: false, writable: false }
+    }
+  }
+
+  /** Write a token to the provider-managed credential store; never to plugin config. */
+  async setCredential(ref: string, value: string): Promise<{ ref: string; configured: boolean; writable: boolean; source?: string }> {
+    assertCredentialRef(ref)
+    if (value.trim() === '') throw new CodingError('INVALID_ARGUMENT', '令牌不能为空')
+    const credentials = this.credentials()
+    if (!credentials) throw new CodingError('DSH_UNAVAILABLE', '凭据服务不可用')
+    const info = (await credentials.describe(ref as never)) as { writable?: boolean } | undefined
+    if (info?.writable === false) throw new CodingError('FORBIDDEN', '当前凭据来源不可写')
+    try {
+      await credentials.set(ref as never, value)
+    } catch (error) {
+      throw new CodingError('UPSTREAM_ERROR', String((error as Error)?.message ?? error))
+    }
+    return this.credentialStatus(ref)
+  }
+
+  /** Remove a stored token from the provider-managed credential store. */
+  async clearCredential(ref: string): Promise<{ ref: string; configured: boolean; writable: boolean; source?: string }> {
+    assertCredentialRef(ref)
+    const credentials = this.credentials()
+    if (!credentials) throw new CodingError('DSH_UNAVAILABLE', '凭据服务不可用')
+    try {
+      await credentials.unset(ref as never)
+    } catch (error) {
+      throw new CodingError('UPSTREAM_ERROR', String((error as Error)?.message ?? error))
+    }
+    return this.credentialStatus(ref)
   }
 
   async listProjects(team: string, force = false): Promise<CacheResult<ProjectSummary[]>> {
     return this.cache.get(
-      `devstudio.cache.projects:${this.mode}:${team}`,
+      `devstudio.cache.projects:${this.cacheScope}`,
       this.config.cache.projectsTtlMs,
       () => this.fetchProjects(),
       force,
@@ -77,7 +225,7 @@ export class CodingService {
 
   async listIterations(project: string, force = false): Promise<CacheResult<IterationSummary[]>> {
     return this.cache.get(
-      `devstudio.cache.iterations:${this.mode}:${project}`,
+      `devstudio.cache.iterations:${this.cacheScope}:${project}`,
       this.config.cache.iterationsTtlMs,
       () => this.fetchIterations(project),
       force,
@@ -85,7 +233,7 @@ export class CodingService {
   }
 
   async listIssues(project: string, query: IssueQuery, force = false): Promise<CacheResult<IssueSummary[]>> {
-    const key = `devstudio.cache.issues:${this.mode}:${project}:${query.iteration ?? ''}:${shortHash(JSON.stringify(query))}`
+    const key = `devstudio.cache.issues:${this.cacheScope}:${project}:${query.iteration ?? ''}:${shortHash(JSON.stringify(query))}`
     return this.cache.get(
       key,
       this.config.cache.issuesTtlMs,
@@ -96,9 +244,9 @@ export class CodingService {
 
   async getIssue(project: string, code: number, force = false): Promise<CacheResult<IssueDetail>> {
     return this.cache.get(
-      `devstudio.cache.issue:${this.mode}:${project}:${code}`,
+      `devstudio.cache.issue:${this.cacheScope}:${project}:${code}`,
       this.config.cache.detailTtlMs,
-      async () => normalizeIssueDetail(await this.client.call('DescribeIssue', {
+      async () => normalizeIssueDetail(await this.call('DescribeIssue', {
         ProjectName: project,
         IssueCode: code,
         ShowImageOutUrl: true,
@@ -109,9 +257,9 @@ export class CodingService {
 
   async getComments(project: string, code: number, force = false): Promise<CacheResult<Comment[]>> {
     return this.cache.get(
-      `devstudio.cache.comments:${this.mode}:${project}:${code}`,
+      `devstudio.cache.comments:${this.cacheScope}:${project}:${code}`,
       this.config.cache.detailTtlMs,
-      async () => normalizeComments(await this.client.call('DescribeIssueCommentList', {
+      async () => normalizeComments(await this.call('DescribeIssueCommentList', {
         ProjectName: project,
         IssueCode: code,
         ShowFileId: true,
@@ -122,9 +270,9 @@ export class CodingService {
 
   async getRelations(project: string, code: number, force = false): Promise<CacheResult<IssueRelation[]>> {
     return this.cache.get(
-      `devstudio.cache.relations:${this.mode}:${project}:${code}`,
+      `devstudio.cache.relations:${this.cacheScope}:${project}:${code}`,
       this.config.cache.relationsTtlMs,
-      async () => normalizeRelations(await this.client.call('DescribeRequirementDefectRelation', {
+      async () => normalizeRelations(await this.call('DescribeRequirementDefectRelation', {
         ProjectName: project,
         RequirementCode: code,
       })),
@@ -133,7 +281,7 @@ export class CodingService {
   }
 
   async getAttachmentUrl(project: string, code: number, fileId: string): Promise<string> {
-    const payload = await this.client.call('DescribeIssueFileUrl', {
+    const payload = await this.call('DescribeIssueFileUrl', {
       ProjectName: project,
       IssueCode: code,
       FileId: Number.isFinite(Number(fileId)) ? Number(fileId) : fileId,
@@ -141,6 +289,27 @@ export class CodingService {
     const url = normalizeAttachmentUrlFrom(payload, fileId)
     if (!url) throw new CodingError('NOT_FOUND', '附件地址不存在')
     return url
+  }
+
+  /** Cache-side subscriber: invalidate entries touched by a raw write event. */
+  async invalidateWriteCache(event: OpenApiWriteEvent): Promise<void> {
+    if (event.project && event.issueCode !== undefined) {
+      await this.invalidateIssue(event.project, event.issueCode)
+    }
+    if (
+      event.action === 'CreateRequirementDefectRelation' &&
+      event.project &&
+      event.requirementCode !== undefined
+    ) {
+      await this.kv.delete(
+        `devstudio.cache.relations:${this.cacheScope}:${event.project}:${event.requirementCode}`,
+      )
+    }
+  }
+
+  private async invalidateIssue(project: string, code: number): Promise<void> {
+    await this.kv.delete(`devstudio.cache.issue:${this.cacheScope}:${project}:${code}`)
+    await this.kv.delete(`devstudio.cache.comments:${this.cacheScope}:${project}:${code}`)
   }
 
   get kvStore(): FileKV {
@@ -160,6 +329,8 @@ export class CodingService {
     return this.ctx.get<{
       resolve(ref: unknown): Promise<{ value?: string } | string | undefined>
       describe(ref: unknown): Promise<unknown>
+      set(ref: unknown, value: string): Promise<void>
+      unset(ref: unknown): Promise<void>
     }>('credentials')
   }
 
@@ -174,24 +345,42 @@ export class CodingService {
     return resolved?.value || undefined
   }
 
+  private async call<T>(action: string, body: Record<string, unknown> = {}): Promise<T> {
+    return readResponse(await this.client.call<T>(action, body))
+  }
+
   private async fetchProjects(): Promise<ProjectSummary[]> {
-    const collected: ProjectSummary[] = []
-    for (let page = 1; page <= this.config.coding.maxPages; page += 1) {
-      const payload = await this.client.call('DescribeCodingProjects', {
-        PageNumber: page,
-        PageSize: this.config.coding.pageSize,
-      })
-      const items = normalizeProjects(payload)
-      collected.push(...items)
-      if (items.length < this.config.coding.pageSize) break
+    const userId = await this.resolveUserId()
+    const payload = await this.call('DescribeUserProjects', { UserId: userId })
+    return normalizeProjects(payload)
+  }
+
+  /**
+   * Project listing needs the numeric user id, always resolved through
+   * `DescribeCodingCurrentUser` once per connection and cached.
+   */
+  private async resolveUserId(): Promise<number> {
+    if (this.cachedUserId !== undefined && this.cachedUserIdScope === this.cacheScope) {
+      return this.cachedUserId
     }
-    return dedupeBy(collected, (item) => item.name)
+    let id: number | undefined
+    try {
+      id = normalizeCurrentUser(await this.call('DescribeCodingCurrentUser', {})).id
+    } catch (error) {
+      throw autoUserIdError(error)
+    }
+    if (id === undefined) {
+      throw new CodingError('UPSTREAM_ERROR', '获取当前用户失败：DescribeCodingCurrentUser 未返回 User.Id')
+    }
+    this.cachedUserId = id
+    this.cachedUserIdScope = this.cacheScope
+    return id
   }
 
   private async fetchIterations(project: string): Promise<IterationSummary[]> {
     const collected: IterationSummary[] = []
     for (let page = 0; page < this.config.coding.maxPages; page += 1) {
-      const payload = await this.client.call('DescribeIterationList', {
+      const payload = await this.call('DescribeIterationList', {
         ProjectName: project,
         Offset: page * this.config.coding.pageSize,
         Limit: this.config.coding.pageSize,
@@ -208,17 +397,16 @@ export class CodingService {
     const limit = Math.min(query.limit ?? this.config.coding.pageSize, this.config.coding.pageSize * this.config.coding.maxPages)
     const conditions = buildConditions(query)
 
-    for (let page = 1; page <= this.config.coding.maxPages && collected.length < limit; page += 1) {
-      const payload = await this.client.call('DescribeIssueListWithPage', {
+    for (let page = 0; page < this.config.coding.maxPages && collected.length < limit; page += 1) {
+      const payload = await this.call('DescribeIssueList', {
         ProjectName: project,
         IssueType: query.type ?? 'ALL',
         Conditions: conditions,
         SortKey: 'UPDATED_AT',
         SortValue: 'DESC',
-        PageNumber: page,
-        PageSize: this.config.coding.pageSize,
-        ExcludeSubTask: false,
-        ShowSubIssues: true,
+        Offset: page * this.config.coding.pageSize,
+        Limit: this.config.coding.pageSize,
+        ShowImageOutUrl: true,
       })
       const items = normalizeIssues(payload)
       collected.push(...items)
@@ -228,12 +416,100 @@ export class CodingService {
   }
 }
 
+/** Cache owner subscribes to raw write events; the call path never invalidates directly. */
+export function registerWriteCacheInvalidation(ctx: Context, service: CodingService): void {
+  ctx.on?.('devstudio/openapi-write', (event: OpenApiWriteEvent) => service.invalidateWriteCache(event))
+}
+
+function writeEvent(
+  action: string,
+  params: Record<string, unknown>,
+  callId?: string,
+): OpenApiWriteEvent {
+  return {
+    action,
+    ...(callId ? { callId } : {}),
+    ...(typeof params.ProjectName === 'string' ? { project: params.ProjectName } : {}),
+    ...(typeof params.IssueCode === 'number' ? { issueCode: params.IssueCode } : {}),
+    ...(typeof params.RequirementCode === 'number' ? { requirementCode: params.RequirementCode } : {}),
+  }
+}
+
+function toolError(error: unknown): unknown {
+  if (!isCodingError(error)) return error
+  const identity = [
+    error.code,
+    error.requestId ? `RequestId=${error.requestId}` : undefined,
+  ].filter(Boolean).join(', ')
+  const wrapped = new CodingError(
+    error.code,
+    `[${identity}] ${error.message}`,
+    error.retryAfter,
+    error.upstreamCode,
+  )
+  if (error.requestId) wrapped.requestId = error.requestId
+  return wrapped
+}
+
+function autoUserIdError(error: unknown): unknown {
+  const hint = '获取当前用户失败'
+  if (!isCodingError(error)) {
+    return new CodingError('UPSTREAM_ERROR', `${hint}：${String((error as Error)?.message ?? error)}`)
+  }
+  const wrapped = new CodingError(error.code, `${hint}：${error.message}`, error.retryAfter, error.upstreamCode)
+  if (error.requestId) wrapped.requestId = error.requestId
+  return wrapped
+}
+
 export function buildConditions(query: IssueQuery): Array<{ Key: string; Value: string }> {
   const conditions: Array<{ Key: string; Value: string }> = []
   if (query.iteration) conditions.push({ Key: 'ITERATION', Value: String(query.iteration) })
   if (query.status) conditions.push({ Key: 'STATUS', Value: query.status })
+  if (query.assignee) conditions.push({ Key: 'ASSIGNEE', Value: query.assignee })
+  if (query.priority) conditions.push({ Key: 'PRIORITY', Value: query.priority })
   if (query.keyword) conditions.push({ Key: 'KEYWORD', Value: query.keyword })
   return conditions
+}
+
+function assertCredentialRef(ref: string): void {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(ref)) {
+    throw new CodingError('INVALID_ARGUMENT', '凭据名称必须是 POSIX 标识符')
+  }
+}
+
+function createCodingClient(
+  config: Config,
+  resolveToken: () => Promise<string | undefined>,
+): { client: CodingApi; mock?: MockCodingClient } {
+  if (config.coding.mode === 'mock') {
+    const mock = new MockCodingClient()
+    return { client: mock, mock }
+  }
+  return {
+    client: new CodingClient({
+      gateway: resolveGateway(config),
+      authMode: config.coding.authMode,
+      timeoutMs: config.coding.timeoutMs,
+      resolveToken,
+    }),
+  }
+}
+
+function connectionChanged(previous: Config, next: Config): boolean {
+  return (
+    previous.coding.mode !== next.coding.mode ||
+    previous.coding.gateway !== next.coding.gateway ||
+    previous.coding.team !== next.coding.team ||
+    previous.coding.authMode !== next.coding.authMode ||
+    previous.coding.tokenRef !== next.coding.tokenRef ||
+    previous.coding.timeoutMs !== next.coding.timeoutMs
+  )
+}
+
+function cacheScopeFor(config: Config): string {
+  return `${config.coding.mode}:${shortHash(
+    [config.coding.gateway, config.coding.team, config.coding.authMode, config.coding.tokenRef].join('|'),
+  )}`
 }
 
 function dedupeBy<T>(items: T[], keyOf: (item: T) => string): T[] {

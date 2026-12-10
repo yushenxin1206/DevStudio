@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+  Config,
   MockCodingClient,
-  applyMockStageAction,
+  normalizeActionWhitelist,
   normalizeComments,
   normalizeConfig,
   normalizeIssueDetail,
@@ -13,162 +11,353 @@ import {
   normalizeIterations,
   normalizeProjects,
   normalizeRelations,
-  putBinding,
-  readArtifact,
-  readManifest,
-  useMockAgent,
+  readResponse,
+  resolveGateway,
+  stringifyResult,
 } from '../lib/index.js'
 
-function memoryKV() {
-  const store = new Map()
-  return {
-    get: async (key) => store.get(key),
-    set: async (key, value) => store.set(key, value),
-    delete: async (key) => store.delete(key),
-  }
+const PROJECT_KEYS = [
+  'Id',
+  'CreatedAt',
+  'UpdatedAt',
+  'Status',
+  'Type',
+  'MaxMember',
+  'Name',
+  'DisplayName',
+  'Description',
+  'Icon',
+  'TeamOwnerId',
+  'UserOwnerId',
+  'StartDate',
+  'EndDate',
+  'TeamId',
+  'IsDemo',
+  'Archived',
+  'ProgramIds',
+]
+
+const ISSUE_LIST_KEYS = [
+  'ParentType',
+  'Code',
+  'Type',
+  'Name',
+  'Description',
+  'IterationId',
+  'IssueStatusId',
+  'IssueStatusName',
+  'IssueStatusType',
+  'Priority',
+  'AssigneeId',
+  'StartDate',
+  'DueDate',
+  'WorkingHours',
+  'CreatorId',
+  'StoryPoint',
+  'CreatedAt',
+  'UpdatedAt',
+  'CompletedAt',
+  'Iteration',
+  'IssueTypeDetail',
+  'IssueTypeId',
+]
+
+const ISSUE_DETAIL_KEYS = [
+  'Assignee',
+  'Code',
+  'CompletedAt',
+  'CreatedAt',
+  'Creator',
+  'DefectType',
+  'Description',
+  'DueDate',
+  'Epic',
+  'Files',
+  'IssueStatusId',
+  'IssueStatusName',
+  'IssueStatusType',
+  'IssueTypeDetail',
+  'IssueTypeId',
+  'Iteration',
+  'IterationId',
+  'Labels',
+  'Name',
+  'Parent',
+  'ParentType',
+  'Priority',
+  'ProjectModule',
+  'RequirementType',
+  'StartDate',
+  'StoryPoint',
+  'SubTasks',
+  'ThirdLinks',
+  'Type',
+  'UpdatedAt',
+  'Watchers',
+  'WorkingHours',
+  'CustomFields',
+  'Project',
+]
+
+const ITERATION_KEYS = [
+  'Name',
+  'Code',
+  'Goal',
+  'StartAt',
+  'EndAt',
+  'Assignee',
+  'Creator',
+  'Starter',
+  'Completer',
+  'Status',
+  'WaitProcessCount',
+  'ProcessingCount',
+  'CompletedCount',
+  'CompletedPercent',
+  'CreatedAt',
+  'UpdatedAt',
+]
+
+function assertKeys(record, keys, label) {
+  for (const key of keys) assert.ok(key in record, `${label} missing ${key}`)
 }
 
-test('config defaults to mock data and keeps real as an opt-in', () => {
+test('config has one data-source switch and no demo agent mode', () => {
   assert.equal(normalizeConfig({}).coding.mode, 'mock')
   assert.equal(normalizeConfig({ coding: { mode: 'real' } }).coding.mode, 'real')
-  assert.equal(normalizeConfig({ agent: { mode: 'real' } }).agent.mode, 'real')
-  assert.equal(useMockAgent(normalizeConfig({})), true)
-  assert.equal(useMockAgent(normalizeConfig({ coding: { mode: 'real' }, agent: { mode: 'real' } })), false)
+  assert.equal('agent' in normalizeConfig({ agent: { mode: 'mock' } }), false)
 })
 
-test('mock gateway covers the full browse chain through normalization', async () => {
-  const client = new MockCodingClient()
+test('Config schema exposes volatile coding/cache fields and resolves defaults', () => {
+  const resolved = Config({
+    coding: { mode: 'real', team: 'acme', gateway: 'https://{team}.coding.net/open-api' },
+  })
+  assert.equal(typeof resolved.coding.mode?.get, 'function')
+  assert.equal(typeof resolved.coding.actionWhitelist?.get, 'function')
+  assert.equal(typeof resolved.coding.maxResultChars?.get, 'function')
+  assert.equal(typeof resolved.cache.issuesTtlMs?.get, 'function')
+  assert.equal(resolved.workspace.root, '.')
 
-  const projects = normalizeProjects(await client.call('DescribeCodingProjects', { PageNumber: 1, PageSize: 10 }))
+  const normalized = normalizeConfig(resolved)
+  assert.equal(normalized.coding.mode, 'real')
+  assert.equal(normalized.coding.team, 'acme')
+  assert.equal(normalized.coding.gateway, 'https://{team}.coding.net/open-api')
+  assert.equal(normalized.coding.pageSize, 50)
+  assert.ok(normalized.coding.actionWhitelist.includes('CreateIssueComment'))
+  assert.equal(normalized.coding.maxResultChars, 100000)
+  assert.equal(normalized.cache.issuesTtlMs, 120000)
+  assert.equal(resolveGateway(normalized), 'https://acme.coding.net/open-api')
+})
+
+test('stringifyResult returns strings and appends the live truncation marker', () => {
+  const plain = stringifyResult({ ok: true }, 100)
+  assert.deepEqual(plain, { data: '{"ok":true}' })
+
+  const truncated = stringifyResult({ text: 'x'.repeat(120) }, 100)
+  assert.equal(truncated.truncated, true)
+  assert.match(truncated.data, /\[已截断\].*前 100 字符/)
+  assert.match(truncated.data, /PageSize \/ Limit/)
+})
+
+test('action whitelist keeps valid unique names and accepts an explicit empty list', () => {
   assert.deepEqual(
-    projects.map((project) => project.name),
-    ['devstudio-demo', 'payment-gateway', 'mobile-app'],
+    normalizeActionWhitelist(['DescribeIssue', 'DescribeIssue', 'bad/name', '', 'CreateIssueComment']),
+    ['DescribeIssue', 'CreateIssueComment'],
   )
+  assert.deepEqual(normalizeActionWhitelist([]), [])
+})
 
-  const iterations = normalizeIterations(
-    await client.call('DescribeIterationList', { ProjectName: 'devstudio-demo', Offset: 0, Limit: 10 }),
-  )
-  assert.deepEqual(iterations.map((iteration) => iteration.code), ['2601', '2511'])
+test('gateway override supports public team placeholders and private base URLs', () => {
+  const publicCloud = normalizeConfig({
+    coding: { mode: 'real', team: 'acme', gateway: 'https://{team}.coding.net/open-api' },
+  })
+  assert.equal(resolveGateway(publicCloud), 'https://acme.coding.net/open-api')
 
-  const issues = normalizeIssues(
-    await client.call('DescribeIssueListWithPage', {
+  const privateCloud = normalizeConfig({
+    coding: { mode: 'real', gateway: 'https://coding.example.com/open-api/' },
+  })
+  assert.equal(resolveGateway(privateCloud), 'https://coding.example.com/open-api')
+})
+
+test('mock current user and joined projects follow document.yaml', async () => {
+  const client = new MockCodingClient()
+  const current = await client.call('DescribeCodingCurrentUser', {})
+  assert.equal(current.Response.User.Id, 1)
+  assert.match(current.RequestId, /DescribeCodingCurrentUser$/)
+
+  const payload = await client.call('DescribeUserProjects', { UserId: 1 })
+  assert.ok(payload.Response)
+  assert.match(payload.RequestId, /DescribeUserProjects$/)
+  assert.equal(payload.Response.ProjectList.length, 3)
+  assertKeys(payload.Response.ProjectList[0], PROJECT_KEYS, 'project')
+
+  const projects = normalizeProjects(payload)
+  assert.deepEqual(projects.map((project) => project.name), [
+    'devstudio-demo',
+    'payment-gateway',
+    'mobile-app',
+  ])
+
+  const filtered = await client.call('DescribeUserProjects', { UserId: 1, ProjectName: 'pay' })
+  assert.deepEqual(filtered.Response.ProjectList.map((project) => project.Name), ['payment-gateway'])
+})
+
+test('mock iterations use Offset/Limit and complete iteration fields', async () => {
+  const client = new MockCodingClient()
+  const payload = await client.call('DescribeIterationList', {
+    ProjectName: 'devstudio-demo',
+    Offset: 1,
+    Limit: 1,
+  })
+  assert.equal(payload.Response.Data.TotalRow, 2)
+  assert.equal(payload.Response.Data.List.length, 1)
+  assertKeys(payload.Response.Data.List[0], ITERATION_KEYS, 'iteration')
+
+  const iterations = normalizeIterations(payload)
+  assert.deepEqual(iterations.map((iteration) => iteration.code), ['2511'])
+})
+
+test('mock issue list honors Offset/Limit, type and iteration conditions', async () => {
+  const client = new MockCodingClient()
+  const payload = await client.call('DescribeIssueList', {
+    ProjectName: 'devstudio-demo',
+    IssueType: 'ALL',
+    Conditions: [{ Key: 'ITERATION', Value: '2601' }],
+    SortKey: 'UPDATED_AT',
+    SortValue: 'DESC',
+    Offset: 1,
+    Limit: 2,
+    ShowImageOutUrl: true,
+  })
+  assert.equal(payload.Response.IssueList.length, 2)
+  assertKeys(payload.Response.IssueList[0], ISSUE_LIST_KEYS, 'issue list item')
+
+  const issues = normalizeIssues(payload)
+  assert.deepEqual(issues.map((issue) => issue.code), [102, 103])
+  assert.ok(issues.every((issue) => issue.iterationCode === '2601'))
+  assert.equal(issues[0].priority, '中')
+  assert.equal(issues[0].priorityCode, '1')
+})
+
+test('mock issue list filters assignee and priority server-side', async () => {
+  const client = new MockCodingClient()
+  const query = (conditions) =>
+    client.call('DescribeIssueList', {
       ProjectName: 'devstudio-demo',
       IssueType: 'ALL',
-      Conditions: [{ Key: 'ITERATION', Value: '2601' }],
-      PageNumber: 1,
-      PageSize: 50,
-    }),
-  )
-  assert.equal(issues.length, 3)
-  assert.ok(issues.every((issue) => issue.iterationCode === '2601'))
-  assert.equal(issues[0].code, 101)
+      Conditions: conditions,
+      SortKey: 'UPDATED_AT',
+      SortValue: 'DESC',
+      Offset: 0,
+      Limit: 50,
+      ShowImageOutUrl: true,
+    })
 
-  const detail = normalizeIssueDetail(
-    await client.call('DescribeIssue', { ProjectName: 'devstudio-demo', IssueCode: 101 }),
+  const byAssignee = normalizeIssues(
+    await query([{ Key: 'ITERATION', Value: '2601' }, { Key: 'ASSIGNEE', Value: '2' }]),
   )
+  assert.deepEqual(byAssignee.map((issue) => issue.code), [102])
+  assert.equal(byAssignee[0].assigneeName, '周宁')
+  assert.equal(byAssignee[0].assigneeId, '2')
+
+  const byPriority = normalizeIssues(
+    await query([{ Key: 'ITERATION', Value: '2601' }, { Key: 'PRIORITY', Value: '2' }]),
+  )
+  assert.deepEqual(byPriority.map((issue) => issue.code), [101])
+
+  const unassigned = normalizeIssues(await query([{ Key: 'ASSIGNEE', Value: 'UNSPECIFIC' }]))
+  assert.deepEqual(unassigned.map((issue) => issue.code), [])
+})
+
+test('mock issue detail covers all documented top-level fields', async () => {
+  const client = new MockCodingClient()
+  const payload = await client.call('DescribeIssue', { ProjectName: 'devstudio-demo', IssueCode: 101 })
+  const issue = payload.Response.Issue
+  assertKeys(issue, ISSUE_DETAIL_KEYS, 'issue detail')
+  assertKeys(issue.Files[0], ['FileId', 'Name', 'Size', 'Type', 'Url'], 'attachment')
+  assertKeys(issue.Assignee, ['Id', 'Status', 'Avatar', 'Name', 'Email', 'TeamId', 'Phone', 'GlobalKey', 'TeamGlobalKey'], 'assignee')
+
+  const detail = normalizeIssueDetail(payload)
   assert.equal(detail.title, '支持从 CODING 一键发起 Agent 分析')
   assert.equal(detail.assigneeName, '林可')
+  assert.equal(detail.priority, '高')
   assert.equal(detail.attachments.length, 2)
   assert.match(detail.description, /验收标准/)
+})
 
-  const comments = normalizeComments(
-    await client.call('DescribeIssueCommentList', { ProjectName: 'devstudio-demo', IssueCode: 101 }),
-  )
-  assert.equal(comments.length, 2)
-  assert.match(comments[0].content, /关联缺陷/)
-
-  const relations = normalizeRelations(
-    await client.call('DescribeRequirementDefectRelation', {
-      ProjectName: 'devstudio-demo',
-      RequirementCode: 101,
-    }),
-  )
-  assert.equal(relations[0].code, 102)
-  assert.equal(relations[0].type, 'DEFECT')
-
-  const file = await client.call('DescribeIssueFileUrl', {
+test('mock comments and relations keep documented fields', async () => {
+  const client = new MockCodingClient()
+  const commentsPayload = await client.call('DescribeIssueCommentList', {
     ProjectName: 'devstudio-demo',
     IssueCode: 101,
-    FileId: 'file-101-1',
+    ShowFileId: true,
   })
-  assert.equal(file.Url, '/devstudio/api/mock/attachments/file-101-1')
+  const rawComment = commentsPayload.Response.CommentList[0]
+  assertKeys(
+    rawComment,
+    ['CommentId', 'ParentId', 'Content', 'RawContent', 'CreatorId', 'CreatedAt', 'UpdatedAt'],
+    'comment',
+  )
+  const comments = normalizeComments(commentsPayload)
+  assert.equal(comments.length, 2)
+  assert.equal(comments[0].creatorId, 1)
+  assert.equal(comments[0].author, undefined)
+  assert.match(comments[0].content, /关联缺陷/)
+  assert.equal(comments[1].parentId, '10101')
 
+  const relationsPayload = await client.call('DescribeRequirementDefectRelation', {
+    ProjectName: 'devstudio-demo',
+    RequirementCode: 101,
+  })
+  const rawRelation = relationsPayload.Response.Issues[0]
+  assertKeys(
+    rawRelation,
+    ['Assignee', 'Code', 'IssueStatusId', 'IssueStatusName', 'IssueStatusType', 'IssueTypeDetail', 'Name', 'Priority', 'Type'],
+    'relation',
+  )
+  const relations = normalizeRelations(relationsPayload)
+  assert.equal(relations[0].code, 102)
+  assert.equal(relations[0].type, 'DEFECT')
+})
+
+test('mock attachment URL returns the documented URL arrays', async () => {
+  const client = new MockCodingClient()
+  const payload = await client.call('DescribeIssueFileUrl', {
+    ProjectName: 'devstudio-demo',
+    IssueCode: 101,
+    FileId: 10101,
+  })
+  assert.equal(payload.Response.Url, '/devstudio/api/mock/attachments/10101')
+  assert.deepEqual(payload.Response.AttachmentFileUrl, [
+    '/devstudio/api/mock/attachments/10101',
+    '/devstudio/api/mock/attachments/10102',
+  ])
+  assert.deepEqual(payload.Response.DescriptionImageUrl, [])
+  assert.deepEqual(payload.Response.CommentImageUrl, [])
+})
+
+test('mock errors use documented CODING error codes', async () => {
+  const client = new MockCodingClient()
   await assert.rejects(
     client.call('DescribeIssue', { ProjectName: 'devstudio-demo', IssueCode: 999 }),
-    (error) => error.code === 'NOT_FOUND',
+    (error) => error.code === 'NOT_FOUND' && error.upstreamCode === 'ResourceNotFound',
+  )
+  await assert.rejects(
+    client.call('DescribeUserProjects', {}),
+    (error) => error.code === 'INVALID_ARGUMENT' && error.upstreamCode === 'MissingParameter',
+  )
+  await assert.rejects(
+    client.call('DescribeUserProjects', { UserId: 0 }),
+    (error) => error.code === 'INVALID_ARGUMENT' && error.upstreamCode === 'InvalidParameterValue',
+  )
+  await assert.rejects(
+    client.call('DescribeNotImplemented'),
+    (error) => error.code === 'INVALID_ARGUMENT' && error.upstreamCode === 'InvalidParameter',
   )
 })
 
-test('mock agent drives start → approve → reject → retry to a complete run', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'devstudio-mock-'))
-  const kv = memoryKV()
-  const config = normalizeConfig({ workspace: { root } })
+test('readResponse unwraps both mock and live envelopes', async () => {
   const client = new MockCodingClient()
-  const detail = normalizeIssueDetail(
-    await client.call('DescribeIssue', { ProjectName: 'devstudio-demo', IssueCode: 101 }),
-  )
-  const service = {
-    kvStore: kv,
-    getIssue: async () => ({ value: detail, stale: false, fetchedAt: Date.now() }),
-  }
-  const binding = {
-    sessionId: 'ds-mock-test',
-    workspaceRoot: root,
-    team: '',
-    project: 'devstudio-demo',
-    issueCode: 101,
-    issueType: 'REQUIREMENT',
-    title: detail.title,
-    lastStage: 'analyze',
-    stageStatus: 'running',
-    artifacts: [],
-    updatedAt: Date.now(),
-  }
-
-  try {
-    await putBinding(kv, binding)
-
-    const started = await applyMockStageAction(service, binding, 'start', 'analyze', config)
-    assert.equal(started.lastStage, 'analyze')
-    assert.equal(started.stageStatus, 'waiting_approval')
-    assert.equal(started.artifacts.length, 1)
-
-    const analyze = await readArtifact(root, binding.sessionId, 'analyze')
-    assert.match(analyze.content, /# 分析 · #101/)
-    assert.match(analyze.content, /Mock 演示数据/)
-
-    const testcases = await applyMockStageAction(service, started, 'approve', 'analyze', config)
-    assert.equal(testcases.lastStage, 'testcases')
-    assert.equal(testcases.stageStatus, 'waiting_approval')
-    assert.equal(testcases.artifacts.length, 2)
-
-    const rejected = await applyMockStageAction(service, testcases, 'reject', 'testcases', config, '补充异常场景')
-    assert.equal(rejected.lastStage, 'testcases')
-    const rejectedArtifact = await readArtifact(root, binding.sessionId, 'testcases')
-    assert.equal(rejectedArtifact.entry.version, 2)
-    assert.match(rejectedArtifact.content, /打回意见/)
-    assert.match(rejectedArtifact.content, /补充异常场景/)
-
-    const design = await applyMockStageAction(service, rejected, 'approve', 'testcases', config)
-    assert.equal(design.lastStage, 'design')
-    const verify = await applyMockStageAction(service, design, 'approve', 'design', config)
-    assert.equal(verify.lastStage, 'verify')
-    const done = await applyMockStageAction(service, verify, 'approve', 'verify', config)
-    assert.equal(done.stageStatus, 'approved')
-
-    const manifest = await readManifest(join(root, '.devstudio', 'runs', binding.sessionId))
-    assert.deepEqual(
-      manifest.stages.map((entry) => `${entry.stage}:v${entry.version}`),
-      ['analyze:v1', 'testcases:v1', 'testcases:v2', 'design:v1', 'verify:v1'],
-    )
-    assert.equal(manifest.stages.filter((entry) => entry.approved).length, 4)
-
-    const analyzeAgain = await applyMockStageAction(service, done, 'retry', 'verify', config)
-    assert.equal(analyzeAgain.lastStage, 'verify')
-    assert.equal(analyzeAgain.stageStatus, 'waiting_approval')
-    const verifyLatest = await readArtifact(root, binding.sessionId, 'verify')
-    assert.equal(verifyLatest.entry.version, 2)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  const payload = await client.call('DescribeUserProjects', { UserId: 1 })
+  assert.equal(readResponse(payload).ProjectList.length, 3)
 })

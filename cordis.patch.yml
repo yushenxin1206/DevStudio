@@ -3,8 +3,9 @@
       name: '@devstudio/dsh-coding'
       config:
         coding:
-          # mock: 使用内置演示数据，无需令牌；real: 走真实 CODING 网关
+          # mock: 使用 document.yaml 结构的 Mock 数据；real: 走真实 CODING 网关
           mode: 'mock'
+          # 公有云按 {team} 拼接；私有部署可改为完整 API 根，如 https://coding.example.com/open-api
           gateway: 'https://{team}.coding.net/open-api'
           team: ''
           authMode: 'token'
@@ -21,9 +22,3 @@
         workspace:
           root: '.'
           projectMap: {}
-        agent:
-          # auto: 真实模式下优先真实 Agent，失败时回退演示 Agent
-          mode: 'auto'
-          readOnly: true
-          stageOrder: ['analyze', 'testcases', 'design', 'verify']
-          maxFileBytes: 1048576

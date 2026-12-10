@@ -1,9 +1,5 @@
 export type IssueType = 'ALL' | 'REQUIREMENT' | 'DEFECT' | 'MISSION' | 'EPIC' | 'SUB_TASK'
 
-export type RunStage = 'analyze' | 'testcases' | 'design' | 'verify'
-
-export type StageStatus = 'idle' | 'running' | 'waiting_approval' | 'approved' | 'failed'
-
 export interface ProjectSummary {
   name: string
   displayName: string
@@ -27,6 +23,8 @@ export interface IssueSummary {
   statusName?: string
   statusType?: string
   priority?: string
+  priorityCode?: string
+  assigneeId?: string
   assigneeName?: string
   iterationCode?: string
   updatedAt?: number
@@ -43,10 +41,13 @@ export interface Attachment {
 export interface Comment {
   id: string
   author?: string
+  creatorId?: number
   content: string
   rawContent?: string
   createdAt?: number
+  updatedAt?: number
   parentId?: string
+  fileIds?: number[]
 }
 
 export interface IssueRelation {
@@ -69,30 +70,27 @@ export interface IssueQuery {
   iteration?: string
   type?: IssueType
   status?: string
+  /** CODING user id, comma-separated ids, or `UNSPECIFIC`. */
+  assignee?: string
+  /** CODING priority code (`0`–`3`), comma-separated codes are accepted. */
+  priority?: string
   keyword?: string
   limit?: number
 }
 
+/** One issue owns exactly one long-lived conversation. */
 export interface IssueBinding {
   sessionId: string
-  workspaceRoot: string
   team: string
   project: string
   issueCode: number
   issueType: Exclude<IssueType, 'ALL'>
   title: string
-  lastStage: RunStage | null
-  stageStatus: StageStatus
-  artifacts: Array<{ stage: string; version: number; path: string; sha256: string }>
   updatedAt: number
 }
 
-export interface ArtifactEntry {
-  stage: RunStage
-  version: number
-  format: 'md' | 'json'
-  path: string
-  sha256: string
-  createdAt: number
-  approved: boolean
+export interface IssueStatus {
+  id: number
+  name: string
+  type: string
 }

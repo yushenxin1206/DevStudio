@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "DevStudio",
-    "description": "Browse CODING projects and issues, then hand an issue to an agent for staged analysis."
+    "description": "Browse CODING projects and issues, open a persistent conversation, and confirm before writing.",
+    "detail": "docs/PLUGIN-DETAIL.md"
   }
 }

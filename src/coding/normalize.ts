@@ -3,6 +3,7 @@ import type {
   Comment,
   IssueDetail,
   IssueRelation,
+  IssueStatus,
   IssueSummary,
   IssueType,
   IterationSummary,
@@ -23,6 +24,14 @@ export function normalizeProjects(payload: unknown): ProjectSummary[] {
       archived: bool(record.Archived),
     }
   }).filter((item) => item.name !== '')
+}
+
+/** Current user: `Response.User.Id`; no other field is needed by the plugin. */
+export function normalizeCurrentUser(payload: unknown): { id?: number } {
+  const record = asRecord(unwrap(payload))
+  const user = asRecord(record.User ?? record.user ?? record)
+  const id = num(user.Id ?? user.id)
+  return id !== undefined && Number.isInteger(id) && id > 0 ? { id } : {}
 }
 
 /** Iteration list: `Response.Data.List`; the API identifies iterations by Code. */
@@ -55,14 +64,20 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
   if (code === undefined) return undefined
   const iteration = asRecord(record.Iteration)
   const assignee = asRecord(record.Assignee)
+  const assignees = asArray(record.Assignees)
+  const firstAssignee = asRecord(assignees[0])
+  const priorityCode = str(record.Priority)
   return {
     code,
     type: normalizeIssueType(record.Type ?? record.IssueType) as Exclude<IssueType, 'ALL'>,
     title: str(record.Name) ?? str(record.Title) ?? `#${code}`,
     statusName: str(record.IssueStatusName) ?? str(record.StatusName),
     statusType: str(record.IssueStatusType),
-    priority: str(record.Priority),
-    assigneeName: str(assignee.Name) ?? str(record.AssigneeName),
+    priority: priorityLabel(priorityCode),
+    priorityCode,
+    assigneeId: codeText(record.AssigneeId) ?? codeText(assignee.Id) ?? codeText(firstAssignee.Id),
+    assigneeName:
+      str(assignee.Name) ?? str(firstAssignee.Name) ?? str(record.AssigneeName),
     iterationCode: codeText(iteration.Code) ?? codeText(record.IterationCode),
     updatedAt: num(record.UpdatedAt),
   }
@@ -92,13 +107,17 @@ export function normalizeComments(payload: unknown): Comment[] {
   const list = listFrom(payload, ['CommentList', 'List', 'Comments'])
   return list.map((item) => {
     const record = asRecord(item)
+    const creatorId = num(record.CreatorId)
     return {
       id: String(record.CommentId ?? record.Id ?? ''),
       author: str(record.CreatorName) ?? str(asRecord(record.Creator).Name) ?? str(record.Author),
+      creatorId,
       content: stripHtml(str(record.RawContent) ?? str(record.Content) ?? ''),
       rawContent: str(record.Content),
       createdAt: num(record.CreatedAt),
+      updatedAt: num(record.UpdatedAt),
       parentId: record.ParentId ? String(record.ParentId) : undefined,
+      fileIds: asArray(record.FileId).map((id) => num(id)).filter((id): id is number => id !== undefined),
     }
   })
 }
@@ -116,6 +135,24 @@ export function normalizeRelations(payload: unknown): IssueRelation[] {
       relation: 'related',
     }
   })
+}
+
+/** Status list: `Response.ProjectIssueStatusList` (id, name, type per issue type). */
+export function normalizeIssueStatuses(payload: unknown): IssueStatus[] {
+  const list = listFrom(payload, ['ProjectIssueStatusList', 'List', 'IssueStatusList'])
+  return list
+    .map((item) => {
+      const record = asRecord(item)
+      const status = asRecord(record.IssueStatus)
+      const id = num(record.IssueStatusId ?? status.Id ?? record.Id)
+      if (id === undefined) return undefined
+      return {
+        id,
+        name: str(status.Name) ?? str(record.Name) ?? String(id),
+        type: str(status.Type) ?? str(record.Type) ?? 'TODO',
+      }
+    })
+    .filter((item): item is IssueStatus => item !== undefined)
 }
 
 /** Attachment URL: `Response.Url`, or a list of pre-signed URLs. */
@@ -216,6 +253,12 @@ function codeText(value: unknown): string | undefined {
 
 function bool(value: unknown): boolean {
   return value === true || value === 'true' || value === 1
+}
+
+/** CODING stores priority as `0`–`3`; the UI uses human-readable labels. */
+function priorityLabel(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  return { '0': '低', '1': '中', '2': '高', '3': '紧急' }[value] ?? value
 }
 
 function dateStr(value: unknown): string | undefined {

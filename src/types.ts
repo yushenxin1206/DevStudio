@@ -22,9 +22,24 @@ export interface UserMessage {
 
 export interface Agent {
   id: string
+  session?: unknown
   followup(message: UserMessage): void
   steer(message: UserMessage): void
   inject(message: UserMessage): void
+}
+
+/** Host permission preset (`read-only`, `workspace-write`, `danger-full-access`, `auto`, `custom`). */
+export interface PermissionPresetsLike {
+  current(session: unknown): string
+}
+
+export type ApprovalPolicy = 'ask' | 'never'
+
+/** Host approval seam; `overrideOf` returns the session's logged policy. */
+export interface ApprovalLike {
+  request(request: unknown): Promise<string>
+  overrideOf?(session: unknown): ApprovalPolicy | undefined
+  config?: { policy?: ApprovalPolicy }
 }
 
 export interface AgentHandle {
@@ -35,7 +50,15 @@ export interface AgentHandle {
 export interface ToolRunContext {
   signal?: AbortSignal
   agent?: Agent
+  callId?: string
 }
+
+/** Pre-dispatch decision returned by a `tools/pre-execute` listener. */
+export type PreToolDecision =
+  | { kind: 'allow' }
+  | { kind: 'deny'; reason: string }
+  | { kind: 'cancel' }
+  | { kind: 'ask'; reason?: string; displayReason?: { readonly en: string; readonly [locale: string]: string } }
 
 export interface ToolDefinitionLike {
   name: string
@@ -90,12 +113,18 @@ export interface Context {
   sessions: unknown
   commands: { register(definition: unknown): unknown }
   skills: { register(definition: unknown): unknown }
-  approval: { request(request: unknown): Promise<string> }
+  approval: ApprovalLike
   sandbox: unknown
   credentials?: CredentialProviderLike
   storage: unknown
   webServer: WebServerLike
   connection?: ConnectionLike
+  /** Cordis event listener registration (waterfall capable). */
+  on?(event: string, listener: (payload: any, next: () => Promise<any>) => any): unknown
+  /** Cordis synchronous event broadcast. */
+  emit?(event: string, ...args: any[]): void
+  /** Cordis awaited event broadcast (all listener promises settle). */
+  parallel?(event: string, ...args: any[]): Promise<any[]>
   /** Cordis service lookup that does not require declaring the dependency. */
   get<T = unknown>(name: string): T | undefined
   logger?: {
