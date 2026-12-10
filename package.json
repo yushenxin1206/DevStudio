@@ -1,8 +1,8 @@
 {
   "name": "@devstudio/dsh-coding",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
-  "description": "DevStudio: CODING workbench plugin for DeepSeek Harness",
+  "description": "CODING 项目与事项工作台：浏览事项、打开常驻对话，写操作执行前需确认。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -16,6 +16,7 @@
     "skills",
     "prompts",
     "locale",
+    "docs",
     "cordis.patch.yml"
   ],
   "dsh": {
@@ -28,7 +29,9 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-ui-workspace"
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]
     }
   },
@@ -43,6 +46,7 @@
     "check": "npm run build && npm run typecheck && npm test"
   },
   "devDependencies": {
+    "@deepseek-ai/schemastery": "^3.19.0",
     "@types/node": "^22.10.2",
     "@types/react": "^18.3.12",
     "esbuild": "^0.24.0",
