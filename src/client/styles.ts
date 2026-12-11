@@ -734,6 +734,7 @@ export const workspaceCss = `
 }
 .ds-md-lightbox img {
   width: min(92vw, 1200px);
+  max-width: 100%;
   height: auto;
   max-height: 88vh;
   object-fit: contain;
