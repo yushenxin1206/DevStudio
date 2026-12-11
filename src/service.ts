@@ -63,6 +63,7 @@ export class CodingService {
   private readonly kv: FileKV
   /** DescribeCodingCurrentUser result, scoped so a connection change refetches. */
   private cachedUserId?: number
+  private cachedUsername?: string
   private cachedUserIdScope?: string
 
   constructor(private readonly ctx: Context, config: Config, private readonly logger: Logger) {
@@ -138,6 +139,7 @@ export class CodingService {
       this.config = next
       this.cacheScope = cacheScopeFor(next)
       this.cachedUserId = undefined
+      this.cachedUsername = undefined
       this.cachedUserIdScope = undefined
       if (rebuild) {
         const built = createCodingClient(next, () => this.resolveToken())
@@ -226,16 +228,38 @@ export class CodingService {
     return this.credentialStatus(ref)
   }
 
-  /** Username + token for the git credential helper; never exposed to tools. */
+  /**
+   * Username + token for the git credential helper; never exposed to tools.
+   * Legacy credentials store only the token. CODING git still needs a basic-auth
+   * username, so fall back to the current user's GlobalKey from the working API
+   * session instead of failing the clone.
+   */
   async gitCredential(): Promise<{
     username?: string
     token?: string
     ref: string
     source?: string
+    usernameSource?: 'credential' | 'current-user'
     error?: string
   }> {
     const ref = this.config.coding.tokenRef
-    return { ref, ...(await this.readCredentialDetailed(ref)) }
+    const detail = await this.readCredentialDetailed(ref)
+    if (detail.token && !detail.username) {
+      try {
+        const identity = await this.resolveCurrentUser()
+        if (identity.username) {
+          return { ref, ...detail, username: identity.username, usernameSource: 'current-user' }
+        }
+      } catch {
+        // Keep the missing username; the AUTH_REQUIRED message explains it.
+      }
+    }
+    return { ref, ...detail }
+  }
+
+  /** Live view of the effective config for tools that resolve paths per call. */
+  get liveConfig(): Config {
+    return this.config
   }
 
   /** Remove a stored token from the provider-managed credential store. */
@@ -573,24 +597,35 @@ export class CodingService {
 
   /**
    * Project listing needs the numeric user id, always resolved through
-   * `DescribeCodingCurrentUser` once per connection and cached.
+   * `DescribeCodingCurrentUser` once per connection and cached. The same call
+   * yields the current user's GlobalKey, used as the fallback git username for
+   * legacy token-only credentials.
    */
   private async resolveUserId(): Promise<number> {
+    const identity = await this.resolveCurrentUser()
+    return identity.id!
+  }
+
+  private async resolveCurrentUser(): Promise<{ id?: number; username?: string }> {
     if (this.cachedUserId !== undefined && this.cachedUserIdScope === this.cacheScope) {
-      return this.cachedUserId
+      return {
+        id: this.cachedUserId,
+        ...(this.cachedUsername ? { username: this.cachedUsername } : {}),
+      }
     }
-    let id: number | undefined
+    let identity: { id?: number; username?: string }
     try {
-      id = normalizeCurrentUser(await this.call('DescribeCodingCurrentUser', {})).id
+      identity = normalizeCurrentUser(await this.call('DescribeCodingCurrentUser', {}))
     } catch (error) {
       throw autoUserIdError(error)
     }
-    if (id === undefined) {
+    if (identity.id === undefined) {
       throw new CodingError('UPSTREAM_ERROR', '获取当前用户失败：DescribeCodingCurrentUser 未返回 User.Id')
     }
-    this.cachedUserId = id
+    this.cachedUserId = identity.id
+    this.cachedUsername = identity.username
     this.cachedUserIdScope = this.cacheScope
-    return id
+    return identity
   }
 
   private async fetchIterations(project: string): Promise<IterationSummary[]> {

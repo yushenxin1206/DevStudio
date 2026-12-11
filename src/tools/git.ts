@@ -16,11 +16,12 @@ const SUPPORTED = ['clone', 'fetch', 'pull', 'ls-remote'] as const
  * auth for the configured host; the model only supplies a plain URL or a local
  * repo name and never sees the token.
  */
-export function registerGitTool(ctx: Context, service: CodingService, config: Config): void {
-  const root = resolveGitRoot(config)
+export function registerGitTool(ctx: Context, service: CodingService, _config: Config): void {
+  // Resolve host/root per call: these come from volatile config and the tool
+  // must follow edits without remounting the plugin.
   const runner = new GitRunner({
-    root,
-    host: config.coding.gitHost,
+    root: () => resolveGitRoot(service.liveConfig),
+    host: () => service.liveConfig.coding.gitHost,
     credential: () => service.gitCredential(),
   })
 

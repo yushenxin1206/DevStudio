@@ -27,11 +27,18 @@ export function normalizeProjects(payload: unknown): ProjectSummary[] {
 }
 
 /** Current user: `Response.User.Id`; no other field is needed by the plugin. */
-export function normalizeCurrentUser(payload: unknown): { id?: number } {
+export function normalizeCurrentUser(payload: unknown): { id?: number; username?: string } {
   const record = asRecord(unwrap(payload))
   const user = asRecord(record.User ?? record.user ?? record)
   const id = num(user.Id ?? user.id)
-  return id !== undefined && Number.isInteger(id) && id > 0 ? { id } : {}
+  // CODING access tokens carry a "token username"; the current user's GlobalKey
+  // is the closest identity used for git basic auth when a legacy credential
+  // only stored the token itself.
+  const username = str(user.GlobalKey) ?? str(user.Name) ?? str(user.Email)
+  return {
+    ...(id !== undefined && Number.isInteger(id) && id > 0 ? { id } : {}),
+    ...(username ? { username } : {}),
+  }
 }
 
 /** Iteration list: `Response.Data.List`; the API identifies iterations by Code. */

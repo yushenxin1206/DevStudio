@@ -40,10 +40,10 @@ export interface GitRunResult {
 }
 
 export interface GitRunnerOptions {
-  /** Absolute directory that contains every clone. */
-  root: string
-  /** Only this http(s) host may receive credentials. */
-  host: string
+  /** Absolute directory that contains every clone, or a getter for live config. */
+  root: string | (() => string)
+  /** Only this http(s) host may receive credentials; getter allowed. */
+  host: string | (() => string)
   credential: () => Promise<GitCredential>
   timeoutMs?: number
   maxOutputChars?: number
@@ -55,11 +55,17 @@ export interface GitRunnerOptions {
  * files. Operations on the same repository are serialized to avoid index locks.
  */
 export class GitRunner {
-  private readonly root: string
   private readonly queues = new Map<string, Promise<unknown>>()
 
-  constructor(private readonly options: GitRunnerOptions) {
-    this.root = resolve(options.root)
+  constructor(private readonly options: GitRunnerOptions) {}
+
+  /** Resolved per call so a live config edit changes the root without a remount. */
+  private get root(): string {
+    return resolve(typeof this.options.root === 'function' ? this.options.root() : this.options.root)
+  }
+
+  private get host(): string {
+    return typeof this.options.host === 'function' ? this.options.host() : this.options.host
   }
 
   async run(input: GitRunInput): Promise<GitRunResult> {
@@ -88,7 +94,7 @@ export class GitRunner {
   ): Promise<{ repo: string; url?: string; directory?: string }> {
     if (!repo.trim()) throw new CodingError('INVALID_ARGUMENT', 'repo 必填')
     if (action === 'clone' || action === 'ls-remote') {
-      const url = parseRemote(repo.trim(), this.options.host)
+      const url = parseRemote(repo.trim(), this.host)
       const name = repoName(url)
       await mkdir(this.root, { recursive: true })
       if (action === 'ls-remote') return { repo: name, url }
@@ -166,9 +172,9 @@ export class GitRunner {
 }
 
 /**
- * Diagnostic suffix for AUTH_REQUIRED. It names the reference and the fields
- * that were actually read so a configured-but-incomplete credential is easy to
- * tell apart from an unconfigured one. It never contains the token itself.
+ * Diagnostic suffix for AUTH_REQUIRED. It names the reference, the field names
+ * that were read, and which one is missing, so "token saved but no username"
+ * is distinguishable from "nothing saved". It never contains the token value.
  */
 function describeCredential(credential: GitCredential): string {
   const ref = credential.ref ? `凭据引用 ${credential.ref}` : '凭据引用'
@@ -179,10 +185,11 @@ function describeCredential(credential: GitCredential): string {
     credential.username ? 'username' : undefined,
   ].filter(Boolean)
   if (fields.length === 0) {
-    return `${ref} 未配置（${source}），请在插件配置页填写访问令牌和令牌用户名`
+    return `${ref} 未配置（${source}）：未配置令牌用户名（缺少字段 username）、未配置访问令牌（缺少字段 token）`
   }
-  const missing = credential.username ? 'token' : 'username'
-  return `${ref} 已读取 ${fields.join('、')}，缺少 ${missing}（${source}）`
+  const read = `已读取字段 ${fields.join('、')}（${source}）`
+  if (!credential.token) return `${ref} ${read}，未配置访问令牌（缺少字段 token）`
+  return `${ref} ${read}，未配置令牌用户名（缺少字段 username）`
 }
 
 function parseRemote(repo: string, host: string): string {

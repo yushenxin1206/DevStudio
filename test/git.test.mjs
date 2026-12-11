@@ -93,15 +93,19 @@ test('AUTH_REQUIRED reports the credential reference and the fields that were re
     () => run({ ref: 'CODING_ACCESS_TOKEN', source: 'file', token: 'super-secret-value-123' }),
     (error) => {
       assert.match(error.message, /凭据引用 CODING_ACCESS_TOKEN/)
-      assert.match(error.message, /已读取 token，缺少 username/)
-      assert.match(error.message, /来源 file/)
+      assert.match(error.message, /已读取字段 token（来源 file）/)
+      assert.match(error.message, /未配置令牌用户名（缺少字段 username）/)
       assert.doesNotMatch(error.message, /super-secret-value-123/)
       return true
     },
   )
   await assert.rejects(
+    () => run({ ref: 'CODING_ACCESS_TOKEN', source: 'env', username: 'alice' }),
+    /凭据引用 CODING_ACCESS_TOKEN 已读取字段 username（来源 env），未配置访问令牌（缺少字段 token）/,
+  )
+  await assert.rejects(
     () => run({ ref: 'CODING_ACCESS_TOKEN', source: 'file' }),
-    /凭据引用 CODING_ACCESS_TOKEN 未配置（来源 file）/,
+    /凭据引用 CODING_ACCESS_TOKEN 未配置（来源 file）：未配置令牌用户名（缺少字段 username）、未配置访问令牌（缺少字段 token）/,
   )
   await assert.rejects(() => run({ ref: 'CODING_ACCESS_TOKEN', error: 'boom' }), /读取失败：boom/)
 })

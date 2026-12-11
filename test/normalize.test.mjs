@@ -24,6 +24,10 @@ test('normalizeProjects reads Response.ProjectList', () => {
 test('normalizeCurrentUser reads Response.User.Id', () => {
   assert.deepEqual(normalizeCurrentUser({ Response: { User: { Id: 7 } } }), { id: 7 })
   assert.deepEqual(normalizeCurrentUser({ Response: { User: {} } }), {})
+  assert.deepEqual(
+    normalizeCurrentUser({ Response: { User: { Id: 7, GlobalKey: 'coding-7', Name: '林可' } } }),
+    { id: 7, username: 'coding-7' },
+  )
 })
 
 test('normalizeIterations uses Code as identity', () => {
