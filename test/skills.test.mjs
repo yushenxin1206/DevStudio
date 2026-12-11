@@ -91,14 +91,15 @@ test('skill config normalizes duplicate and blank names', () => {
   assert.deepEqual(normalizeConfig({}).skills.disabled, [])
 })
 
-test('catalog marks a same-name skill in the user DSH directory as the override', async () => {
+test('catalog reports the winning catalog entry returned by the registry', async () => {
   const home = await mkdtemp(join(tmpdir(), 'devstudio-home-'))
   const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
   const previous = process.env.DSH_HOME
   try {
     process.env.DSH_HOME = home
     await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
-    await writeSkill(join(home, 'skills'), 'alpha-skill', 'name: alpha-skill\ndescription: User alpha.')
+    // The plugin does not guess which file wins: the merged registry is the
+    // only authority, so a same-name user skill shows up as `user-dsh`.
     const catalog = new BundledSkillCatalog(
       { root, logger, isDisabled: () => new Set() },
       () => ({
@@ -106,8 +107,8 @@ test('catalog marks a same-name skill in the user DSH directory as the override'
         list: async () => [{
           name: 'alpha-skill',
           description: 'Alpha.',
-          source: 'bundled',
-          provider: 'devstudio-bundled',
+          source: 'user-dsh',
+          provider: 'filesystem',
           invocation: { modelInvocable: true, userInvocable: true },
         }],
       }),
@@ -115,6 +116,11 @@ test('catalog marks a same-name skill in the user DSH directory as the override'
     const view = await catalog.list()
     assert.deepEqual(view.skills[0].active, { source: 'user-dsh', provider: 'filesystem' })
     assert.equal(view.managedRoot, join(home, 'devstudio', 'skills'))
+    assert.deepEqual(view.registration, {
+      provider: false,
+      providerError: '插件托管目录未初始化',
+      runtime: {},
+    })
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
@@ -126,13 +132,18 @@ test('catalog marks a same-name skill in the user DSH directory as the override'
 test('managed skills upload as folders, preserve files, replace atomically, and delete', async () => {
   const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
   const managedRoot = await mkdtemp(join(tmpdir(), 'devstudio-managed-'))
+  const runtime = { lastAt: '2026-01-01T00:00:00.000Z', lastCount: 1 }
   let invalidations = 0
   try {
     await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
     const catalog = new BundledSkillCatalog(
       { root, logger, isDisabled: () => new Set() },
       () => ({ registerProvider: () => () => {}, list: async () => [] }),
-      { root: managedRoot, invalidate: () => { invalidations += 1 } },
+      {
+        root: managedRoot,
+        invalidate: () => { invalidations += 1 },
+        registration: () => ({ provider: true, runtime }),
+      },
     )
     const gamma = '---\nname: gamma-skill\ndescription: Gamma.\n---\n\n# Gamma\n'
     const folder = [
@@ -151,11 +162,13 @@ test('managed skills upload as folders, preserve files, replace atomically, and 
     assert.equal(invalidations, 1)
 
     const view = await catalog.list()
+    assert.deepEqual(view.registration, { provider: true, runtime })
     const managed = view.skills.find((skill) => skill.origin === 'managed')
     assert.equal(managed.name, 'gamma-skill')
     assert.equal(managed.editable, true)
     assert.equal(managed.deletable, true)
-    assert.deepEqual(managed.active, { source: 'plugin', provider: 'devstudio-managed' })
+    // No registry summary means the page must not claim the agent can see it.
+    assert.equal(managed.active, null)
     assert.deepEqual(managed.files.map((file) => file.path), ['scripts/run.sh', 'templates/example.md'])
 
     const noSkill = [{ path: 'empty-folder/readme.md', content: '# no skill\n' }]
@@ -226,7 +239,16 @@ test('uploading a bundled name requires overwrite and reports the shadow', async
     await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
     const catalog = new BundledSkillCatalog(
       { root, logger, isDisabled: () => new Set() },
-      () => ({ registerProvider: () => () => {}, list: async () => [] }),
+      () => ({
+        registerProvider: () => () => {},
+        list: async () => [{
+          name: 'alpha-skill',
+          description: 'Managed alpha.',
+          source: 'plugin',
+          provider: 'devstudio-managed',
+          invocation: { modelInvocable: true, userInvocable: true },
+        }],
+      }),
       { root: managedRoot, invalidate: () => {} },
     )
     const shadow = [
@@ -245,10 +267,46 @@ test('uploading a bundled name requires overwrite and reports the shadow', async
     const managed = view.skills.find((skill) => skill.origin === 'managed')
     assert.equal(bundled.readonly, true)
     assert.equal(bundled.deletable, false)
+    // Both rows show the same winner: the managed copy shadows the bundled one.
     assert.deepEqual(bundled.active, { source: 'plugin', provider: 'devstudio-managed' })
     assert.deepEqual(managed.active, { source: 'plugin', provider: 'devstudio-managed' })
   } finally {
     await rm(root, { recursive: true, force: true })
+    await rm(managedRoot, { recursive: true, force: true })
+  }
+})
+
+test('provider reports the last catalog call so the page can explain missing skills', async () => {
+  const managedRoot = await mkdtemp(join(tmpdir(), 'devstudio-managed-'))
+  try {
+    await writeSkill(managedRoot, 'gamma-skill', 'name: gamma-skill\ndescription: Gamma.')
+    const runtime = {}
+    const provider = createBundledSkillProvider({
+      root: managedRoot,
+      logger,
+      isDisabled: () => new Set(),
+      providerName: 'devstudio-managed',
+      source: 'plugin',
+      rank: 500,
+      onList: (next) => { Object.assign(runtime, next) },
+    })
+
+    const candidates = await provider.list({})
+    assert.equal(candidates.length, 1)
+    assert.equal(candidates[0].rank, 500)
+    assert.equal(candidates[0].source, 'plugin')
+    assert.equal(runtime.lastCount, 1)
+    assert.match(runtime.lastAt, /^\d{4}-\d{2}-\d{2}T/)
+
+    const catalog = new BundledSkillCatalog(
+      { root: managedRoot, logger, isDisabled: () => new Set() },
+      () => undefined,
+      { root: managedRoot, invalidate: () => {}, registration: () => ({ provider: true, runtime }) },
+    )
+    const view = await catalog.list()
+    assert.equal(view.registration.provider, true)
+    assert.equal(view.registration.runtime.lastCount, 1)
+  } finally {
     await rm(managedRoot, { recursive: true, force: true })
   }
 })

@@ -92,11 +92,28 @@ export interface SkillFileView extends BundledSkill {
   files: SkillFileEntry[]
 }
 
+export interface SkillProviderRuntime {
+  /** Last time a catalog asked this provider for candidates. */
+  lastAt?: string
+  lastCount?: number
+  lastError?: string
+}
+
+export interface SkillRegistrationView {
+  /** A managed provider is registered on the host skill registry. */
+  provider: boolean
+  /** Registration failure reason when provider is false. */
+  providerError?: string
+  /** Last observed provider-list call, useful when the agent sees no skills. */
+  runtime: SkillProviderRuntime
+}
+
 export interface SkillCatalogView {
   /** Absolute directory shipped inside this package. */
   bundledRoot: string
   /** Plugin-managed directory for uploaded skills. */
   managedRoot: string
+  registration: SkillRegistrationView
   skills: SkillFileView[]
 }
 
@@ -107,6 +124,7 @@ export interface BundledSkillOptions {
   providerName?: string
   source?: string
   rank?: number
+  onList?: (runtime: SkillProviderRuntime) => void
 }
 
 export interface BundledSkillRegistration {
@@ -160,12 +178,6 @@ export function bundledSkillsRoot(): string {
 export function managedSkillsRoot(): string {
   const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
   return join(home, 'devstudio', 'skills')
-}
-
-/** User-level skill directory, still read only so the page can report overrides. */
-export function globalSkillsRoot(): string {
-  const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
-  return join(home, 'skills')
 }
 
 export type SkillParseResult =
@@ -325,11 +337,22 @@ export function createBundledSkillProvider(options: BundledSkillOptions): SkillP
     name: providerName,
     async list(lookup): Promise<readonly SkillCandidateLike[]> {
       if (lookup.signal?.aborted === true) return []
-      const skills = await readBundledSkills(options.root, options.logger)
-      const disabled = options.isDisabled()
-      return skills
-        .filter((skill) => !disabled.has(skill.name))
-        .map((skill) => toCandidate(skill, options, providerName))
+      try {
+        const skills = await readBundledSkills(options.root, options.logger)
+        const disabled = options.isDisabled()
+        const enabled = skills.filter((skill) => !disabled.has(skill.name))
+        options.onList?.({
+          lastAt: new Date().toISOString(),
+          lastCount: enabled.length,
+        })
+        return enabled.map((skill) => toCandidate(skill, options, providerName))
+      } catch (error) {
+        options.onList?.({
+          lastAt: new Date().toISOString(),
+          lastError: String((error as Error)?.message ?? error),
+        })
+        throw error
+      }
     },
     async get(candidate): Promise<SkillDefinitionLike | undefined> {
       if (options.isDisabled().has(candidate.name)) return undefined
@@ -401,7 +424,11 @@ export class BundledSkillCatalog {
   constructor(
     private readonly options: BundledSkillOptions,
     private readonly registry: () => SkillRegistryLike | undefined,
-    private readonly managed?: { root: string; invalidate: () => void },
+    private readonly managed?: {
+      root: string
+      invalidate: () => void
+      registration?: () => SkillRegistrationView
+    },
   ) {}
 
   async list(): Promise<SkillCatalogView> {
@@ -410,7 +437,7 @@ export class BundledSkillCatalog {
       this.managed === undefined ? Promise.resolve([]) : readBundledSkills(this.managed.root, this.options.logger),
     ])
     const disabled = this.options.isDisabled()
-    const active = await this.activeByName(bundled, managed)
+    const active = await this.activeByName()
     const skills: SkillFileView[] = await Promise.all([
       ...bundled.map((skill) => this.view(skill, 'bundled', disabled, active)),
       ...managed.map((skill) => this.view(skill, 'managed', disabled, active)),
@@ -423,6 +450,11 @@ export class BundledSkillCatalog {
     return {
       bundledRoot: this.options.root,
       managedRoot: this.managed?.root ?? managedSkillsRoot(),
+      registration: this.managed?.registration?.() ?? {
+        provider: false,
+        providerError: '插件托管目录未初始化',
+        runtime: {},
+      },
       skills,
     }
   }
@@ -553,40 +585,26 @@ export class BundledSkillCatalog {
     }
   }
 
-  private async activeByName(
-    bundled: BundledSkill[],
-    managed: BundledSkill[],
-  ): Promise<Map<string, { source: string; provider: string }>> {
+  private async activeByName(): Promise<Map<string, { source: string; provider: string }>> {
     const active = new Map<string, { source: string; provider: string }>()
-    for (const skill of bundled) {
-      active.set(skill.name, { source: 'bundled', provider: DEFAULT_PROVIDER_NAME })
-    }
-    for (const skill of managed) {
-      active.set(skill.name, { source: MANAGED_SKILL_SOURCE, provider: MANAGED_SKILL_PROVIDER })
-    }
-    // The shipped local provider runs inside agent scopes, so a global-only
-    // registry read cannot see `<dshHome>/skills`. Read that root directly so
-    // the page reports a same-name user override accurately.
-    const userSkills = await readBundledSkills(globalSkillsRoot(), this.options.logger)
-    for (const skill of userSkills) {
-      active.set(skill.name, { source: 'user-dsh', provider: 'filesystem' })
-    }
     const registry = this.registry()
     if (registry?.list === undefined) return active
     try {
       const summaries: SkillSummaryLike[] = await registry.list({})
       for (const skill of summaries) {
-        if (skill.source !== 'bundled' && skill.source !== MANAGED_SKILL_SOURCE) {
-          active.set(skill.name, { source: skill.source, provider: skill.provider })
-        }
+        active.set(skill.name, { source: skill.source, provider: skill.provider })
       }
     } catch {
-      // The catalog still renders from the filesystem scan above.
+      // The page will show "未识别" and the registration diagnostics instead.
     }
     return active
   }
 
-  private requireManaged(): { root: string; invalidate: () => void } {
+  private requireManaged(): {
+    root: string
+    invalidate: () => void
+    registration?: () => SkillRegistrationView
+  } {
     if (this.managed === undefined) {
       throw new SkillOperationError(503, 'SKILL_STORAGE_UNAVAILABLE', '插件托管 skill 目录不可用')
     }

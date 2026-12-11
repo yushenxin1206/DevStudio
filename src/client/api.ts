@@ -41,9 +41,26 @@ export interface SkillFileView {
   files: SkillFileEntry[]
 }
 
+export interface SkillProviderRuntime {
+  /** Last time the catalog asked the managed provider for skills. */
+  lastAt?: string
+  lastCount?: number
+  lastError?: string
+}
+
+export interface SkillRegistrationView {
+  /** The managed provider is registered on the host skill registry. */
+  provider: boolean
+  /** Registration failure reason when provider is false. */
+  providerError?: string
+  /** Last observed provider-list call, to explain why the agent sees nothing. */
+  runtime: SkillProviderRuntime
+}
+
 export interface SkillCatalogView {
   bundledRoot: string
   managedRoot: string
+  registration: SkillRegistrationView
   skills: SkillFileView[]
 }
 

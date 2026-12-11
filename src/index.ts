@@ -17,6 +17,7 @@ import {
   registerSkillProvider,
   registerSystemPrompt,
 } from './skills.js'
+import type { SkillProviderRuntime, SkillRegistrationView } from './skills.js'
 import type { SkillRegistryLike } from './types.js'
 
 export const name = 'devstudio'
@@ -38,6 +39,7 @@ export function apply(ctx: any, rawConfig: unknown): void {
     logger,
     isDisabled: () => skillState.disabled,
   }
+  const skillRuntime: SkillProviderRuntime = {}
   const managedOptions = {
     root: managedSkillsRoot(),
     logger,
@@ -45,6 +47,9 @@ export function apply(ctx: any, rawConfig: unknown): void {
     providerName: MANAGED_SKILL_PROVIDER,
     source: MANAGED_SKILL_SOURCE,
     rank: MANAGED_SKILL_RANK,
+    onList: (runtime: SkillProviderRuntime) => {
+      Object.assign(skillRuntime, runtime)
+    },
   }
   const bundledSkills = registerSkillProvider(ctx, skillOptions)
   const managedSkills = registerSkillProvider(ctx, managedOptions)
@@ -52,11 +57,22 @@ export function apply(ctx: any, rawConfig: unknown): void {
     bundledSkills?.invalidate()
     managedSkills?.invalidate()
   }
+  const registration: SkillRegistrationView = {
+    provider: managedSkills !== undefined,
+    ...(managedSkills === undefined
+      ? { providerError: 'skills 服务不可用或 provider 注册失败，模型目录不会包含托管 skill' }
+      : {}),
+    runtime: skillRuntime,
+  }
   const skillCatalog = new BundledSkillCatalog(
     skillOptions,
     () => (ctx as { skills?: SkillRegistryLike }).skills
       ?? (ctx.get('skills') as SkillRegistryLike | undefined),
-    { root: managedOptions.root, invalidate: invalidateSkills },
+    {
+      root: managedOptions.root,
+      invalidate: invalidateSkills,
+      registration: () => registration,
+    },
   )
 
   ctx.effect(() => () => {

@@ -7,6 +7,8 @@ import {
   type SkillCatalogView,
   type SkillConflict,
   type SkillFileView,
+  type SkillProviderRuntime,
+  type SkillRegistrationView,
   type SkillUploadFile,
 } from './api.js'
 import { configCss } from './styles.js'
@@ -707,8 +709,39 @@ function skillKey(skill: SkillFileView): string {
 function sourceLabel(source: string): string {
   if (source === 'bundled') return '内置'
   if (source === 'plugin') return '插件托管'
+  if (source === 'custom') return '插件托管目录'
   if (source === 'user-dsh') return '用户目录'
   return source
+}
+
+/** Describe what the host/agent catalog did last time it asked this provider. */
+function providerRuntimeText(runtime: SkillProviderRuntime): string {
+  if (runtime.lastError) return `最近一次扫描出错：${runtime.lastError}`
+  if (!runtime.lastAt) {
+    return '模型侧尚未拉取该 provider 的 skill 列表。若智能体看不到已上传的 skill，请确认插件在主进程与智能体运行时都已加载，并重新发起会话。'
+  }
+  const at = new Date(runtime.lastAt)
+  const time = Number.isNaN(at.getTime()) ? runtime.lastAt : at.toLocaleTimeString()
+  return `最近一次模型侧拉取：${time}，provider 返回 ${runtime.lastCount ?? 0} 个 skill。`
+}
+
+/** Explain why one enabled skill did not appear in the merged catalog. */
+function unrecognizedReason(
+  enabled: boolean,
+  registration: SkillRegistrationView | undefined,
+): string {
+  if (!enabled) return '原因：已停用，provider 不会返回它。'
+  if (registration === undefined) return '原因：页面没有拿到注册状态，无法判断；请刷新后重试。'
+  if (!registration.provider) {
+    return `原因：托管 provider 未注册（${registration.providerError ?? '未知原因'}），模型目录不会包含该 skill。`
+  }
+  const runtime = registration.runtime
+  if (runtime.lastError) return `原因：provider 扫描出错（${runtime.lastError}），本次列表为空。`
+  if (!runtime.lastAt) {
+    return '原因：模型侧还没有向托管 provider 请求过 skill 列表；请确认插件在智能体运行时已加载，并开启新会话后重试。'
+  }
+  if ((runtime.lastCount ?? 0) === 0) return '原因：provider 已返回 0 个 skill，请检查插件托管目录是否可读。'
+  return '原因：该名称不在合并目录的最终结果中，可能被同名更高优先级的 skill 覆盖，或宿主注册表未返回它。'
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -905,6 +938,7 @@ function SkillsSection({
   }
 
   const skills = catalog.value?.skills ?? []
+  const registration = catalog.value?.registration
 
   return (
     <section className="devstudio-config-section">
@@ -942,6 +976,20 @@ function SkillsSection({
         上传时选择整个 skill 文件夹，文件夹内必须包含 <code>SKILL.md</code>；其余脚本、模板和参考资料会按原目录结构保留。
         frontmatter 必填 <code>name</code>（小写字母、数字、连字符）和非空 <code>description</code>，校验不通过不会写入任何文件。
       </p>
+
+      {registration ? (
+        <div
+          className={registration.provider
+            ? 'devstudio-config-notice'
+            : 'devstudio-config-error'}
+        >
+          <div>
+            模型目录注册：托管 provider {registration.provider ? '已注册' : '未注册'}
+            {registration.providerError ? `（${registration.providerError}）` : ''}
+          </div>
+          <div>{providerRuntimeText(registration.runtime)}</div>
+        </div>
+      ) : null}
 
       {catalog.status === 'loading' ? (
         <div className="devstudio-config-notice">正在读取 skill 目录…</div>
@@ -1028,6 +1076,15 @@ function SkillsSection({
                 <div className="devstudio-config-skill-when">何时使用：{skill.whenToUse}</div>
               ) : null}
               <div className="devstudio-config-skill-meta">{skill.path}</div>
+              <div className="devstudio-config-skill-effective">
+                当前生效来源：{skill.active ? sourceLabel(skill.active.source) : '未识别'}
+                {skill.active ? `（${skill.active.provider}）` : ''}
+              </div>
+              {!skill.active ? (
+                <div className="devstudio-config-skill-when">
+                  {unrecognizedReason(enabled, registration)}
+                </div>
+              ) : null}
               {skill.files.length > 0 ? (
                 <details className="devstudio-config-skill-files">
                   <summary>附带文件 {skill.files.length} 个</summary>
