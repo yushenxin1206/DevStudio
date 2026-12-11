@@ -5,7 +5,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { GitRunner, normalizeConfig, redactGitOutput, resolveGitRoot } from '../lib/index.js'
+import { GitRunner, normalizeConfig, redactGitOutput, resolveGitRoots } from '../lib/index.js'
 
 const USERNAME = 'alice'
 const TOKEN = 'secret-token'
@@ -84,7 +84,7 @@ test('AUTH_REQUIRED reports the credential reference and the fields that were re
   const root = await mkdtemp(join(tmpdir(), 'devstudio-git-diag-'))
   const run = (credential) =>
     new GitRunner({
-      root,
+      roots: [{ kind: 'default', path: root }],
       host: 'git.example.test',
       credential: async () => credential,
     }).run({ action: 'ls-remote', repo: 'http://git.example.test/repo.git' })
@@ -120,7 +120,7 @@ test('coding_git clones and pulls without writing credentials', async (t) => {
   }
   const { server, port } = await startBasicAuthServer(repos.repos)
   const runner = new GitRunner({
-    root: repos.clones,
+    roots: [{ kind: 'default', path: repos.clones }],
     host: `127.0.0.1:${port}`,
     credential: async () => ({ username: USERNAME, token: TOKEN }),
   })
@@ -130,6 +130,8 @@ test('coding_git clones and pulls without writing credentials', async (t) => {
     assert.equal(listed.exitCode, 0)
     assert.equal(listed.repo, 'repo')
     assert.equal(listed.url, url)
+    assert.equal(listed.gitRoot, repos.clones)
+    assert.equal(listed.rootKind, 'default')
     assert.equal('directory' in listed, false)
     assert.match(listed.stdout, /master/)
     assert.equal(listed.stdout.includes(TOKEN), false)
@@ -139,6 +141,8 @@ test('coding_git clones and pulls without writing credentials', async (t) => {
     assert.equal(cloned.repo, 'repo')
     assert.equal(cloned.url, url)
     assert.equal(cloned.directory, join(repos.clones, 'repo'))
+    assert.equal(cloned.gitRoot, repos.clones)
+    assert.equal(cloned.rootKind, 'default')
     assert.equal(cloned.stdout.includes(TOKEN), false)
     assert.equal(cloned.stderr.includes(TOKEN), false)
 
@@ -157,6 +161,25 @@ test('coding_git clones and pulls without writing credentials', async (t) => {
     const pulled = await runner.run({ action: 'pull', repo: 'repo' })
     assert.equal(pulled.exitCode, 0)
     assert.match(await readFile(join(directory, 'README.md'), 'utf8'), /two/)
+
+    // fetch/pull locate the clone by name even when it is not in the first root.
+    const locator = new GitRunner({
+      roots: [
+        { kind: 'workspace', path: join(repos.root, 'empty-workspace', '.devstudio', 'git') },
+        { kind: 'default', path: repos.clones },
+      ],
+      host: `127.0.0.1:${port}`,
+      credential: async () => ({ username: USERNAME, token: TOKEN }),
+    })
+    const located = await locator.run({ action: 'fetch', repo: 'repo' })
+    assert.equal(located.exitCode, 0)
+    assert.equal(located.directory, directory)
+    assert.equal(located.gitRoot, repos.clones)
+    assert.equal(located.rootKind, 'default')
+    await assert.rejects(
+      locator.run({ action: 'fetch', repo: 'missing' }),
+      /尚未 clone；已查找/,
+    )
 
     await assert.rejects(
       runner.run({ action: 'fetch', repo: '../escaped' }),
@@ -186,21 +209,31 @@ test('git output redaction removes tokens and URL userinfo', () => {
   assert.match(redacted, /https:\/\/\*\*\*@example\.test/)
 })
 
-test('clone root is based on DSH home, never the host process cwd', () => {
+test('clone roots prefer the session workspace, then DSH home, unless gitRoot is set', () => {
   const home = join(tmpdir(), 'devstudio-dsh-home')
+  const workspace = join(tmpdir(), 'devstudio-workspace')
   const absolute = join(tmpdir(), 'abs-clones')
+  const other = join(tmpdir(), 'other-project')
 
-  assert.equal(resolveGitRoot(normalizeConfig({}), home), join(home, 'devstudio', 'git'))
-  assert.equal(
-    resolveGitRoot(normalizeConfig({ coding: { gitRoot: 'repos' } }), home),
-    join(home, 'repos'),
+  assert.deepEqual(resolveGitRoots(normalizeConfig({}), { home }), [
+    { kind: 'default', path: join(home, 'devstudio', 'git') },
+  ])
+  assert.deepEqual(resolveGitRoots(normalizeConfig({}), { home, workspaceRoot: workspace }), [
+    { kind: 'workspace', path: join(workspace, '.devstudio', 'git') },
+    { kind: 'default', path: join(home, 'devstudio', 'git') },
+  ])
+  // An explicit gitRoot beats every workspace, relative ones hang off DSH home.
+  assert.deepEqual(
+    resolveGitRoots(normalizeConfig({ coding: { gitRoot: 'repos' } }), { home, workspaceRoot: workspace }),
+    [{ kind: 'configured', path: join(home, 'repos') }],
   )
-  assert.equal(
-    resolveGitRoot(normalizeConfig({ coding: { gitRoot: absolute } }), home),
-    absolute,
+  assert.deepEqual(
+    resolveGitRoots(normalizeConfig({ coding: { gitRoot: absolute } }), { home, workspaceRoot: workspace }),
+    [{ kind: 'configured', path: absolute }],
   )
-  assert.equal(
-    resolveGitRoot(normalizeConfig({ workspace: { root: absolute } }), home),
-    join(home, 'devstudio', 'git'),
+  // Other project workspaces are appended for lookup only.
+  assert.deepEqual(
+    resolveGitRoots(normalizeConfig({}), { home, workspaceRoot: workspace, otherWorkspaces: [other] })[2],
+    { kind: 'workspace', path: join(other, '.devstudio', 'git') },
   )
 })

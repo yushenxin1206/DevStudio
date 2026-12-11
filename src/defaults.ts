@@ -21,9 +21,9 @@ export const DEFAULT_CODING = {
   actionWhitelist: [...DEFAULT_ACTION_WHITELIST],
   maxResultChars: 100_000,
   gitHost: DEFAULT_GIT_HOST,
-  // Relative to DSH home, so clones land in `<DSH_HOME>/devstudio/git` and stay
-  // shared across profiles instead of following the host process cwd.
-  gitRoot: 'devstudio/git',
+  // Empty means "auto": the session workspace when there is one, otherwise
+  // `<DSH_HOME>/devstudio/git`. Set it to pin a single absolute clone root.
+  gitRoot: '',
 }
 
 export const DEFAULT_CACHE = {

@@ -1,8 +1,9 @@
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, join, normalize, resolve } from 'node:path'
 import type { Config } from '../config.js'
 import { CodingError } from '../coding/errors.js'
-import { GitRunner } from '../git/runner.js'
-import { resolveDshHome } from '../paths.js'
+import { GitRunner, type GitRootChoice } from '../git/runner.js'
+import { resolveDshHome, resolveRoot } from '../paths.js'
+import { getBindingBySession } from '../runs/bindings.js'
 import type { CodingService } from '../service.js'
 import type { Context } from '../types.js'
 import { registerTool } from './registry.js'
@@ -17,11 +18,11 @@ const SUPPORTED = ['clone', 'fetch', 'pull', 'ls-remote'] as const
  * repo name and never sees the token.
  */
 export function registerGitTool(ctx: Context, service: CodingService, _config: Config): void {
-  // DSH home is fixed for the lifetime of the process; the root is resolved per
-  // call because `gitRoot` itself is volatile config.
+  // DSH home is fixed for the lifetime of the process; the roots are resolved
+  // per call because `gitRoot` and workspace settings are volatile config.
   const home = resolveDshHome(profileHome(ctx))
   const runner = new GitRunner({
-    root: () => resolveGitRoot(service.liveConfig, home),
+    roots: (input) => gitRootsFor(ctx, service, home, input.sessionId),
     host: () => service.liveConfig.coding.gitHost,
     credential: () => service.gitCredential(),
   })
@@ -36,7 +37,9 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
       'pull：获取并快进合并远端更新；',
       'ls-remote：查看远端引用，不克隆；',
       'repo：clone 和 ls-remote 填完整 http(s) 仓库地址，fetch/pull 填本地仓库名。',
-      '返回字段：url 是原始仓库地址（clone/ls-remote），repo 是本地仓库名，directory 是本地绝对目录；后续 fetch/pull 用 repo。',
+      'clone 落点优先级：显式配置的 gitRoot > 当前会话的工作目录（<工作目录>/.devstudio/git）> DSH 家目录默认（<DSH_HOME>/devstudio/git）。',
+      'fetch/pull 会按仓库名在候选根目录中查找已 clone 的仓库。',
+      '返回字段：url 是原始仓库地址（clone/ls-remote），repo 是本地仓库名，directory 是仓库绝对目录，gitRoot 是所在根目录，rootKind 是落点类型（configured/workspace/default）；后续 fetch/pull 用 repo。',
     ].join(''),
     parameters: {
       type: 'object',
@@ -68,15 +71,20 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
         repo: { type: 'string', description: '本地仓库名，fetch/pull 直接使用。' },
         url: { type: 'string', description: 'clone/ls-remote 的原始仓库地址。' },
         directory: { type: 'string', description: '仓库的本地绝对目录。' },
+        gitRoot: { type: 'string', description: '仓库所在根目录的绝对路径。' },
+        rootKind: {
+          type: 'string',
+          description: '落点类型：configured（显式 gitRoot）、workspace（会话工作目录）、default（DSH 家目录）。',
+        },
         exitCode: { type: 'number' },
         stdout: { type: 'string' },
         stderr: { type: 'string' },
       },
-      required: ['action', 'repo', 'exitCode', 'stdout', 'stderr'],
+      required: ['action', 'repo', 'gitRoot', 'rootKind', 'exitCode', 'stdout', 'stderr'],
       additionalProperties: false,
     },
     renderText: (out) => JSON.stringify(out, null, 2),
-    async run(args) {
+    async run(args, exec) {
       const action = String(args.action ?? '')
       if (!(SUPPORTED as readonly string[]).includes(action)) {
         throw new CodingError(
@@ -84,27 +92,96 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
           `不支持的操作 ${action || '(缺失)'}；coding_git 只做远端到本地的同步，支持：clone、fetch、pull、ls-remote`,
         )
       }
+      const sessionId = exec.agent?.id
       return runner.run({
         action,
         repo: String(args.repo ?? ''),
         ...(typeof args.branch === 'string' ? { branch: args.branch } : {}),
         ...(typeof args.depth === 'number' ? { depth: args.depth } : {}),
+        ...(sessionId ? { sessionId } : {}),
       })
     },
   })
 }
 
+export interface GitRootOptions {
+  home?: string
+  /** Workspace of the session issuing the call, when it has a real one. */
+  workspaceRoot?: string
+  /** Other project workspaces, searched only so earlier clones stay findable. */
+  otherWorkspaces?: string[]
+}
+
 /**
- * Absolute clone root. An absolute `gitRoot` is used verbatim; a relative one
- * resolves against DSH home (never the process cwd), so the same directory is
- * used by every profile and by both the desktop and CLI hosts.
+ * Ordered roots for one call. An explicit `gitRoot` is the only root, so the
+ * configured location never silently loses to a workspace. Otherwise the
+ * session workspace is the clone target, the shared DSH root is the next
+ * candidate, and other known workspaces follow for fetch/pull lookups.
  */
-export function resolveGitRoot(config: Config, home?: string): string {
+export function resolveGitRoots(config: Config, options: GitRootOptions = {}): GitRootChoice[] {
   const configured = config.coding.gitRoot.trim()
-  if (!configured) return resolve(resolveDshHome(home), 'devstudio', 'git')
-  return isAbsolute(configured)
-    ? resolve(configured)
-    : resolve(resolveDshHome(home), configured)
+  if (configured) {
+    return [
+      {
+        kind: 'configured',
+        path: isAbsolute(configured)
+          ? resolve(configured)
+          : resolve(resolveDshHome(options.home), configured),
+      },
+    ]
+  }
+  const roots: GitRootChoice[] = []
+  if (options.workspaceRoot) {
+    roots.push({ kind: 'workspace', path: join(resolve(options.workspaceRoot), '.devstudio', 'git') })
+  }
+  roots.push({ kind: 'default', path: join(resolveDshHome(options.home), 'devstudio', 'git') })
+  for (const workspace of options.otherWorkspaces ?? []) {
+    roots.push({ kind: 'workspace', path: join(resolve(workspace), '.devstudio', 'git') })
+  }
+  return roots
+}
+
+/** Live roots for the session behind one tool call. */
+async function gitRootsFor(
+  ctx: Context,
+  service: CodingService,
+  home: string,
+  sessionId?: string,
+): Promise<GitRootChoice[]> {
+  const config = service.liveConfig
+  const workspaceRoot = await sessionWorkspaceRoot(config, service, sessionId)
+  return resolveGitRoots(config, {
+    home,
+    ...(workspaceRoot ? { workspaceRoot } : {}),
+    otherWorkspaces: knownWorkspaces(config, workspaceRoot),
+  })
+}
+
+/**
+ * The session's own workspace: the mapped directory of its bound project, or an
+ * explicitly configured `workspace.root`. The `.` default is not a workspace —
+ * it resolves to the host cwd (the profile directory on desktop), which is the
+ * location this tool deliberately stopped writing into.
+ */
+async function sessionWorkspaceRoot(
+  config: Config,
+  service: CodingService,
+  sessionId?: string,
+): Promise<string | undefined> {
+  if (sessionId) {
+    const binding = await getBindingBySession(service.kvStore, sessionId)
+    const mapped = binding ? config.workspace.projectMap[binding.project] : undefined
+    if (mapped) return resolveRoot(mapped)
+  }
+  const root = config.workspace.root
+  return root && normalize(root) !== '.' ? resolveRoot(root) : undefined
+}
+
+/** Remaining project workspaces, which only need to be searched by fetch/pull. */
+function knownWorkspaces(config: Config, exclude?: string): string[] {
+  return Object.values(config.workspace.projectMap)
+    .map((value) => resolveRoot(value))
+    .filter((value) => value !== exclude)
 }
 
 /** Host-provided profile home, when the deployment exposes a profile context. */

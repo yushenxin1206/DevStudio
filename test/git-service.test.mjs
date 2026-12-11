@@ -5,7 +5,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { apply } from '../lib/index.js'
+import { apply, FileKV, putBinding } from '../lib/index.js'
 
 const TOKEN = 'secret-token'
 // MockCodingClient exposes user 1 with GlobalKey `coding-1`; a token-only
@@ -80,7 +80,7 @@ async function setupRepos() {
   return { root, repos }
 }
 
-function makeHarness({ storedCredential, host, gitRoot }) {
+function makeHarness({ storedCredential, host, gitRoot, workspaceRoot = '.', projectMap }) {
   const tools = new Map()
   const credentials = {
     resolve: async () =>
@@ -117,12 +117,12 @@ function makeHarness({ storedCredential, host, gitRoot }) {
     webServer: { register: () => () => {} },
   }
   apply(ctx, {
-    workspace: { root: gitRoot },
+    workspace: { root: workspaceRoot, ...(projectMap ? { projectMap } : {}) },
     coding: {
       mode: 'mock',
       tokenRef: 'CODING_ACCESS_TOKEN',
       gitHost: host,
-      gitRoot,
+      ...(gitRoot === undefined ? {} : { gitRoot }),
     },
   })
   return tools
@@ -161,37 +161,105 @@ test('coding_git clones with a legacy token-only credential', async (t) => {
   }
 })
 
-test('coding_git resolves a relative gitRoot under DSH_HOME, not the process cwd', async (t) => {
+function hasGit(t) {
   try {
     git(process.cwd(), '--version')
+    return true
   } catch {
     t.skip('git is unavailable')
-    return
+    return false
   }
+}
+
+/** Clone against an unreachable host: only the landing directory is asserted. */
+function cloneLanding(config, sessionId = 'git-landing-test') {
+  const tools = makeHarness(config)
+  const tool = tools.get('coding_git')
+  assert.ok(tool, 'coding_git registered')
+  return tool.execute(
+    { action: 'clone', repo: 'http://127.0.0.1:1/repo.git' },
+    { agent: { id: sessionId } },
+  )
+}
+
+const LANDING_CREDENTIAL = JSON.stringify({ version: 1, username: FALLBACK_USERNAME, token: TOKEN })
+
+test('coding_git falls back to the DSH home root without a session workspace', async (t) => {
+  if (!hasGit(t)) return
   const home = await mkdtemp(join(tmpdir(), 'devstudio-git-home-'))
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = home
   try {
-    const tools = makeHarness({
-      storedCredential: JSON.stringify({ version: 1, username: FALLBACK_USERNAME, token: TOKEN }),
+    const result = await cloneLanding({
+      storedCredential: LANDING_CREDENTIAL,
       host: '127.0.0.1:1',
-      gitRoot: 'devstudio/git',
+      workspaceRoot: '.',
     })
-    const tool = tools.get('coding_git')
-    assert.ok(tool, 'coding_git registered')
-    const result = await tool.execute(
-      { action: 'clone', repo: 'http://127.0.0.1:1/repo.git' },
-      { agent: { id: 'git-home-test' } },
-    )
-    // The remote is unreachable on purpose; the landing directory is what matters.
     assert.notEqual(result.exitCode, 0)
-    assert.equal(result.repo, 'repo')
-    assert.equal(result.url, 'http://127.0.0.1:1/repo.git')
+    assert.equal(result.rootKind, 'default')
+    assert.equal(result.gitRoot, join(home, 'devstudio', 'git'))
     assert.equal(result.directory, join(home, 'devstudio', 'git', 'repo'))
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
   }
+})
+
+test('coding_git clones into the session workspace when there is one', async (t) => {
+  if (!hasGit(t)) return
+  const workspace = await mkdtemp(join(tmpdir(), 'devstudio-git-workspace-'))
+  const result = await cloneLanding({
+    storedCredential: LANDING_CREDENTIAL,
+    host: '127.0.0.1:1',
+    workspaceRoot: workspace,
+  })
+  assert.notEqual(result.exitCode, 0)
+  assert.equal(result.rootKind, 'workspace')
+  assert.equal(result.gitRoot, join(workspace, '.devstudio', 'git'))
+  assert.equal(result.directory, join(workspace, '.devstudio', 'git', 'repo'))
+})
+
+test('coding_git prefers the mapped project workspace of the bound session', async (t) => {
+  if (!hasGit(t)) return
+  const base = await mkdtemp(join(tmpdir(), 'devstudio-git-base-'))
+  const mapped = await mkdtemp(join(tmpdir(), 'devstudio-git-mapped-'))
+  await putBinding(new FileKV(join(base, '.devstudio', 'cache')), {
+    sessionId: 'session-mapped',
+    team: '',
+    project: 'proj',
+    issueCode: 101,
+    issueType: 'REQUIREMENT',
+    title: 'mapped',
+    updatedAt: Date.now(),
+  })
+  const result = await cloneLanding(
+    {
+      storedCredential: LANDING_CREDENTIAL,
+      host: '127.0.0.1:1',
+      workspaceRoot: base,
+      projectMap: { proj: mapped },
+    },
+    'session-mapped',
+  )
+  assert.notEqual(result.exitCode, 0)
+  assert.equal(result.rootKind, 'workspace')
+  assert.equal(result.gitRoot, join(mapped, '.devstudio', 'git'))
+})
+
+test('coding_git uses an explicit gitRoot before any workspace', async (t) => {
+  if (!hasGit(t)) return
+  const workspace = await mkdtemp(join(tmpdir(), 'devstudio-git-workspace-'))
+  const pinned = await mkdtemp(join(tmpdir(), 'devstudio-git-pinned-'))
+  const result = await cloneLanding({
+    storedCredential: LANDING_CREDENTIAL,
+    host: '127.0.0.1:1',
+    workspaceRoot: workspace,
+    gitRoot: pinned,
+  })
+  assert.notEqual(result.exitCode, 0)
+  assert.equal(result.rootKind, 'configured')
+  assert.equal(result.gitRoot, pinned)
+  assert.equal(result.directory, join(pinned, 'repo'))
 })
 
 test('coding_git clones with a token + username credential', async (t) => {

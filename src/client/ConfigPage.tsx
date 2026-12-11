@@ -110,8 +110,8 @@ const FIELDS: FieldDef[] = [
     path: ['coding', 'gitRoot'],
     label: 'Git 目录',
     kind: 'text',
-    placeholder: 'devstudio/git',
-    hint: 'clone 的本地根目录；相对路径基于 DSH home（默认 <DSH_HOME>/devstudio/git），也可填绝对路径。',
+    placeholder: '留空自动',
+    hint: '留空时：有会话工作目录就 clone 到 <工作目录>/.devstudio/git，否则用 <DSH_HOME>/devstudio/git；填相对路径基于 DSH home，也可填绝对路径锁定落点。',
   },
   {
     path: ['coding', 'pageSize'],
@@ -1335,6 +1335,8 @@ function validateDraft(draft: JsonRecord): Record<string, string> {
       if (typeof value !== 'string') errors[key] = '请输入团队名称。'
       continue
     }
+    // Empty gitRoot is meaningful: auto-pick the session workspace or DSH home.
+    if (key === 'coding.gitRoot') continue
     if (typeof value !== 'string' || value.trim() === '') {
       errors[key] = '不能为空。'
       continue

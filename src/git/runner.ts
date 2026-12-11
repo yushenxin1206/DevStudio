@@ -28,6 +28,16 @@ export interface GitRunInput {
   repo: string
   branch?: string
   depth?: number
+  /** Agent session issuing the call; selects that session's workspace root. */
+  sessionId?: string
+}
+
+/** Why a root was chosen, so the tool result can say where the clone lives. */
+export type GitRootKind = 'configured' | 'workspace' | 'default'
+
+export interface GitRootChoice {
+  kind: GitRootKind
+  path: string
 }
 
 export interface GitRunResult {
@@ -38,14 +48,22 @@ export interface GitRunResult {
   url?: string
   /** Absolute local directory, set for clone and local operations. */
   directory?: string
+  /** Root that received (or holds) the repository. */
+  gitRoot: string
+  /** `configured`: explicit gitRoot; `workspace`: session workspace; `default`: DSH home. */
+  rootKind: GitRootKind
   exitCode: number
   stdout: string
   stderr: string
 }
 
 export interface GitRunnerOptions {
-  /** Absolute directory that contains every clone, or a getter for live config. */
-  root: string | (() => string)
+  /**
+   * Candidate roots in priority order: clone lands in the first, fetch/pull
+   * scan every entry by repository name. Resolved per call so live config edits
+   * apply without a remount.
+   */
+  roots: GitRootChoice[] | ((input: GitRunInput) => Promise<GitRootChoice[]> | GitRootChoice[])
   /** Only this http(s) host may receive credentials; getter allowed. */
   host: string | (() => string)
   credential: () => Promise<GitCredential>
@@ -63,9 +81,22 @@ export class GitRunner {
 
   constructor(private readonly options: GitRunnerOptions) {}
 
-  /** Resolved per call so a live config edit changes the root without a remount. */
-  private get root(): string {
-    return resolve(typeof this.options.root === 'function' ? this.options.root() : this.options.root)
+  private async candidates(input: GitRunInput): Promise<GitRootChoice[]> {
+    const list = typeof this.options.roots === 'function'
+      ? await this.options.roots(input)
+      : this.options.roots
+    const choices: GitRootChoice[] = []
+    const seen = new Set<string>()
+    for (const choice of list) {
+      const path = resolve(choice.path)
+      // Windows paths are case-insensitive, so dedupe on the folded form.
+      const key = process.platform === 'win32' ? path.toLowerCase() : path
+      if (seen.has(key)) continue
+      seen.add(key)
+      choices.push({ kind: choice.kind, path })
+    }
+    if (choices.length === 0) throw new CodingError('INVALID_ARGUMENT', '没有可用的 Git 根目录')
+    return choices
   }
 
   private get host(): string {
@@ -77,7 +108,7 @@ export class GitRunner {
     if (!ACTIONS.has(action)) {
       throw new CodingError('INVALID_ARGUMENT', `不支持的 git 操作 ${action || '(缺失)'}`)
     }
-    const target = await this.resolveTarget(action, String(input.repo ?? ''))
+    const target = await this.resolveTarget(action, String(input.repo ?? ''), input)
     const key = target.directory ?? target.url ?? target.repo
     return this.serialize(key, () => this.execute(action, target, input))
   }
@@ -95,41 +126,50 @@ export class GitRunner {
   private async resolveTarget(
     action: GitAction,
     repo: string,
-  ): Promise<{ repo: string; url?: string; directory?: string }> {
+    input: GitRunInput,
+  ): Promise<{ repo: string; url?: string; directory?: string; root: GitRootChoice }> {
     if (!repo.trim()) throw new CodingError('INVALID_ARGUMENT', 'repo 必填')
+    const candidates = await this.candidates(input)
     if (action === 'clone' || action === 'ls-remote') {
       const url = parseRemote(repo.trim(), this.host)
       const name = repoName(url)
-      await mkdir(this.root, { recursive: true })
-      if (action === 'ls-remote') return { repo: name, url }
-      const directory = this.joinInside(name)
+      const root = candidates[0]!
+      if (action === 'ls-remote') return { repo: name, url, root }
+      const directory = this.joinInside(root.path, name)
       const exists = await stat(directory).then(() => true).catch(() => false)
       if (exists) {
         throw new CodingError('INVALID_ARGUMENT', `目录 ${directory} 已存在；请使用 fetch 或 pull（repo: ${name}）`)
       }
-      return { repo: name, url, directory }
+      return { repo: name, url, directory, root }
     }
     const name = repo.trim()
     if (!NAME_PATTERN.test(name) || name === '.' || name === '..') {
       throw new CodingError('INVALID_ARGUMENT', 'repo 必须是 Git 根目录下的单级仓库名')
     }
-    const directory = this.joinInside(name)
-    const exists = await stat(directory).then((info) => info.isDirectory()).catch(() => false)
-    if (!exists) throw new CodingError('INVALID_ARGUMENT', `仓库 ${name} 尚未 clone（目录 ${directory} 不存在）`)
-    return { repo: name, directory }
+    const searched: string[] = []
+    for (const root of candidates) {
+      const directory = this.joinInside(root.path, name)
+      searched.push(directory)
+      const exists = await stat(directory).then((info) => info.isDirectory()).catch(() => false)
+      if (exists) return { repo: name, directory, root }
+    }
+    throw new CodingError(
+      'INVALID_ARGUMENT',
+      `仓库 ${name} 尚未 clone；已查找 ${searched.join('、')}`,
+    )
   }
 
   /**
-   * Join a single-segment repository name under the root. `relative` treats
+   * Join a single-segment repository name under one root. `relative` treats
    * Windows paths case-insensitively, so a differently-cased drive letter or
    * directory name cannot be mistaken for an escape.
    */
-  private joinInside(name: string): string {
+  private joinInside(root: string, name: string): string {
     if (isAbsolute(name) || name.includes('/') || name.includes('\\')) {
       throw new CodingError('INVALID_ARGUMENT', '仓库名不能包含路径分隔符')
     }
-    const directory = resolve(join(this.root, name))
-    const inside = relative(this.root, directory)
+    const directory = resolve(join(root, name))
+    const inside = relative(root, directory)
     if (!inside || inside.startsWith('..') || isAbsolute(inside) || inside.includes(sep)) {
       throw new CodingError('INVALID_ARGUMENT', '仓库路径越界')
     }
@@ -138,7 +178,7 @@ export class GitRunner {
 
   private async execute(
     action: GitAction,
-    target: { repo: string; url?: string; directory?: string },
+    target: { repo: string; url?: string; directory?: string; root: GitRootChoice },
     input: GitRunInput,
   ): Promise<GitRunResult> {
     const branch = input.branch === undefined ? undefined : validateBranch(input.branch)
@@ -165,7 +205,10 @@ export class GitRunner {
       secrets.push(credential.token, basic, `${credential.username}:${credential.token}`)
     }
 
-    const cwd = action === 'clone' || action === 'ls-remote' ? this.root : target.directory!
+    const cwd = action === 'clone' || action === 'ls-remote' ? target.root.path : target.directory!
+    // git resolves the cwd before running; create the root so a fresh clone
+    // root (and a read-only ls-remote there) does not fail with ENOENT.
+    if (action === 'clone' || action === 'ls-remote') await mkdir(cwd, { recursive: true })
     const result = await runProcess('git', args, {
       cwd,
       env,
@@ -177,6 +220,8 @@ export class GitRunner {
       repo: target.repo,
       ...(target.url ? { url: target.url } : {}),
       ...(target.directory ? { directory: target.directory } : {}),
+      gitRoot: target.root.path,
+      rootKind: target.root.kind,
       exitCode: result.exitCode,
       stdout: redact(result.stdout, secrets),
       stderr: redact(result.stderr, secrets),
