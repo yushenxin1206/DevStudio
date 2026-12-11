@@ -199,6 +199,10 @@ const FIELDS: FieldDef[] = [
   },
 ]
 
+const FIELD_LABELS = new Map(FIELDS.map((field) => [field.path.join('.'), field.label]))
+const USERNAME_ERROR = 'credential.username'
+const TOKEN_ERROR = 'credential.token'
+
 const CONNECTION_FIELDS = FIELDS.filter((field) =>
   [
     'coding.mode',
@@ -250,6 +254,11 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
   const currentTokenRef = String(getPath(draft, ['coding', 'tokenRef']) ?? '')
   const savedTokenRef = String(getPath(snapshot.value, ['coding', 'tokenRef']) ?? '')
   const renamingTokenRef = Boolean(savedTokenRef && currentTokenRef.trim() && savedTokenRef !== currentTokenRef.trim())
+  const savedUsername = credential?.status === 'ready' ? credential.username ?? '' : ''
+  const hasTokenChange = tokenDraft.trim().length > 0
+  const hasUsernameChange = usernameDraft.trim() !== savedUsername
+  const clearOldRef = renamingTokenRef && !keepOldToken
+  const hasCredentialChange = hasTokenChange || hasUsernameChange || clearOldRef
   const refreshCredential = (ref: string) => {
     if (!ref.trim()) {
       setCredential(null)
@@ -315,16 +324,20 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
   const disabled = saving || tokenBusy || !snapshot.writable || snapshot.status !== 'ready'
   const mode = String(getPath(draft, ['coding', 'mode']) ?? 'mock')
 
-  const setField = (path: string[], value: unknown) => {
-    const key = path.join('.')
-    setDraft((current) => setPath(current, path, value))
-    setDirty(true)
+  const clearError = (key: string) => {
     setErrors((current) => {
       if (!current[key]) return current
       const next = { ...current }
       delete next[key]
       return next
     })
+  }
+
+  const setField = (path: string[], value: unknown) => {
+    const key = path.join('.')
+    setDraft((current) => setPath(current, path, value))
+    setDirty(true)
+    clearError(key)
     setResetKeys((current) => {
       if (!current.has(key)) return current
       const next = new Set(current)
@@ -342,12 +355,7 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
     )
     setDirty(true)
     setResetKeys((current) => new Set(current).add(key))
-    setErrors((current) => {
-      if (!current[key]) return current
-      const next = { ...current }
-      delete next[key]
-      return next
-    })
+    clearError(key)
     setNotice(null)
   }
 
@@ -357,25 +365,25 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
     setResetKeys(new Set())
     setErrors({})
     setTokenDraft('')
+    setUsernameDraft(savedUsername)
     setKeepOldToken(true)
     setNotice(null)
   }
 
   const save = async () => {
-    const hasTokenChange = tokenDraft.trim().length > 0
-    const savedUsername = credential?.status === 'ready' ? credential.username ?? '' : ''
-    const hasUsernameChange = usernameDraft.trim() !== savedUsername
-    const clearOldRef = renamingTokenRef && !keepOldToken
-    if (disabled || (!dirty && !hasTokenChange && !hasUsernameChange && !clearOldRef)) return
+    if (disabled || (!dirty && !hasCredentialChange)) return
     const nextMode = String(getPath(draft, ['coding', 'mode']) ?? 'mock')
-    if (nextMode === 'real' && !usernameDraft.trim()) {
-      setNotice({ kind: 'error', text: '真实模式下令牌用户名必填；Mock 模式可留空。' })
-      return
-    }
     const nextErrors = validateDraft(draft)
+    if (nextMode === 'real' && !usernameDraft.trim()) {
+      nextErrors[USERNAME_ERROR] = '真实模式下令牌用户名必填；Mock 模式可留空。'
+    }
+    // 令牌留空 = 保留既有令牌；只有确实没有已保存令牌时才要求补填。
+    if (hasCredentialChange && !hasTokenChange && credential?.status === 'ready' && !credential.configured) {
+      nextErrors[TOKEN_ERROR] = '该凭据引用还没有保存过访问令牌；只保存用户名时请先填写令牌。'
+    }
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors)
-      setNotice({ kind: 'error', text: '请先修正标红的字段。' })
+      setNotice({ kind: 'error', text: `请先修正：${errorLabels(nextErrors)}。` })
       return
     }
     const ops: PathOp[] = []
@@ -392,7 +400,7 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
         ops.push({ op: 'set', path: field.path, value: next })
       }
     }
-    if (ops.length === 0 && !hasTokenChange && !hasUsernameChange && !clearOldRef) {
+    if (ops.length === 0 && !hasCredentialChange) {
       setDirty(false)
       setNotice({ kind: 'ok', text: '没有需要保存的修改。' })
       return
@@ -407,7 +415,13 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
       if (ops.length > 0) {
         const accepted = await form.mutate(ops, snapshot.revision)
         if (!accepted) {
-          setNotice({ kind: 'error', text: '部署没有接受这些值，已保留草稿供你修改。' })
+          const labels = ops
+            .map((op) => FIELD_LABELS.get(op.path.join('.')) ?? op.path.join('.'))
+            .join('、')
+          setNotice({
+            kind: 'error',
+            text: `部署没有接受这些值（${labels}），已保留草稿供你修改。若设置已在别处修改，请刷新页面后重试。`,
+          })
           return
         }
         configSaved = true
@@ -419,6 +433,8 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
         const result = await api.setCredential(nextRef, tokenDraft, usernameDraft.trim())
         setTokenDraft('')
         setUsernameDraft(result.data.username ?? usernameDraft.trim())
+        clearError(USERNAME_ERROR)
+        clearError(TOKEN_ERROR)
         await refreshCredential(nextRef)
       }
       if (clearOldRef && oldRef) {
@@ -453,8 +469,14 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
           .catch(() => undefined)
       }, 300)
     } catch (error) {
+      const message = String((error as Error)?.message ?? error)
+      if (/用户名|username/i.test(message)) {
+        setErrors((current) => ({ ...current, [USERNAME_ERROR]: message }))
+      } else if (/令牌|凭据|token/i.test(message)) {
+        setErrors((current) => ({ ...current, [TOKEN_ERROR]: message }))
+      }
       const prefix = configSaved ? '配置已保存，但令牌操作失败：' : '保存失败：'
-      setNotice({ kind: 'error', text: `${prefix}${String((error as Error)?.message ?? error)}` })
+      setNotice({ kind: 'error', text: `${prefix}${message}` })
     } finally {
       setSaving(false)
     }
@@ -568,9 +590,13 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
               disabled={disabled || tokenBusy}
               onChange={(event) => {
                 setUsernameDraft(event.target.value)
+                clearError(USERNAME_ERROR)
                 setNotice(null)
               }}
             />
+            {errors[USERNAME_ERROR] ? (
+              <div className="devstudio-config-error">{errors[USERNAME_ERROR]}</div>
+            ) : null}
             <div className="devstudio-config-hint">与访问令牌配套使用。</div>
             <label className="devstudio-config-label" htmlFor="devstudio-config-coding-token">
               访问令牌
@@ -590,9 +616,13 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
               disabled={disabled || tokenBusy}
               onChange={(event) => {
                 setTokenDraft(event.target.value)
+                clearError(TOKEN_ERROR)
                 setNotice(null)
               }}
             />
+            {errors[TOKEN_ERROR] ? (
+              <div className="devstudio-config-error">{errors[TOKEN_ERROR]}</div>
+            ) : null}
             <div className="devstudio-config-hint">
               只写不回显，保存时写入 DSH 凭据库，不写入 cordis.patch.yml。
             </div>
@@ -679,7 +709,7 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
         <button
           type="button"
           className="devstudio-config-save"
-          disabled={disabled || (!dirty && !tokenDraft.trim() && !(renamingTokenRef && !keepOldToken))}
+          disabled={disabled || (!dirty && !hasCredentialChange)}
           onClick={() => void save()}
         >
           {saving ? '保存中…' : '保存'}
@@ -1226,6 +1256,17 @@ function buildDraft(value: JsonRecord | undefined): JsonRecord {
     coding: { ...coding, actionWhitelist: toListText(coding.actionWhitelist) },
     cache: { ...DEFAULTS.cache, ...asRecord(root.cache) },
   }
+}
+
+/** Human-readable field names for the errors raised by one save attempt. */
+function errorLabels(errors: Record<string, string>): string {
+  return Object.keys(errors)
+    .map((key) => {
+      if (key === USERNAME_ERROR) return '令牌用户名'
+      if (key === TOKEN_ERROR) return '访问令牌'
+      return FIELD_LABELS.get(key) ?? key
+    })
+    .join('、')
 }
 
 function validateDraft(draft: JsonRecord): Record<string, string> {
