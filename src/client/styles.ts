@@ -538,6 +538,12 @@ export const workspaceCss = `
 .ds-pill.doing { color: var(--ds-amber); background: var(--ds-amber-soft); }
 .ds-pill.todo { color: var(--ds-muted); background: var(--ds-surface-3); }
 .ds-pill.done { color: var(--ds-green); background: var(--ds-green-soft); }
+/* Short text badge; the tone colors reuse the status palette tokens. */
+.ds-priority { flex: 0 0 auto; }
+.ds-priority.low { color: var(--ds-muted); background: var(--ds-surface-3); }
+.ds-priority.medium { color: var(--ds-blue); background: var(--ds-blue-soft); }
+.ds-priority.high { color: var(--ds-amber); background: var(--ds-amber-soft); }
+.ds-priority.urgent { color: var(--ds-red); background: var(--ds-red-soft); }
 .ds-type-label { font-size: 10px; color: var(--ds-muted); }
 .ds-type-label.defect { color: var(--ds-red); }
 .ds-type-label.requirement { color: var(--ds-blue); }
@@ -1410,6 +1416,7 @@ export const configCss = `
 .devstudio-config-skill-source { color: var(--dsw-alias-label-tertiary); font-size: 10.5px; }
 .devstudio-config-skill-desc { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .devstudio-config-skill-when { color: var(--dsw-alias-label-tertiary); font-size: 11px; }
+.devstudio-config-skill-effective { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .devstudio-config-skill-files {
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;

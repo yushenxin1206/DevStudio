@@ -3,7 +3,7 @@ import type { Comment, IssueDetail as IssueDetailModel, IssueRelation } from '..
 import { api } from './api.js'
 import { ChatIcon, CheckIcon, FileIcon, InboxIcon } from './Icons.js'
 import { Markdown } from './Markdown.js'
-import { commentTime, statusTone, typeLabel } from './presentation.js'
+import { commentTime, priorityBadge, statusTone, typeLabel } from './presentation.js'
 import { MAX_TRAIL, type ApiErrorView, type TrailNode } from './store.js'
 
 const RELATION_PAGE = 6
@@ -91,6 +91,7 @@ export function IssueDetail(props: {
   }
 
   const detail = props.detail
+  const priority = priorityBadge(detail.priorityCode, detail.priority)
   const iteration = detail.iterationName ?? detail.iterationCode ?? '-'
   const metaLine = [
     detail.priority ? `优先级 ${detail.priority}` : undefined,
@@ -192,7 +193,16 @@ export function IssueDetail(props: {
         <div className="ds-meta-grid">
           <Meta label="类型" value={typeLabel(detail.type)} />
           <Meta label="状态" value={detail.statusName ?? '-'} />
-          <Meta label="优先级" value={detail.priority ?? '-'} />
+          <Meta
+            label="优先级"
+            value={
+              priority ? (
+                <span className={`ds-pill ds-priority ${priority.tone}`}>{priority.label}</span>
+              ) : (
+                '-'
+              )
+            }
+          />
           <Meta label="负责人" value={detail.assigneeName ?? '未指派'} />
           <Meta label="迭代" value={iteration} />
         </div>
@@ -528,7 +538,7 @@ function typeRank(type: string): number {
   return index === -1 ? TYPE_ORDER.length : index
 }
 
-function Meta({ label, value }: { label: string; value: string }) {
+function Meta({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="ds-meta-item">
       <span className="ds-label">{label}</span>

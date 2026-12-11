@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { IssueSummary } from '../domain.js'
 import { SearchIcon, RefreshIcon, ChevronLeftIcon, InboxIcon } from './Icons.js'
-import { relativeTime, statusTone, typeLabel } from './presentation.js'
+import { relativeTime, priorityBadge, statusTone, typeLabel } from './presentation.js'
 import {
   hasActiveFilters,
   type ApiErrorView,
@@ -315,6 +315,7 @@ export function IssueList(props: {
         ) : (
           props.items.map((issue) => {
             const selected = issue.code === props.selected
+            const priority = priorityBadge(issue.priorityCode, issue.priority)
             return (
               <button
                 key={issue.code}
@@ -335,6 +336,14 @@ export function IssueList(props: {
                     <span className={`ds-type-label ${issue.type.toLowerCase()}`}>
                       {typeLabel(issue.type)}
                     </span>
+                    {priority ? (
+                      <span
+                        className={`ds-pill ds-priority ${priority.tone}`}
+                        title={`优先级：${priority.label}`}
+                      >
+                        {priority.label}
+                      </span>
+                    ) : null}
                   </span>
                 </span>
                 <span className="ds-assignee">{issue.assigneeName || '未指派'}</span>

@@ -20,6 +20,45 @@ export function statusTone(statusType?: string, statusName?: string): 'doing' | 
   return 'todo'
 }
 
+export type PriorityTone = 'low' | 'medium' | 'high' | 'urgent'
+
+const PRIORITY_LABELS: Record<string, string> = {
+  '0': '低',
+  '1': '中',
+  '2': '高',
+  '3': '紧急',
+}
+
+const PRIORITY_CODES: Record<string, string> = {
+  低: '0',
+  中: '1',
+  高: '2',
+  紧急: '3',
+}
+
+const PRIORITY_TONES: Record<string, PriorityTone> = {
+  '0': 'low',
+  '1': 'medium',
+  '2': 'high',
+  '3': 'urgent',
+}
+
+/**
+ * One priority presentation shared by the list and the detail panel: short
+ * text plus a tone class. Missing priority stays undefined so callers can omit
+ * the badge instead of rendering an empty placeholder.
+ */
+export function priorityBadge(
+  priorityCode?: string,
+  priorityName?: string,
+): { label: string; tone: PriorityTone } | undefined {
+  const code = priorityCode ?? PRIORITY_CODES[priorityName ?? '']
+  if (code === undefined) return priorityName ? { label: priorityName, tone: 'medium' } : undefined
+  const label = PRIORITY_LABELS[code] ?? priorityName
+  if (!label) return undefined
+  return { label, tone: PRIORITY_TONES[code] ?? 'medium' }
+}
+
 export function relativeTime(timestamp: number): string {
   const diff = Math.max(0, Date.now() - timestamp)
   if (diff < 60_000) return '刚刚'
