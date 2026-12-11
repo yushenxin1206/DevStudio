@@ -227,8 +227,15 @@ export class CodingService {
   }
 
   /** Username + token for the git credential helper; never exposed to tools. */
-  async gitCredential(): Promise<{ username?: string; token?: string }> {
-    return this.readCredential(this.config.coding.tokenRef)
+  async gitCredential(): Promise<{
+    username?: string
+    token?: string
+    ref: string
+    source?: string
+    error?: string
+  }> {
+    const ref = this.config.coding.tokenRef
+    return { ref, ...(await this.readCredentialDetailed(ref)) }
   }
 
   /** Remove a stored token from the provider-managed credential store. */
@@ -507,7 +514,7 @@ export class CodingService {
 
   private credentials() {
     return this.ctx.get<{
-      resolve(ref: unknown): Promise<{ value?: string } | string | undefined>
+      resolve(ref: unknown): Promise<{ value?: string; source?: string } | string | undefined>
       describe(ref: unknown): Promise<unknown>
       set(ref: unknown, value: string): Promise<void>
       unset(ref: unknown): Promise<void>
@@ -521,17 +528,36 @@ export class CodingService {
 
   /** Credentials are a JSON envelope; legacy refs may still hold a raw token. */
   private async readCredential(ref: string): Promise<{ username?: string; token?: string }> {
+    const { username, token } = await this.readCredentialDetailed(ref)
+    return {
+      ...(username ? { username } : {}),
+      ...(token ? { token } : {}),
+    }
+  }
+
+  /**
+   * Detailed read used by diagnostics. It reports the provider source and read
+   * failures instead of collapsing everything into "missing".
+   */
+  private async readCredentialDetailed(
+    ref: string,
+  ): Promise<{ username?: string; token?: string; source?: string; error?: string }> {
     const credentials = this.credentials()
-    if (!credentials) return {}
+    if (!credentials) return { error: '凭据服务不可用' }
     try {
       const resolved = (await credentials.resolve(ref as never)) as
-        | { value?: string }
+        | { value?: string; source?: string }
         | string
         | undefined
       const raw = typeof resolved === 'string' ? resolved : resolved?.value
-      return raw ? parseCredentialValue(raw) : {}
-    } catch {
-      return {}
+      const source = typeof resolved === 'string' ? undefined : resolved?.source
+      const parsed = raw ? parseCredentialValue(raw) : {}
+      return {
+        ...parsed,
+        ...(source ? { source } : {}),
+      }
+    } catch (error) {
+      return { error: String((error as Error)?.message ?? error) }
     }
   }
 

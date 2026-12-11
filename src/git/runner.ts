@@ -15,6 +15,12 @@ const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 export interface GitCredential {
   username?: string
   token?: string
+  /** Credential reference that was read, for diagnostics only. */
+  ref?: string
+  /** Where the credential came from (`file`, `env`, ...). */
+  source?: string
+  /** Read failure; when set the other fields are empty. */
+  error?: string
 }
 
 export interface GitRunInput {
@@ -126,7 +132,10 @@ export class GitRunner {
     if (NETWORK_ACTIONS.has(action)) {
       const credential = await this.options.credential()
       if (!credential.username || !credential.token) {
-        throw new CodingError('AUTH_REQUIRED', 'Git 需要「令牌用户名」和「访问令牌」')
+        throw new CodingError(
+          'AUTH_REQUIRED',
+          `Git 需要「令牌用户名」和「访问令牌」；${describeCredential(credential)}`,
+        )
       }
       const basic = Buffer.from(`${credential.username}:${credential.token}`).toString('base64')
       // Git reads these as config without writing any file or exposing argv.
@@ -154,6 +163,26 @@ export class GitRunner {
       stderr: redact(result.stderr, secrets),
     }
   }
+}
+
+/**
+ * Diagnostic suffix for AUTH_REQUIRED. It names the reference and the fields
+ * that were actually read so a configured-but-incomplete credential is easy to
+ * tell apart from an unconfigured one. It never contains the token itself.
+ */
+function describeCredential(credential: GitCredential): string {
+  const ref = credential.ref ? `凭据引用 ${credential.ref}` : '凭据引用'
+  if (credential.error) return `${ref} 读取失败：${credential.error}`
+  const source = credential.source ? `来源 ${credential.source}` : '来源未知'
+  const fields = [
+    credential.token ? 'token' : undefined,
+    credential.username ? 'username' : undefined,
+  ].filter(Boolean)
+  if (fields.length === 0) {
+    return `${ref} 未配置（${source}），请在插件配置页填写访问令牌和令牌用户名`
+  }
+  const missing = credential.username ? 'token' : 'username'
+  return `${ref} 已读取 ${fields.join('、')}，缺少 ${missing}（${source}）`
 }
 
 function parseRemote(repo: string, host: string): string {

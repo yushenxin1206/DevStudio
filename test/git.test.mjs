@@ -80,6 +80,32 @@ async function setupRepos() {
   return { root, work, repos, clones, bare: join(repos, 'repo.git') }
 }
 
+test('AUTH_REQUIRED reports the credential reference and the fields that were read', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'devstudio-git-diag-'))
+  const run = (credential) =>
+    new GitRunner({
+      root,
+      host: 'git.example.test',
+      credential: async () => credential,
+    }).run({ action: 'ls-remote', repo: 'http://git.example.test/repo.git' })
+
+  await assert.rejects(
+    () => run({ ref: 'CODING_ACCESS_TOKEN', source: 'file', token: 'super-secret-value-123' }),
+    (error) => {
+      assert.match(error.message, /凭据引用 CODING_ACCESS_TOKEN/)
+      assert.match(error.message, /已读取 token，缺少 username/)
+      assert.match(error.message, /来源 file/)
+      assert.doesNotMatch(error.message, /super-secret-value-123/)
+      return true
+    },
+  )
+  await assert.rejects(
+    () => run({ ref: 'CODING_ACCESS_TOKEN', source: 'file' }),
+    /凭据引用 CODING_ACCESS_TOKEN 未配置（来源 file）/,
+  )
+  await assert.rejects(() => run({ ref: 'CODING_ACCESS_TOKEN', error: 'boom' }), /读取失败：boom/)
+})
+
 test('coding_git clones and pulls without writing credentials', async (t) => {
   let repos
   try {
