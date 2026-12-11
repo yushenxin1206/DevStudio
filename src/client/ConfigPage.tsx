@@ -854,7 +854,7 @@ function SkillsSection({
         </button>
       </div>
       <p className="devstudio-config-hint">
-        内置 skill 随插件分发，只读；上传的 skill 由插件托管，可编辑或删除。启停会立即写入配置并持久化。
+        内置 skill（如有）随插件分发且只读；上传的 skill 由插件托管，可编辑或删除。启停会立即写入配置并持久化。
       </p>
       <p className="devstudio-config-hint">
         支持一次选择多个 .md：frontmatter 必须包含 <code>name</code>（小写字母、数字、连字符）和非空
@@ -868,7 +868,10 @@ function SkillsSection({
         <div className="devstudio-config-error">无法读取 skill 目录，请确认插件已正常加载。</div>
       ) : null}
       {catalog.status === 'ready' && skills.length === 0 ? (
-        <div className="devstudio-config-notice">还没有 skill，点击「上传 skill」导入 .md 文件。</div>
+        <div className="devstudio-config-skill-empty">
+          <div className="devstudio-config-skill-empty-title">还没有 skill</div>
+          <div>插件当前未内置 skill。点击「上传 skill」选择 .md 文件即可导入并加入模型目录。</div>
+        </div>
       ) : null}
 
       {uploadErrors.length > 0 ? (

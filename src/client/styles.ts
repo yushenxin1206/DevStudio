@@ -1449,6 +1449,22 @@ export const configCss = `
   font-size: 10.5px;
 }
 .devstudio-config-skill-upload { height: 24px; padding: 0 10px; font-size: 11px; }
+.devstudio-config-skill-empty {
+  margin-top: 10px;
+  padding: 18px 14px;
+  border: 1px dashed var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11.5px;
+  line-height: 1.7;
+  text-align: center;
+}
+.devstudio-config-skill-empty-title {
+  margin-bottom: 3px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
 .devstudio-config-skill-errors { margin-top: 8px; font-size: 11.5px; }
 .devstudio-config-skill-errors ul { margin: 5px 0 0; padding-left: 18px; line-height: 1.6; }
 .devstudio-config-skill-conflict,
