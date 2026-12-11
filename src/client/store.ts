@@ -133,6 +133,8 @@ let detailSeq = 0
 let relationsSeq = 0
 let filterTimer: ReturnType<typeof setTimeout> | undefined
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
+/** Project+iteration whose option labels are currently cached. */
+let optionScope = ''
 /** False until the first panel mount of this page load; distinguishes refresh from remount. */
 let sessionStarted = false
 
@@ -313,6 +315,11 @@ export async function loadIssues(
       ),
     )
     const assignees = assigneeOptionsFrom(result.data)
+    // Options belong to one project+iteration scope. Reusing them across scopes
+    // would keep stale user ids that CODING silently ignores.
+    const scope = `${project}::${iteration ?? ''}`
+    const sameScope = scope === optionScope
+    optionScope = scope
     const trailActive = state.trail.length > 0
     const currentCode = state.issueCode
     const issueCode = trailActive
@@ -325,8 +332,8 @@ export async function loadIssues(
     set({
       issues: result.data,
       issueCode,
-      statusOptions: mergeOptions(state.statusOptions, statuses),
-      assigneeOptions: mergeOptions(state.assigneeOptions, assignees),
+      statusOptions: mergeOptions(sameScope ? state.statusOptions : [], statuses),
+      assigneeOptions: mergeOptions(sameScope ? state.assigneeOptions : [], assignees),
       ...(!trailActive && (issueCode === undefined || selectionChanged)
         ? { detail: undefined, comments: [], relations: [] }
         : {}),
@@ -570,9 +577,19 @@ export function updateIssueFilter<K extends keyof IssueFilters>(
   value: IssueFilters[K],
   immediate = false,
 ): void {
-  set({ filters: { ...state.filters, [key]: value } })
+  const nextValue = key === 'assignees' ? (sanitizeAssignees(value) as IssueFilters[K]) : value
+  set({ filters: { ...state.filters, [key]: nextValue } })
   persistFilters()
   scheduleIssueLoad(immediate)
+}
+
+/** One canonical assignee filter value: user ids, or the exclusive UNSPECIFIC. */
+function sanitizeAssignees(value: unknown): string[] {
+  const values = Array.isArray(value) ? value.map((item) => String(item)) : []
+  const unique = [...new Set(values)]
+  const ids = unique.filter((item) => /^[1-9]\d*$/.test(item))
+  if (ids.length > 0) return ids
+  return unique.includes('UNSPECIFIC') ? ['UNSPECIFIC'] : []
 }
 
 export function clearIssueFilters(): void {
@@ -754,9 +771,12 @@ function mergeOptions(previous: FilterOption[], next: FilterOption[]): FilterOpt
 function assigneeOptionsFrom(issues: IssueSummary[]): FilterOption[] {
   const map = new Map<string, string>()
   for (const issue of issues) {
-    // Only concrete user ids are valid `ASSIGNEE` values; skip 0/names.
-    if (!issue.assigneeId || !/^[1-9]\d*$/.test(issue.assigneeId)) continue
-    map.set(issue.assigneeId, issue.assigneeName || `用户 #${issue.assigneeId}`)
+    const ids = issue.assigneeIds ?? (issue.assigneeId ? [issue.assigneeId] : [])
+    for (const id of ids) {
+      // Only concrete user ids are valid `ASSIGNEE` values; skip 0/names.
+      if (!/^[1-9]\d*$/.test(id)) continue
+      map.set(id, issue.assigneeName || `用户 #${id}`)
+    }
   }
   return [...map.entries()].map(([value, label]) => ({ value, label }))
 }

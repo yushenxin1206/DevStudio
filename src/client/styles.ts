@@ -394,6 +394,11 @@ export const workspaceCss = `
   padding: 8px 10px 0;
 }
 .ds-filter { position: relative; display: inline-flex; }
+.ds-chip:focus-visible,
+.ds-popover button:focus-visible {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: 1px;
+}
 .ds-chip {
   display: inline-flex;
   align-items: center;
@@ -422,7 +427,7 @@ export const workspaceCss = `
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  z-index: 40;
+  z-index: 80;
   min-width: 148px;
   max-height: 280px;
   overflow: auto;

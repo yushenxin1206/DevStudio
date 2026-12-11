@@ -26,6 +26,8 @@ export interface IssueSummary {
   priority?: string
   priorityCode?: string
   assigneeId?: string
+  /** All assignee user ids (multi-assignee issues); `assigneeId` is the first. */
+  assigneeIds?: string[]
   assigneeName?: string
   iterationCode?: string
   updatedAt?: number

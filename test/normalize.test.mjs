@@ -49,20 +49,32 @@ test('normalizeIssues maps summary fields and iteration code', () => {
   assert.equal(issues[0].assigneeName, undefined)
 })
 
-test('normalizeIssues prefers the assignee user object id over scalar AssigneeId', () => {
+test('normalizeIssues prefers AssigneeId and collects every assignee user id', () => {
   const issues = normalizeIssues({
     Response: {
       IssueList: [
         { Code: 1, Name: 'a', AssigneeId: 0, Assignee: { Id: 9, Name: '张三' } },
         { Code: 2, Name: 'b', AssigneeId: 12 },
         { Code: 3, Name: 'c', AssigneeId: 0, Assignee: { Id: 0, Name: '未指派' } },
+        {
+          Code: 4,
+          Name: 'd',
+          AssigneeId: 15,
+          Assignee: { Id: 9, Name: '张三' },
+          Assignees: [{ Id: 9 }, { Id: 31 }],
+        },
       ],
     },
   })
   assert.equal(issues[0].assigneeId, '9')
   assert.equal(issues[0].assigneeName, '张三')
+  assert.deepEqual(issues[0].assigneeIds, ['9'])
   assert.equal(issues[1].assigneeId, '12')
+  assert.deepEqual(issues[1].assigneeIds, ['12'])
   assert.equal(issues[2].assigneeId, undefined)
+  assert.equal(issues[2].assigneeIds, undefined)
+  assert.equal(issues[3].assigneeId, '15')
+  assert.deepEqual(issues[3].assigneeIds, ['15', '9', '31'])
 })
 
 test('normalizeIssueDetail extracts description, assignee and attachment metadata', () => {

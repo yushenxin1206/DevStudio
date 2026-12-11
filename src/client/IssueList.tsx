@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useState } from 'react'
 import type { IssueSummary } from '../domain.js'
 import { SearchIcon, RefreshIcon, ChevronLeftIcon, InboxIcon } from './Icons.js'
+import { FilterDropdown } from './FilterDropdown.js'
 import { relativeTime, priorityBadge, statusTone, typeLabel } from './presentation.js'
 import {
   hasActiveFilters,
@@ -47,23 +48,8 @@ export function IssueList(props: {
   controlsId?: string
 }) {
   const [openMenu, setOpenMenu] = useState<string | null>(null)
-  const filtersRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    if (!openMenu) return
-    const close = (event: MouseEvent) => {
-      if (!filtersRef.current?.contains(event.target as Node)) setOpenMenu(null)
-    }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpenMenu(null)
-    }
-    window.addEventListener('mousedown', close)
-    window.addEventListener('keydown', escape)
-    return () => {
-      window.removeEventListener('mousedown', close)
-      window.removeEventListener('keydown', escape)
-    }
-  }, [openMenu])
+  const closeMenus = useCallback(() => setOpenMenu(null), [])
+  const toggleMenu = (id: string) => setOpenMenu((value) => (value === id ? null : id))
 
   const filters = props.filters
   const active = hasActiveFilters(filters)
@@ -175,98 +161,67 @@ export function IssueList(props: {
         </label>
       </div>
 
-      <div className="ds-filter-row" ref={filtersRef}>
-        <FilterMenu
+      <div className="ds-filter-row">
+        <FilterDropdown
           id="type"
           label={typeLabelText}
+          allLabel="全部类型"
           active={filters.types.length > 0}
           open={openMenu === 'type'}
-          onToggle={() => setOpenMenu((value) => (value === 'type' ? null : 'type'))}
-        >
-          <OptionButton
-            label="全部类型"
-            selected={filters.types.length === 0}
-            onPick={() => clearGroup('types')}
-          />
-          {TYPE_OPTIONS.map((option) => (
-            <OptionButton
-              key={option.value}
-              label={option.label}
-              selected={filters.types.includes(option.value)}
-              onPick={() => toggle('types', option.value)}
-            />
-          ))}
-        </FilterMenu>
+          options={TYPE_OPTIONS}
+          selected={filters.types}
+          onToggle={() => toggleMenu('type')}
+          onSelect={(value) => toggle('types', value)}
+          onClear={() => clearGroup('types')}
+          onClose={closeMenus}
+        />
 
-        <FilterMenu
+        <FilterDropdown
           id="status"
           label={statusLabelText}
+          allLabel="全部状态"
           active={filters.statusIds.length > 0}
           open={openMenu === 'status'}
-          onToggle={() => setOpenMenu((value) => (value === 'status' ? null : 'status'))}
-        >
-          <OptionButton
-            label="全部状态"
-            selected={filters.statusIds.length === 0}
-            onPick={() => clearGroup('statusIds')}
-          />
-          {statuses.map((status) => (
-            <OptionButton
-              key={status.value}
-              label={status.label}
-              selected={filters.statusIds.includes(status.value)}
-              onPick={() => {
-                // Picking a finished status needs the list that contains it.
-                if (status.completed && !props.showCompleted) props.onToggleCompleted()
-                toggle('statusIds', status.value)
-              }}
-            />
-          ))}
-        </FilterMenu>
+          options={statuses}
+          selected={filters.statusIds}
+          onToggle={() => toggleMenu('status')}
+          onSelect={(value) => {
+            const status = statuses.find((option) => option.value === value)
+            // Picking a finished status needs the list that contains it.
+            if (status?.completed && !props.showCompleted) props.onToggleCompleted()
+            toggle('statusIds', value)
+          }}
+          onClear={() => clearGroup('statusIds')}
+          onClose={closeMenus}
+        />
 
-        <FilterMenu
+        <FilterDropdown
           id="assignee"
           label={assigneeLabelText}
+          allLabel="全部负责人"
           active={filters.assignees.length > 0}
           open={openMenu === 'assignee'}
-          onToggle={() => setOpenMenu((value) => (value === 'assignee' ? null : 'assignee'))}
-        >
-          <OptionButton
-            label="全部负责人"
-            selected={filters.assignees.length === 0}
-            onPick={() => clearGroup('assignees')}
-          />
-          {assignees.map((option) => (
-            <OptionButton
-              key={option.value}
-              label={option.label}
-              selected={filters.assignees.includes(option.value)}
-              onPick={() => toggleAssignee(option.value)}
-            />
-          ))}
-        </FilterMenu>
+          options={assignees}
+          selected={filters.assignees}
+          onToggle={() => toggleMenu('assignee')}
+          onSelect={toggleAssignee}
+          onClear={() => clearGroup('assignees')}
+          onClose={closeMenus}
+        />
 
-        <FilterMenu
+        <FilterDropdown
           id="priority"
           label={priorityLabelText}
+          allLabel="全部优先级"
           active={filters.priorities.length > 0}
           open={openMenu === 'priority'}
-          onToggle={() => setOpenMenu((value) => (value === 'priority' ? null : 'priority'))}
-        >
-          <OptionButton
-            label="全部优先级"
-            selected={filters.priorities.length === 0}
-            onPick={() => clearGroup('priorities')}
-          />
-          {PRIORITY_OPTIONS.map((option) => (
-            <OptionButton
-              key={option.value}
-              label={option.label}
-              selected={filters.priorities.includes(option.value)}
-              onPick={() => toggle('priorities', option.value)}
-            />
-          ))}
-        </FilterMenu>
+          options={PRIORITY_OPTIONS}
+          selected={filters.priorities}
+          onToggle={() => toggleMenu('priority')}
+          onSelect={(value) => toggle('priorities', value)}
+          onClear={() => clearGroup('priorities')}
+          onClose={closeMenus}
+        />
 
         <button
           type="button"
@@ -366,54 +321,6 @@ export function IssueList(props: {
         ) : null}
       </div>
     </div>
-  )
-}
-
-function FilterMenu(props: {
-  id: string
-  label: string
-  active: boolean
-  open: boolean
-  onToggle: () => void
-  children: ReactNode
-}) {
-  return (
-    <span className="ds-filter">
-      <button
-        type="button"
-        className={`ds-chip${props.active ? ' is-active' : ''}`}
-        aria-haspopup="menu"
-        aria-expanded={props.open}
-        onClick={props.onToggle}
-      >
-        {props.label}
-        <span className="ds-chev" aria-hidden="true">
-          ▾
-        </span>
-      </button>
-      {props.open ? (
-        <div className="ds-popover" role="menu" aria-label={props.label}>
-          {props.children}
-        </div>
-      ) : null}
-    </span>
-  )
-}
-
-function OptionButton(props: { label: string; selected: boolean; onPick: () => void }) {
-  return (
-    <button
-      type="button"
-      role="menuitemcheckbox"
-      aria-checked={props.selected}
-      className={props.selected ? 'is-on' : undefined}
-      onClick={props.onPick}
-    >
-      <span className="ds-check" aria-hidden="true">
-        {props.selected ? '✓' : ''}
-      </span>
-      {props.label}
-    </button>
   )
 }
 

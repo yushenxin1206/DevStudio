@@ -74,6 +74,19 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
   const assignees = asArray(record.Assignees)
   const firstAssignee = asRecord(assignees[0])
   const priorityCode = str(record.Priority)
+  // `AssigneeId` is the documented assignee user id; the user object is a
+  // fallback for payloads that omit the scalar. All ids feed the filter options
+  // so multi-assignee issues can be filtered by any of their assignees.
+  const assigneeIds = [
+    ...new Set(
+      [
+        userId(record.AssigneeId),
+        userId(assignee.Id),
+        userId(firstAssignee.Id),
+        ...assignees.map((item) => userId(asRecord(item).Id)),
+      ].filter((value): value is string => value !== undefined),
+    ),
+  ]
   return {
     code,
     type: normalizeIssueType(record.Type ?? record.IssueType) as Exclude<IssueType, 'ALL'>,
@@ -83,8 +96,7 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
     statusType: str(record.IssueStatusType),
     priority: priorityLabel(priorityCode),
     priorityCode,
-    assigneeId:
-      userId(assignee.Id) ?? userId(firstAssignee.Id) ?? userId(record.AssigneeId),
+    ...(assigneeIds.length > 0 ? { assigneeId: assigneeIds[0], assigneeIds } : {}),
     assigneeName:
       str(assignee.Name) ?? str(firstAssignee.Name) ?? str(record.AssigneeName),
     iterationCode: codeText(iteration.Code) ?? codeText(record.IterationCode),
