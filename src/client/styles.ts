@@ -16,7 +16,7 @@ export const workspaceCss = `
   --ds-line: var(--dsw-alias-border-l2);
   --ds-line-strong: var(--dsw-alias-border-l3);
   --ds-accent: var(--dsw-alias-state-business-primary);
-  --ds-accent-ink: var(--dsw-alias-label-on-color);
+  --ds-accent-ink: var(--dsw-alias-label-on-color, #fff);
   --ds-accent-soft: var(--dsw-alias-state-business-tertiary);
   --ds-accent-line: color-mix(in srgb, var(--dsw-alias-state-business-primary) 30%, transparent);
   --ds-primary-fill: var(--dsw-alias-button-primary-fill);
@@ -267,8 +267,18 @@ export const workspaceCss = `
   color: var(--ds-muted);
   font-size: 9.5px;
   font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  text-align: center;
+  overflow: hidden;
 }
-.ds-project-row.is-active .ds-project-avatar { background: var(--ds-accent); color: var(--ds-accent-ink); }
+.ds-project-row.is-active .ds-project-avatar {
+  background: var(--ds-accent);
+  /* Keep the initials readable even when the host omits its on-color token
+     or applies a text-fill override to button descendants. */
+  color: #fff;
+  -webkit-text-fill-color: #fff;
+}
 .ds-project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ds-iteration-list { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; }
 .ds-iteration-row {
