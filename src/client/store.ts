@@ -1,8 +1,18 @@
 import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary } from '../domain.js'
 import { ApiError, api } from './api.js'
 
-export type Scope = 'projects' | 'iterations' | 'issues' | 'detail' | 'open' | 'health'
+export type Scope = 'projects' | 'iterations' | 'issues' | 'detail' | 'relations' | 'open' | 'health'
 export type ColumnKey = 'scope' | 'issues'
+
+/** One visited issue in the detail panel's navigation stack. */
+export interface TrailNode {
+  code: number
+  type: string
+  title?: string
+  statusName?: string
+}
+
+export const MAX_TRAIL = 5
 
 export interface ColumnLayout {
   collapsed: Record<ColumnKey, boolean>
@@ -10,10 +20,10 @@ export interface ColumnLayout {
 
 export interface IssueFilters {
   keyword: string
-  type: string
-  status: string
-  assignee: string
-  priority: string
+  types: string[]
+  statusIds: string[]
+  assignees: string[]
+  priorities: string[]
 }
 
 export interface FilterOption {
@@ -25,10 +35,10 @@ const COLUMN_KEYS: ColumnKey[] = ['scope', 'issues']
 
 export const EMPTY_FILTERS: IssueFilters = {
   keyword: '',
-  type: 'ALL',
-  status: '',
-  assignee: '',
-  priority: '',
+  types: [],
+  statusIds: [],
+  assignees: [],
+  priorities: [],
 }
 
 export interface ApiErrorView {
@@ -46,12 +56,17 @@ export interface ViewState {
   iterations: IterationSummary[]
   iteration?: string
   issues: IssueSummary[]
-  statusOptions: string[]
+  statusOptions: FilterOption[]
   assigneeOptions: FilterOption[]
   issueCode?: number
   detail?: IssueDetail
   comments: Comment[]
   relations: IssueRelation[]
+  /** Detail navigation stack; the active node is `trail[trailIndex]`. */
+  trail: TrailNode[]
+  trailIndex: number
+  /** Short-lived toast copy, e.g. after a scope switch resets the path. */
+  notice?: string
   loading: Partial<Record<Scope, boolean>>
   errors: Partial<Record<Scope, ApiErrorView>>
   meta: Partial<Record<Scope, { stale: boolean; fetchedAt: number }>>
@@ -60,6 +75,8 @@ export interface ViewState {
 
 const SELECTION_KEY = 'devstudio.selection.v1'
 const LAYOUT_KEY = 'devstudio.layout.v2'
+const FILTERS_KEY = 'devstudio.filters.v1'
+const TRAIL_KEY = 'devstudio.trail.v1'
 
 const initial: ViewState = {
   layout: { collapsed: { scope: false, issues: false } },
@@ -71,19 +88,30 @@ const initial: ViewState = {
   assigneeOptions: [],
   comments: [],
   relations: [],
+  trail: [],
+  trailIndex: 0,
   loading: {},
   errors: {},
   meta: {},
   opening: false,
 }
 
-let state: ViewState = { ...initial, ...restoreSelection(), ...restoreLayout() }
+let state: ViewState = {
+  ...initial,
+  ...restoreSelection(),
+  ...restoreLayout(),
+  ...restoreFilters(),
+  ...restoreTrail(),
+}
 const listeners = new Set<() => void>()
 
 let issueSeq = 0
 let detailSeq = 0
+let relationsSeq = 0
 let filterTimer: ReturnType<typeof setTimeout> | undefined
-let optionsScope = ''
+let noticeTimer: ReturnType<typeof setTimeout> | undefined
+/** False until the first panel mount of this page load; distinguishes refresh from remount. */
+let sessionStarted = false
 
 export function subscribe(listener: () => void): () => void {
   listeners.add(listener)
@@ -128,6 +156,10 @@ function setMeta(scope: Scope, meta: { stale?: boolean; fetchedAt?: number } | u
 }
 
 export async function hydrate(): Promise<void> {
+  // A page refresh restores the stack from sessionStorage; reopening the panel
+  // inside the same page collapses it back to the current issue.
+  if (sessionStarted) collapseTrail()
+  else sessionStarted = true
   try {
     const health = await api.health()
     set({
@@ -153,7 +185,15 @@ export async function loadProjects(refresh: boolean): Promise<void> {
     const project = result.data.some((item) => item.name === state.project)
       ? state.project
       : result.data[0]?.name
-    set({ projects: result.data, project })
+    const pathInvalid = state.trail.length > 0 && project !== state.project
+    set({
+      projects: result.data,
+      project,
+      ...(pathInvalid
+        ? { trail: [], trailIndex: 0, issueCode: undefined, detail: undefined, comments: [], relations: [] }
+        : {}),
+    })
+    if (pathInvalid) persistTrail()
     persistSelection()
     setMeta('projects', result.meta)
   } catch (error) {
@@ -172,7 +212,15 @@ export async function loadIterations(project: string, refresh: boolean): Promise
     const iteration = result.data.some((item) => item.code === current)
       ? current
       : pickDefaultIteration(result.data)?.code
-    set({ iterations: result.data, iteration })
+    const pathInvalid = state.trail.length > 0 && iteration !== state.iteration
+    set({
+      iterations: result.data,
+      iteration,
+      ...(pathInvalid
+        ? { trail: [], trailIndex: 0, issueCode: undefined, detail: undefined, comments: [], relations: [] }
+        : {}),
+    })
+    if (pathInvalid) persistTrail()
     persistSelection()
     setMeta('iterations', result.meta)
   } catch (error) {
@@ -191,48 +239,51 @@ export async function loadIssues(
   const seq = ++issueSeq
   setLoading('issues', true)
   clearError('issues')
-  const scopeKey = `${project}::${iteration ?? ''}`
   try {
     const result = await api.issues(
       project,
       {
         iteration,
-        type: filters.type !== 'ALL' ? filters.type : undefined,
-        status: filters.status || undefined,
-        assignee: filters.assignee || undefined,
-        priority: filters.priority || undefined,
+        types: filters.types,
+        statusIds: filters.statusIds,
+        assignees: filters.assignees,
+        priorities: filters.priorities,
         keyword: filters.keyword.trim() || undefined,
       },
       refresh,
     )
     if (seq !== issueSeq) return
 
-    const resetOptions = scopeKey !== optionsScope
-    optionsScope = scopeKey
-    const statuses = unique(
-      result.data.map((issue) => issue.statusName).filter((value): value is string => Boolean(value)),
+    const statuses = optionsFrom(
+      result.data.map((issue) =>
+        issue.statusId !== undefined && issue.statusName
+          ? { value: String(issue.statusId), label: issue.statusName }
+          : undefined,
+      ),
     )
     const assignees = assigneeOptionsFrom(result.data)
+    const trailActive = state.trail.length > 0
     const currentCode = state.issueCode
-    const issueCode = result.data.some((item) => item.code === currentCode)
+    const issueCode = trailActive
       ? currentCode
-      : result.data[0]?.code
+      : result.data.some((item) => item.code === currentCode)
+        ? currentCode
+        : result.data[0]?.code
     const selectionChanged = issueCode !== currentCode
 
     set({
       issues: result.data,
       issueCode,
-      statusOptions: resetOptions ? statuses : unique([...state.statusOptions, ...statuses]),
-      assigneeOptions: resetOptions
-        ? assignees
-        : mergeOptions(state.assigneeOptions, assignees),
-      ...(issueCode === undefined || selectionChanged
+      statusOptions: mergeOptions(state.statusOptions, statuses),
+      assigneeOptions: mergeOptions(state.assigneeOptions, assignees),
+      ...(!trailActive && (issueCode === undefined || selectionChanged)
         ? { detail: undefined, comments: [], relations: [] }
         : {}),
     })
     persistSelection()
+    persistFilters()
     setMeta('issues', result.meta)
-    if (issueCode !== undefined && (selectionChanged || !state.detail)) {
+    if (issueCode !== undefined && (trailActive ? !state.detail : selectionChanged || !state.detail)) {
       void loadDetail(project, issueCode)
     }
   } catch (error) {
@@ -244,25 +295,55 @@ export async function loadIssues(
 
 export async function loadDetail(project: string, code: number): Promise<void> {
   const seq = ++detailSeq
+  const relationSeq = ++relationsSeq
   setLoading('detail', true)
+  setLoading('relations', true)
   clearError('detail')
+  clearError('relations')
   try {
-    const [detail, comments, relations] = await Promise.all([
+    // Relations fail independently: the detail stays readable and the section
+    // reports its own error instead of being shown as "0 items".
+    const relationTask = api.relations(project, code).then(
+      (result) => ({ ok: true as const, result }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
+    const [detail, comments, relationOutcome] = await Promise.all([
       api.issue(project, code),
       api.comments(project, code).catch(() => undefined),
-      api.relations(project, code).catch(() => undefined),
+      relationTask,
     ])
     if (seq !== detailSeq) return
     set({
       detail: detail.data,
       comments: comments?.data ?? [],
-      relations: relations?.data ?? [],
+      relations: relationOutcome.ok ? relationOutcome.result.data : [],
     })
     setMeta('detail', detail.meta)
+    if (!relationOutcome.ok) setError('relations', relationOutcome.error)
+    syncTrailWithDetail(code, detail.data)
   } catch (error) {
     if (seq === detailSeq) setError('detail', error)
   } finally {
     if (seq === detailSeq) setLoading('detail', false)
+    if (relationSeq === relationsSeq) setLoading('relations', false)
+  }
+}
+
+/** Reload only the relation section of the active node, bypassing the TTL cache. */
+export async function retryRelations(): Promise<void> {
+  const node = activeTrailNode()
+  if (!node || !state.project) return
+  const seq = ++relationsSeq
+  setLoading('relations', true)
+  clearError('relations')
+  try {
+    const result = await api.relations(state.project, node.code, true)
+    if (seq !== relationsSeq || activeTrailNode()?.code !== node.code) return
+    set({ relations: result.data })
+  } catch (error) {
+    if (seq === relationsSeq) setError('relations', error)
+  } finally {
+    if (seq === relationsSeq) setLoading('relations', false)
   }
 }
 
@@ -270,7 +351,7 @@ export async function selectProject(project: string): Promise<void> {
   if (state.project === project) return
   invalidateIssueLoad()
   detailSeq += 1
-  optionsScope = ''
+  const resetPath = state.trail.length > 1
   set({
     project,
     iterations: [],
@@ -280,11 +361,16 @@ export async function selectProject(project: string): Promise<void> {
     detail: undefined,
     comments: [],
     relations: [],
+    trail: [],
+    trailIndex: 0,
     filters: { ...EMPTY_FILTERS },
     statusOptions: [],
     assigneeOptions: [],
   })
   persistSelection()
+  persistFilters()
+  persistTrail()
+  if (resetPath) notify('已重置浏览路径')
   await loadIterations(project, false)
   if (state.iteration) await loadIssues(project, state.iteration, false)
 }
@@ -293,16 +379,99 @@ export async function selectIteration(iteration: string | undefined): Promise<vo
   if (state.iteration === iteration) return
   invalidateIssueLoad()
   detailSeq += 1
-  set({ iteration, issues: [], issueCode: undefined, detail: undefined, comments: [], relations: [] })
+  const resetPath = state.trail.length > 1
+  set({
+    iteration,
+    issues: [],
+    issueCode: undefined,
+    detail: undefined,
+    comments: [],
+    relations: [],
+    trail: [],
+    trailIndex: 0,
+  })
   persistSelection()
+  persistTrail()
+  if (resetPath) notify('已重置浏览路径')
   if (state.project) await loadIssues(state.project, iteration, false)
 }
 
 export async function selectIssue(code: number): Promise<void> {
-  set({ issueCode: code, detail: undefined, comments: [], relations: [] })
+  const summary = state.issues.find((item) => item.code === code)
+  set({
+    issueCode: code,
+    detail: undefined,
+    comments: [],
+    relations: [],
+    trail: [
+      {
+        code,
+        type: summary?.type ?? 'REQUIREMENT',
+        title: summary?.title,
+        statusName: summary?.statusName,
+      },
+    ],
+    trailIndex: 0,
+  })
+  persistTrail()
   clearError('open')
   persistSelection()
   if (state.project) await loadDetail(state.project, code)
+}
+
+/** Push a related issue onto the path stack and load its detail. */
+export async function openRelated(relation: IssueRelation): Promise<void> {
+  const current = activeTrailNode()
+  if (!current || !state.project) return
+  if (relation.code === current.code) return
+  if (state.trail.length >= MAX_TRAIL) return
+
+  const trail = [
+    ...state.trail.slice(0, state.trailIndex + 1),
+    {
+      code: relation.code,
+      type: relation.type,
+      title: relation.title,
+      statusName: relation.statusName,
+    },
+  ]
+  const trailIndex = trail.length - 1
+  // Highlight follows only when the target is part of the current list scope.
+  const issueCode = state.issues.some((item) => item.code === relation.code)
+    ? relation.code
+    : state.issueCode
+  detailSeq += 1
+  clearError('detail')
+  clearError('relations')
+  set({ trail, trailIndex, issueCode, detail: undefined, comments: [], relations: [] })
+  persistTrail()
+  persistSelection()
+  await loadDetail(state.project, relation.code)
+}
+
+export async function goBackTrail(): Promise<void> {
+  await goToTrail(state.trailIndex - 1)
+}
+
+/** Pop back to an earlier breadcrumb; later nodes are discarded. */
+export async function goToTrail(index: number): Promise<void> {
+  if (index < 0 || index >= state.trail.length || index === state.trailIndex) return
+  const node = state.trail[index]!
+  const trail = state.trail.slice(0, index + 1)
+  detailSeq += 1
+  clearError('detail')
+  clearError('relations')
+  set({
+    trail,
+    trailIndex: index,
+    issueCode: node.code,
+    detail: undefined,
+    comments: [],
+    relations: [],
+  })
+  persistTrail()
+  persistSelection()
+  if (state.project) await loadDetail(state.project, node.code)
 }
 
 export function updateIssueFilter<K extends keyof IssueFilters>(
@@ -311,11 +480,13 @@ export function updateIssueFilter<K extends keyof IssueFilters>(
   immediate = false,
 ): void {
   set({ filters: { ...state.filters, [key]: value } })
+  persistFilters()
   scheduleIssueLoad(immediate)
 }
 
 export function clearIssueFilters(): void {
   set({ filters: { ...EMPTY_FILTERS } })
+  persistFilters()
   scheduleIssueLoad(true)
 }
 
@@ -370,6 +541,49 @@ function invalidateIssueLoad(clearTimer = true): void {
   }
 }
 
+function activeTrailNode(): TrailNode | undefined {
+  return state.trail[state.trailIndex]
+}
+
+/** Keep the active trail node's labels in sync with the loaded detail. */
+function syncTrailWithDetail(code: number, detail: IssueDetail): void {
+  const index = state.trailIndex
+  const node = state.trail[index]
+  if (!node) {
+    set({
+      trail: [{ code, type: detail.type, title: detail.title, statusName: detail.statusName }],
+      trailIndex: 0,
+    })
+    persistTrail()
+    return
+  }
+  if (node.code !== code) return
+  if (node.type === detail.type && node.title === detail.title && node.statusName === detail.statusName) {
+    return
+  }
+  const trail = state.trail.slice()
+  trail[index] = { ...node, type: detail.type, title: detail.title, statusName: detail.statusName }
+  set({ trail })
+  persistTrail()
+}
+
+/** Panel reopened in the same page: keep the current issue, drop the history. */
+function collapseTrail(): void {
+  const node = activeTrailNode()
+  if (!node || state.trail.length === 1) return
+  set({ trail: [node], trailIndex: 0, issueCode: node.code })
+  persistTrail()
+}
+
+function notify(message: string): void {
+  if (noticeTimer) clearTimeout(noticeTimer)
+  set({ notice: message })
+  noticeTimer = setTimeout(() => {
+    noticeTimer = undefined
+    set({ notice: undefined })
+  }, 2400)
+}
+
 function persistLayout(): void {
   try {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(state.layout))
@@ -409,15 +623,20 @@ export function collapseColumns(keys: ColumnKey[]): void {
 export function hasActiveFilters(filters: IssueFilters): boolean {
   return (
     filters.keyword.trim() !== '' ||
-    filters.type !== 'ALL' ||
-    filters.status !== '' ||
-    filters.assignee !== '' ||
-    filters.priority !== ''
+    filters.types.length > 0 ||
+    filters.statusIds.length > 0 ||
+    filters.assignees.length > 0 ||
+    filters.priorities.length > 0
   )
 }
 
-function unique(values: string[]): string[] {
-  return [...new Set(values)]
+/** Stable option list from records that may repeat the same id. */
+function optionsFrom(items: Array<FilterOption | undefined>): FilterOption[] {
+  const map = new Map<string, string>()
+  for (const item of items) {
+    if (item && !map.has(item.value)) map.set(item.value, item.label)
+  }
+  return [...map.entries()].map(([value, label]) => ({ value, label }))
 }
 
 /** Prefer the active iteration, then the one with the latest start date. */
@@ -448,6 +667,75 @@ function assigneeOptionsFrom(issues: IssueSummary[]): FilterOption[] {
     map.set(issue.assigneeId, issue.assigneeName || `用户 #${issue.assigneeId}`)
   }
   return [...map.entries()].map(([value, label]) => ({ value, label }))
+}
+
+function persistTrail(): void {
+  try {
+    if (state.trail.length === 0 || !state.project) {
+      sessionStorage.removeItem(TRAIL_KEY)
+      return
+    }
+    sessionStorage.setItem(
+      TRAIL_KEY,
+      JSON.stringify({
+        project: state.project,
+        iteration: state.iteration,
+        nodes: state.trail,
+        index: state.trailIndex,
+      }),
+    )
+  } catch {
+    // storage may be unavailable
+  }
+}
+
+/** Restore a refresh; a mismatched project or iteration invalidates the path. */
+function restoreTrail(): Partial<ViewState> {
+  try {
+    const raw = sessionStorage.getItem(TRAIL_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as {
+      project?: unknown
+      iteration?: unknown
+      nodes?: unknown
+      index?: unknown
+    }
+    if (typeof parsed.project !== 'string' || !Array.isArray(parsed.nodes)) return {}
+    const nodes = parsed.nodes.flatMap(toTrailNode)
+    if (nodes.length === 0) return {}
+    const index = Math.min(
+      Math.max(0, typeof parsed.index === 'number' ? Math.trunc(parsed.index) : 0),
+      nodes.length - 1,
+    )
+    return {
+      project: parsed.project,
+      iteration: typeof parsed.iteration === 'string' ? parsed.iteration : undefined,
+      trail: nodes,
+      trailIndex: index,
+      issueCode: nodes[index]!.code,
+    }
+  } catch {
+    return {}
+  }
+}
+
+function toTrailNode(value: unknown): TrailNode[] {
+  const record = value as {
+    code?: unknown
+    type?: unknown
+    title?: unknown
+    statusName?: unknown
+  } | null
+  const code = Number(record?.code)
+  if (!Number.isFinite(code) || code <= 0) return []
+  return [
+    {
+      code,
+      type: typeof record?.type === 'string' ? record.type : 'REQUIREMENT',
+      title: typeof record?.title === 'string' ? record.title : undefined,
+      statusName: typeof record?.statusName === 'string' ? record.statusName : undefined,
+    },
+  ]
 }
 
 function persistSelection(): void {
@@ -489,4 +777,60 @@ function restoreLayout(): Partial<ViewState> {
   } catch {
     return {}
   }
+}
+
+/** Filters and their option labels survive a browser refresh. */
+function persistFilters(): void {
+  try {
+    localStorage.setItem(
+      FILTERS_KEY,
+      JSON.stringify({
+        filters: state.filters,
+        statusOptions: state.statusOptions,
+        assigneeOptions: state.assigneeOptions,
+      }),
+    )
+  } catch {
+    // storage may be unavailable
+  }
+}
+
+function restoreFilters(): Partial<ViewState> {
+  try {
+    const raw = localStorage.getItem(FILTERS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as {
+      filters?: Partial<IssueFilters>
+      statusOptions?: unknown
+      assigneeOptions?: unknown
+    }
+    const filters = parsed.filters ?? {}
+    return {
+      filters: {
+        keyword: typeof filters.keyword === 'string' ? filters.keyword : '',
+        types: stringArray(filters.types),
+        statusIds: stringArray(filters.statusIds),
+        assignees: stringArray(filters.assignees),
+        priorities: stringArray(filters.priorities),
+      },
+      statusOptions: optionsArray(parsed.statusOptions),
+      assigneeOptions: optionsArray(parsed.assigneeOptions),
+    }
+  } catch {
+    return {}
+  }
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+function optionsArray(value: unknown): FilterOption[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    const record = item as { value?: unknown; label?: unknown } | null
+    return typeof record?.value === 'string' && typeof record?.label === 'string'
+      ? [{ value: record.value, label: record.label }]
+      : []
+  })
 }

@@ -15,6 +15,9 @@ await build({
   target: 'node22',
   sourcemap: true,
   logLevel: 'info',
+  // `yaml` is a runtime dependency; bundle-free so its CommonJS require calls
+  // resolve through Node instead of esbuild's ESM shim.
+  external: ['yaml'],
 })
 
 const PLATFORM_MODULES = [

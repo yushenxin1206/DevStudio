@@ -103,6 +103,52 @@ export interface ConnectionLike {
   requestRejection(request: { headers: unknown }): number | undefined
 }
 
+export interface SkillInvocationPolicyLike {
+  modelInvocable: boolean
+  userInvocable: boolean
+}
+
+export interface SkillSummaryLike {
+  name: string
+  description: string
+  whenToUse?: string
+  invocation: SkillInvocationPolicyLike
+  source: string
+  provider: string
+  path?: string
+  resourceBase?: { kind: 'directory'; path: string } | { kind: 'url'; url: string } | { kind: 'opaque'; description: string }
+}
+
+export interface SkillCandidateLike extends SkillSummaryLike {
+  rank: number
+  locator: unknown
+}
+
+export interface SkillDefinitionLike extends SkillSummaryLike {
+  content: string
+}
+
+export interface SkillLookupOptionsLike {
+  cwd?: string
+  signal?: AbortSignal
+}
+
+export interface SkillProviderControlLike {
+  signal: AbortSignal
+  invalidate(): void
+}
+
+export interface SkillProviderLike {
+  name: string
+  list(options: SkillLookupOptionsLike): Promise<readonly SkillCandidateLike[]>
+  get(candidate: SkillCandidateLike, options: SkillLookupOptionsLike): Promise<SkillDefinitionLike | undefined>
+}
+
+export interface SkillRegistryLike {
+  registerProvider(create: (control: SkillProviderControlLike) => SkillProviderLike): () => void
+  list(options?: SkillLookupOptionsLike): Promise<SkillSummaryLike[]>
+}
+
 export interface Context {
   tools: { register(definition: ToolDefinitionLike, options?: unknown): unknown }
   agents: {
@@ -112,7 +158,7 @@ export interface Context {
   }
   sessions: unknown
   commands: { register(definition: unknown): unknown }
-  skills: { register(definition: unknown): unknown }
+  skills: SkillRegistryLike
   approval: ApprovalLike
   sandbox: unknown
   credentials?: CredentialProviderLike

@@ -1,11 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Config } from './config.js'
-import type { IssueQuery, IssueType } from './domain.js'
+import type { IssueQuery } from './domain.js'
 import { CodingError, toErrorPayload } from './coding/errors.js'
 import type { Logger } from './logging.js'
 import { getBindingBySession } from './runs/bindings.js'
 import { ensureIssueSession, type SessionRuntime } from './runs/launcher.js'
 import type { CodingService } from './service.js'
+import type { BundledSkillCatalog } from './skills.js'
 import type { Context } from './types.js'
 
 const MAX_BODY_BYTES = 1_048_576
@@ -13,8 +14,8 @@ const MAX_BODY_BYTES = 1_048_576
 interface Reply {
   status: number
   body?: unknown
-  /** Binary/text payloads (mock attachment preview) bypass the JSON envelope. */
-  raw?: { contentType: string; data: string }
+  /** Binary/text payloads (mock attachment/image previews, image proxy) bypass the JSON envelope. */
+  raw?: { contentType: string; data: string | Buffer }
 }
 
 /** Register every `/devstudio/api/*` route on the DSH web server. */
@@ -24,13 +25,14 @@ export function registerRoutes(
   runtime: SessionRuntime,
   config: Config,
   logger: Logger,
+  skills?: BundledSkillCatalog,
 ): void {
   ctx.effect(() => {
     const dispose = ctx.webServer.register({
       kind: 'prefix',
       path: '/devstudio',
       handler: async (req: IncomingMessage, res: ServerResponse) => {
-        const reply = await dispatch(ctx, service, runtime, config, logger, req)
+        const reply = await dispatch(ctx, service, runtime, config, logger, req, skills)
         if (reply.raw) {
           res.writeHead(reply.status, {
             'content-type': reply.raw.contentType,
@@ -58,6 +60,7 @@ export async function dispatch(
   config: Config,
   logger: Logger,
   req: IncomingMessage,
+  skills?: BundledSkillCatalog,
 ): Promise<Reply> {
   const connection = ctx.get?.<{ requestRejection(request: { headers: unknown }): number | undefined }>('connection')
   const rejection = connection?.requestRejection({ headers: req.headers })
@@ -83,6 +86,11 @@ export async function dispatch(
         auth: await service.authState(),
         configError: service.configError,
       })
+    }
+
+    if (method === 'GET' && path === '/api/skills') {
+      if (skills === undefined) throw new CodingError('NOT_FOUND', '技能目录不可用')
+      return ok(await skills.list())
     }
 
     if (method === 'GET' && path === '/api/credentials/status') {
@@ -116,6 +124,24 @@ export async function dispatch(
       return { status: 200, raw: { contentType: 'text/plain; charset=utf-8', data: content } }
     }
 
+    if (
+      method === 'GET' &&
+      segments[0] === 'api' &&
+      segments[1] === 'mock' &&
+      segments[2] === 'images' &&
+      segments[3]
+    ) {
+      const image = service.mockImage(segments[3])
+      if (image === undefined) throw new CodingError('NOT_FOUND', 'Mock 图片不存在')
+      return { status: 200, raw: image }
+    }
+
+    if (method === 'GET' && path === '/api/images') {
+      const source = url.searchParams.get('src')
+      if (!source) throw new CodingError('INVALID_ARGUMENT', 'src 必填')
+      return { status: 200, raw: await service.fetchImage(source) }
+    }
+
     if (method === 'GET' && segments[0] === 'api' && segments[1] === 'projects' && segments.length === 2) {
       const team = url.searchParams.get('team') ?? config.coding.team
       return cacheReply(await service.listProjects(team, refresh))
@@ -131,10 +157,10 @@ export async function dispatch(
       if (segments.length === 4 && method === 'GET') {
         const query: IssueQuery = {
           iteration: url.searchParams.get('iteration') ?? undefined,
-          type: (url.searchParams.get('type') as IssueType | null) ?? undefined,
-          status: url.searchParams.get('status') ?? undefined,
-          assignee: url.searchParams.get('assignee') ?? undefined,
-          priority: url.searchParams.get('priority') ?? undefined,
+          types: listParam(url.searchParams, 'type'),
+          statusIds: listParam(url.searchParams, 'status'),
+          assignees: listParam(url.searchParams, 'assignee'),
+          priorities: listParam(url.searchParams, 'priority'),
           keyword: url.searchParams.get('keyword') ?? undefined,
           limit: numberParam(url.searchParams.get('limit')),
         }
@@ -213,6 +239,12 @@ function numberParam(value: string | null): number | undefined {
   if (!value) return undefined
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : undefined
+}
+
+/** Repeated query keys accumulate; a single key stays backward compatible. */
+function listParam(params: URLSearchParams, key: string): string[] | undefined {
+  const values = params.getAll(key).map((value) => value.trim()).filter(Boolean)
+  return values.length ? values : undefined
 }
 
 function requireString(value: unknown, field: string): string {

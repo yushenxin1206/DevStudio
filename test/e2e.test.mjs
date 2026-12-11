@@ -148,6 +148,20 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     const issues = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues?iteration=2601')
     assert.equal(issues.json.data.length, 3)
 
+    // STATUS conditions carry IssueStatusId values, single and comma-separated.
+    const byStatus = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues?iteration=2601&status=1')
+    assert.deepEqual(byStatus.json.data.map((issue) => issue.code), [103])
+    const byStatuses = await invoke(
+      route,
+      '/devstudio/api/projects/devstudio-demo/issues?iteration=2601&status=1&status=2',
+    )
+    assert.equal(byStatuses.json.data.length, 3)
+    const byTypes = await invoke(
+      route,
+      '/devstudio/api/projects/devstudio-demo/issues?iteration=2601&type=REQUIREMENT&type=DEFECT',
+    )
+    assert.deepEqual(byTypes.json.data.map((issue) => issue.code).sort(), [101, 102, 103])
+
     const byAssignee = await invoke(
       route,
       '/devstudio/api/projects/devstudio-demo/issues?iteration=2601&assignee=2',
@@ -178,6 +192,13 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     const file = await invoke(route, attachment.json.data.url)
     assert.equal(file.status, 200)
     assert.match(file.text, /需求说明/)
+
+    const image = await invoke(route, '/devstudio/api/mock/images/diagram.svg')
+    assert.equal(image.status, 200)
+    assert.match(image.headers['content-type'], /image\/svg\+xml/)
+    assert.match(image.text, /<svg/)
+    assert.match(detail.json.data.description, /!\[架构示意图\]/)
+    assert.match(comments.json.data[0].content, /!\[评论截图\]/)
 
     // Open conversation: context contains only project, type and id.
     const opened = await invoke(route, '/devstudio/api/sessions', 'POST', {

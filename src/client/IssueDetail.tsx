@@ -1,45 +1,91 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Comment, IssueDetail as IssueDetailModel, IssueRelation } from '../domain.js'
 import { api } from './api.js'
 import { ChatIcon, CheckIcon, FileIcon, InboxIcon } from './Icons.js'
+import { Markdown } from './Markdown.js'
 import { commentTime, statusTone, typeLabel } from './presentation.js'
-import type { ApiErrorView } from './store.js'
+import { MAX_TRAIL, type ApiErrorView, type TrailNode } from './store.js'
+
+const RELATION_PAGE = 6
+const GROUP_THRESHOLD = 20
+const TYPE_ORDER = ['DEFECT', 'REQUIREMENT', 'MISSION', 'EPIC', 'SUB_TASK']
 
 export function IssueDetail(props: {
   project?: string
   detail?: IssueDetailModel
   comments: Comment[]
   relations: IssueRelation[]
+  relationsLoading?: boolean
+  relationsError?: ApiErrorView
+  trail: TrailNode[]
+  trailIndex: number
   loading?: boolean
   error?: ApiErrorView
   onOpenConversation: () => void
+  onOpenRelation: (relation: IssueRelation) => void
+  onRetryRelations: () => void
+  onBack: () => void
+  onGoToTrail: (index: number) => void
   opening: boolean
   openError?: ApiErrorView
 }) {
   const [expanded, setExpanded] = useState(false)
   const [commentLimit, setCommentLimit] = useState(20)
   const [attachmentError, setAttachmentError] = useState<string | undefined>()
+  const [relationQuery, setRelationQuery] = useState('')
+  const [relationLimit, setRelationLimit] = useState(RELATION_PAGE)
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const titleRef = useRef<HTMLHeadingElement | null>(null)
+  const detailCode = props.detail?.code
+
+  // Every visited issue starts with its own surface state; the path itself is
+  // kept by the store.
+  useEffect(() => {
+    setExpanded(false)
+    setCommentLimit(20)
+    setRelationQuery('')
+    setRelationLimit(RELATION_PAGE)
+    setOpenGroups({})
+    scrollRef.current?.scrollTo({ top: 0 })
+    if (detailCode !== undefined) titleRef.current?.focus()
+  }, [detailCode])
+
+  const nav = props.trail.length > 0 ? (
+    <TrailNav
+      trail={props.trail}
+      trailIndex={props.trailIndex}
+      onBack={props.onBack}
+      onGoToTrail={props.onGoToTrail}
+    />
+  ) : null
 
   if (props.error) {
     return (
-      <div className="ds-detail-empty">
-        <div className="ds-empty-icon">
-          <InboxIcon />
+      <>
+        {nav}
+        <div className="ds-detail-empty">
+          <div className="ds-empty-icon">
+            <InboxIcon />
+          </div>
+          <strong>详情加载失败</strong>
+          <p>{props.error.message}</p>
         </div>
-        <strong>详情加载失败</strong>
-        <p>{props.error.message}</p>
-      </div>
+      </>
     )
   }
   if (!props.detail) {
     return (
-      <div className="ds-detail-empty">
-        <div className="ds-empty-icon">
-          <InboxIcon />
+      <>
+        {nav}
+        <div className="ds-detail-empty">
+          <div className="ds-empty-icon">
+            <InboxIcon />
+          </div>
+          <strong>{props.loading ? '加载中…' : '选择一个事项'}</strong>
+          <p>从左侧列表选择事项后，这里显示只读详情；打开对话由右上角入口进入。</p>
         </div>
-        <strong>{props.loading ? '加载中…' : '选择一个事项'}</strong>
-        <p>从左侧列表选择事项后，这里显示只读详情；打开对话由右上角入口进入。</p>
-      </div>
+      </>
     )
   }
 
@@ -51,6 +97,16 @@ export function IssueDetail(props: {
   ]
     .filter(Boolean)
     .join(' · ')
+  const atLimit = props.trail.length >= MAX_TRAIL
+  const total = props.relations.length
+  const query = relationQuery.trim().toLowerCase()
+  const filtered = query
+    ? props.relations.filter(
+        (relation) =>
+          String(relation.code).includes(query) || relation.title.toLowerCase().includes(query),
+      )
+    : props.relations
+  const grouped = total > GROUP_THRESHOLD
 
   const openAttachment = async (fileId: string) => {
     setAttachmentError(undefined)
@@ -62,8 +118,42 @@ export function IssueDetail(props: {
     }
   }
 
+  const renderRelation = (relation: IssueRelation) => {
+    const self = relation.code === detail.code
+    const blocked = self || atLimit
+    return (
+      <button
+        key={`${relation.code}-${relation.type}`}
+        type="button"
+        className={`ds-relation-row${blocked ? ' is-blocked' : ''}`}
+        disabled={blocked}
+        title={self ? '当前事项' : atLimit ? '已到最深一层' : `打开 #${relation.code}`}
+        onClick={() => props.onOpenRelation(relation)}
+      >
+        <span className="ds-r-code">#{relation.code}</span>
+        <span className={`ds-type-label ${relation.type.toLowerCase()}`}>
+          {typeLabel(relation.type)}
+        </span>
+        <span className={`ds-pill ${statusTone(undefined, relation.statusName)}`}>
+          <span className="ds-dot" />
+          {relation.statusName ?? '-'}
+        </span>
+        <span className="ds-r-title">{relation.title}</span>
+        <span className="ds-r-action">
+          {self ? '当前事项' : atLimit ? '已到最深一层' : '打开 →'}
+        </span>
+      </button>
+    )
+  }
+
+  const groups = groupRelations(filtered)
+  const toggleGroup = (type: string) => {
+    setOpenGroups((value) => ({ ...value, [type]: !value[type] }))
+  }
+
   return (
     <>
+      {nav}
       <div className="ds-detail-head">
         <div className="ds-detail-kicker">
           <span className="ds-code">#{detail.code}</span>
@@ -73,7 +163,9 @@ export function IssueDetail(props: {
           <span>迭代 {iteration}</span>
         </div>
         <div className="ds-detail-title-row">
-          <h2 className="ds-detail-title">{detail.title}</h2>
+          <h2 className="ds-detail-title" ref={titleRef} tabIndex={-1}>
+            {detail.title}
+          </h2>
           <button
             type="button"
             className="ds-primary-btn"
@@ -95,7 +187,7 @@ export function IssueDetail(props: {
         {props.openError ? <div className="ds-error">{props.openError.message}</div> : null}
       </div>
 
-      <div className="ds-detail-scroll">
+      <div className="ds-detail-scroll" ref={scrollRef}>
         <div className="ds-meta-grid">
           <Meta label="类型" value={typeLabel(detail.type)} />
           <Meta label="状态" value={detail.statusName ?? '-'} />
@@ -115,7 +207,7 @@ export function IssueDetail(props: {
             ) : null}
           </div>
           <div className={`ds-description${expanded ? ' is-expanded' : ''}`}>
-            {detail.description ? <Description text={detail.description} /> : '（无描述）'}
+            {detail.description ? <Markdown text={detail.description} /> : '（无描述）'}
           </div>
         </section>
 
@@ -126,7 +218,7 @@ export function IssueDetail(props: {
           </div>
           {attachmentError ? <div className="ds-error">{attachmentError}</div> : null}
           {detail.attachments.length === 0 ? (
-            <div style={{ color: 'var(--ds-faint)', fontSize: 11 }}>无附件</div>
+            <div className="ds-placeholder">无附件</div>
           ) : (
             detail.attachments.map((file) => (
               <button
@@ -151,7 +243,7 @@ export function IssueDetail(props: {
             <span className="ds-section-count">{props.comments.length}</span>
           </div>
           {props.comments.length === 0 ? (
-            <div style={{ color: 'var(--ds-faint)', fontSize: 11 }}>无评论</div>
+            <div className="ds-placeholder">无评论</div>
           ) : (
             props.comments.slice(0, commentLimit).map((comment) => {
               const author = comment.author ?? (comment.creatorId ? `用户 #${comment.creatorId}` : '匿名')
@@ -163,7 +255,9 @@ export function IssueDetail(props: {
                       <strong>{author}</strong>
                       <span>{commentTime(comment.createdAt)}</span>
                     </div>
-                    <div className="ds-c-body">{comment.content}</div>
+                    <div className="ds-c-body">
+                      <Markdown text={comment.content} />
+                    </div>
                   </div>
                 </div>
               )
@@ -178,22 +272,100 @@ export function IssueDetail(props: {
 
         <section className="ds-section">
           <div className="ds-section-head">
-            <h3>关联</h3>
-            <span className="ds-section-count">{props.relations.length}</span>
+            <h3>关联事项</h3>
+            <span className="ds-section-count">
+              {props.relationsLoading ? '…' : props.relationsError ? '—' : total}
+            </span>
           </div>
-          {props.relations.length === 0 ? (
-            <div style={{ color: 'var(--ds-faint)', fontSize: 11 }}>无关联事项</div>
+
+          {props.relationsLoading ? (
+            <div className="ds-rel-state">关联事项加载中…</div>
+          ) : props.relationsError ? (
+            <div className="ds-rel-error">
+              <strong>关联事项加载失败</strong>
+              <p>{props.relationsError.message}</p>
+              <button type="button" className="ds-rel-retry" onClick={props.onRetryRelations}>
+                重试
+              </button>
+            </div>
+          ) : total === 0 ? (
+            <div className="ds-rel-empty">
+              <strong>暂无关联事项</strong>
+              <p>该事项还没有建立关联。在 CODING 中建立关联后，这里会显示可点击的事项。</p>
+            </div>
           ) : (
-            props.relations.map((relation) => (
-              <div key={`${relation.code}-${relation.type}`} className="ds-relation-row">
-                <span className="ds-r-code">#{relation.code}</span>
-                <span className={`ds-pill ${statusTone(undefined, relation.statusName)}`}>
-                  <span className="ds-dot" />
-                  {relation.statusName ?? '-'}
-                </span>
-                <span className="ds-r-title">{relation.title}</span>
-              </div>
-            ))
+            <>
+              {atLimit ? <div className="ds-rel-hint">已到最深一层，返回后可继续查看</div> : null}
+              {grouped ? (
+                <div className="ds-rel-tools">
+                  <label className="ds-rel-search">
+                    <span aria-hidden="true">⌕</span>
+                    <input
+                      type="search"
+                      value={relationQuery}
+                      placeholder="搜索编号或标题…"
+                      aria-label="搜索关联事项"
+                      onChange={(event) => setRelationQuery(event.target.value)}
+                    />
+                    {relationQuery ? (
+                      <button
+                        type="button"
+                        className="ds-rel-search-clear"
+                        aria-label="清除关联搜索"
+                        onClick={() => setRelationQuery('')}
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </label>
+                </div>
+              ) : null}
+
+              {filtered.length === 0 ? (
+                <div className="ds-rel-empty">
+                  <strong>没有匹配的关联事项</strong>
+                  <button type="button" className="ds-text-link" onClick={() => setRelationQuery('')}>
+                    清除搜索
+                  </button>
+                </div>
+              ) : grouped ? (
+                groups.map((group) => {
+                  const open = query !== '' || Boolean(openGroups[group.type])
+                  return (
+                    <div key={group.type} className="ds-rel-group">
+                      <button
+                        type="button"
+                        className="ds-rel-group-head"
+                        aria-expanded={open}
+                        onClick={() => toggleGroup(group.type)}
+                      >
+                        <span className="ds-rel-caret" aria-hidden="true">
+                          {open ? '▾' : '▸'}
+                        </span>
+                        <span>{typeLabel(group.type)}</span>
+                        <span className="ds-rel-group-count">{group.items.length}</span>
+                      </button>
+                      {open ? (
+                        <div className="ds-rel-list">{group.items.map(renderRelation)}</div>
+                      ) : null}
+                    </div>
+                  )
+                })
+              ) : (
+                <>
+                  <div className="ds-rel-list">{filtered.slice(0, relationLimit).map(renderRelation)}</div>
+                  {filtered.length > relationLimit ? (
+                    <button
+                      type="button"
+                      className="ds-rel-more"
+                      onClick={() => setRelationLimit((value) => value + 20)}
+                    >
+                      展开剩余 {filtered.length - relationLimit} 条 ▾
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </>
           )}
         </section>
 
@@ -208,65 +380,119 @@ export function IssueDetail(props: {
   )
 }
 
-/** Small, dependency-free renderer for the Markdown-style descriptions CODING returns. */
-function Description({ text }: { text: string }) {
+/** Breadcrumb + back affordance for the in-panel path stack. */
+function TrailNav(props: {
+  trail: TrailNode[]
+  trailIndex: number
+  onBack: () => void
+  onGoToTrail: (index: number) => void
+}) {
+  const [listOpen, setListOpen] = useState(false)
+  const indexes = visibleTrailIndexes(props.trail.length, props.trailIndex)
   const nodes: ReactNode[] = []
-  let list: string[] = []
-  const flushList = () => {
-    if (list.length === 0) return
+
+  for (let position = 0; position < indexes.length; position += 1) {
+    const index = indexes[position]!
+    const previous = indexes[position - 1]
+    if (previous !== undefined && index - previous > 1) {
+      const hidden = index - previous - 1
+      nodes.push(
+        <button
+          key={`gap-${index}`}
+          type="button"
+          className="ds-crumb-gap"
+          aria-label={`展开中间 ${hidden} 层`}
+          onClick={() => setListOpen((value) => !value)}
+        >
+          … {hidden} 层
+        </button>,
+      )
+    } else if (position > 0) {
+      nodes.push(
+        <span key={`sep-${index}`} className="ds-crumb-arrow" aria-hidden="true">
+          ›
+        </span>,
+      )
+    }
+    const node = props.trail[index]!
+    const active = index === props.trailIndex
     nodes.push(
-      <ul key={`list-${nodes.length}`} className="ds-rich-list">
-        {list.map((item, index) => (
-          <li key={index}>{inline(item)}</li>
-        ))}
-      </ul>,
+      <button
+        key={`node-${index}-${node.code}`}
+        type="button"
+        className={`ds-crumb-node${active ? ' is-active' : ''}`}
+        title={node.title ?? `#${node.code}`}
+        aria-current={active ? 'page' : undefined}
+        disabled={active}
+        onClick={() => props.onGoToTrail(index)}
+      >
+        <span className="ds-crumb-code">#{node.code}</span>
+        {typeLabel(node.type)}
+      </button>,
     )
-    list = []
   }
 
-  text.split('\n').forEach((rawLine, index) => {
-    const line = rawLine.trimEnd()
-    if (!line.trim()) {
-      flushList()
-      return
-    }
-    const heading = /^#{1,6}\s+(.*)$/.exec(line)
-    if (heading) {
-      flushList()
-      nodes.push(
-        <h4 key={`h-${index}`} className="ds-rich-heading">
-          {inline(heading[1] ?? '')}
-        </h4>,
-      )
-      return
-    }
-    const bullet = /^[-*]\s+(.*)$/.exec(line)
-    if (bullet) {
-      list.push(bullet[1] ?? '')
-      return
-    }
-    flushList()
-    const ordered = /^\d+\.\s+(.*)$/.exec(line)
-    nodes.push(
-      <p key={`p-${index}`} className="ds-rich-p">
-        {inline(ordered ? `${index + 1}. ${ordered[1] ?? ''}` : line)}
-      </p>,
-    )
-  })
-  flushList()
-
-  return <div className="ds-rich">{nodes}</div>
+  return (
+    <div className="ds-path-nav">
+      <button
+        type="button"
+        className="ds-back-btn"
+        disabled={props.trailIndex <= 0}
+        aria-label="返回上一层"
+        onClick={props.onBack}
+      >
+        ← 返回
+      </button>
+      <div className="ds-path-crumbs">{nodes}</div>
+      <span className="ds-trail-depth">
+        {props.trailIndex + 1} / {MAX_TRAIL}
+      </span>
+      {listOpen ? (
+        <div className="ds-trail-pop" role="menu" aria-label="浏览路径">
+          {props.trail.map((node, index) => (
+            <button
+              key={`${index}-${node.code}`}
+              type="button"
+              role="menuitem"
+              className={index === props.trailIndex ? 'is-active' : undefined}
+              onClick={() => {
+                setListOpen(false)
+                props.onGoToTrail(index)
+              }}
+            >
+              <span className="ds-crumb-code">#{node.code}</span>
+              <span>{typeLabel(node.type)}</span>
+              <span className="ds-trail-pop-title">{node.title ?? ''}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
 }
 
-function inline(text: string): ReactNode[] {
-  return text
-    .split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
-    .filter(Boolean)
-    .map((part, index) => {
-      if (part.startsWith('**') && part.endsWith('**')) return <strong key={index}>{part.slice(2, -2)}</strong>
-      if (part.startsWith('`') && part.endsWith('`')) return <code key={index}>{part.slice(1, -1)}</code>
-      return part
-    })
+/** Keep the first node and the two most recent ones; the current node is always visible. */
+function visibleTrailIndexes(length: number, index: number): number[] {
+  if (length <= 4) return Array.from({ length }, (_, position) => position)
+  const keep = new Set([0, length - 2, length - 1, index])
+  return [...keep].sort((left, right) => left - right)
+}
+
+function groupRelations(relations: IssueRelation[]): Array<{ type: string; items: IssueRelation[] }> {
+  const map = new Map<string, IssueRelation[]>()
+  for (const relation of relations) {
+    const list = map.get(relation.type)
+    if (list) list.push(relation)
+    else map.set(relation.type, [relation])
+  }
+  return [...map.entries()]
+    .sort((left, right) => typeRank(left[0]) - typeRank(right[0]))
+    .map(([type, items]) => ({ type, items }))
+}
+
+function typeRank(type: string): number {
+  const index = TYPE_ORDER.indexOf(type)
+  return index === -1 ? TYPE_ORDER.length : index
 }
 
 function Meta({ label, value }: { label: string; value: string }) {

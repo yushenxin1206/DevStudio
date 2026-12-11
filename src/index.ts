@@ -6,7 +6,13 @@ import { SessionRuntime } from './runs/launcher.js'
 import { registerOpenApiApproval } from './tools/openapi-approval.js'
 import { registerOpenApiAudit } from './tools/openapi-audit.js'
 import { registerOpenApiTool } from './tools/openapi.js'
-import { registerSystemPrompt } from './skills.js'
+import {
+  BundledSkillCatalog,
+  bundledSkillsRoot,
+  registerBundledSkills,
+  registerSystemPrompt,
+} from './skills.js'
+import type { SkillRegistryLike } from './types.js'
 
 export const name = 'devstudio'
 
@@ -14,13 +20,25 @@ export const name = 'devstudio'
  * Required services. `credentials`, `connection` and `systemPrompt` are used
  * opportunistically: the plugin still loads when a deployment omits them.
  */
-export const inject = ['tools', 'agents', 'webServer']
+export const inject = ['tools', 'agents', 'webServer', 'skills']
 
 export function apply(ctx: any, rawConfig: unknown): void {
   const config = normalizeConfig(rawConfig)
   const logger = createLogger(ctx.get('logger'))
   const service = new CodingService(ctx, config, logger)
   const runtime = new SessionRuntime()
+  const skillState = { disabled: new Set(config.skills.disabled) }
+  const skillOptions = {
+    root: bundledSkillsRoot(),
+    logger,
+    isDisabled: () => skillState.disabled,
+  }
+  const bundledSkills = registerBundledSkills(ctx, skillOptions)
+  const skillCatalog = new BundledSkillCatalog(
+    skillOptions,
+    () => (ctx as { skills?: SkillRegistryLike }).skills
+      ?? (ctx.get('skills') as SkillRegistryLike | undefined),
+  )
 
   ctx.effect(() => () => {
     service.dispose()
@@ -33,14 +51,20 @@ export function apply(ctx: any, rawConfig: unknown): void {
   if (typeof ctx.on === 'function') {
     ctx.on('loader/volatile-update', () => {
       try {
-        service.reconfigure(normalizeConfig(rawConfig))
+        const next = normalizeConfig(rawConfig)
+        service.reconfigure(next)
+        const disabled = new Set(next.skills.disabled)
+        if (!sameNames(disabled, skillState.disabled)) {
+          skillState.disabled = disabled
+          bundledSkills?.invalidate()
+        }
       } catch (error) {
         logger.warn('config reconfigure failed', { error: String((error as Error)?.message ?? error) })
       }
     })
   }
 
-  registerRoutes(ctx, service, runtime, config, logger)
+  registerRoutes(ctx, service, runtime, config, logger, skillCatalog)
   registerOpenApiTool(ctx, service)
   registerOpenApiApproval(ctx, service)
   registerOpenApiAudit(ctx)
@@ -54,11 +78,22 @@ function redactGateway(gateway: string): string {
   return gateway.replace('{team}', '<team>')
 }
 
+function sameNames(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left.size !== right.size) return false
+  for (const name of left) {
+    if (!right.has(name)) return false
+  }
+  return true
+}
+
 // Testable seams (also handy for other plugins that want the same adapters).
 export { DEFAULT_ACTION_WHITELIST, normalizeActionWhitelist } from './actions.js'
 export { Config, normalizeConfig, resolveGateway } from './config.js'
+export { BUNDLED_SKILL_RANK, BundledSkillCatalog, createBundledSkillProvider, parseSkillDocument, readBundledSkills } from './skills.js'
 export { MockCodingClient, mockAttachmentContent } from './coding/mock.js'
 export { CodingClient } from './coding/client.js'
+export { normalizeImageReference, isPresignedImageUrl, isCodingImageHost, decodeHtmlEntities } from './coding/image-url.js'
+export { resolveCodingImageTarget, isAllowedCodingImageHost, codingBaseUrl } from './coding/images.js'
 export { getBinding, getBindingBySession, putBinding } from './runs/bindings.js'
 export { FileKV } from './kv.js'
 export { ensureIssueSession, renderIssueContext, resolveWorkspaceRoot, SessionRuntime } from './runs/launcher.js'

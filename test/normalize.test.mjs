@@ -38,6 +38,7 @@ test('normalizeIssues maps summary fields and iteration code', () => {
   assert.equal(issues.length, 2)
   assert.equal(issues[0].type, 'REQUIREMENT')
   assert.equal(issues[0].statusName, '处理中')
+  assert.equal(issues[0].statusId, 2)
   assert.equal(issues[1].type, 'DEFECT')
   assert.equal(issues[1].iterationCode, '8')
   assert.equal(issues[0].assigneeId, '7')
@@ -59,6 +60,23 @@ test('normalizeComments strips html and keeps author', () => {
   const comments = normalizeComments(fixture('comments'))
   assert.equal(comments[0].author, '李四')
   assert.equal(comments[0].content, '请补充错误码说明')
+})
+
+test('normalizeComments keeps html images as markdown so they can render', () => {
+  const comments = normalizeComments({
+    Response: {
+      CommentList: [
+        {
+          CommentId: 1,
+          Content: '<p>看图 <img src="https://cdn.coding.net/a.png?X-Amz-Signature=abc&amp;X-Amz-Expires=2" alt="截图" title="示例"></p>',
+        },
+      ],
+    },
+  })
+  assert.match(
+    comments[0].content,
+    /!\[截图\]\(https:\/\/cdn\.coding\.net\/a\.png\?X-Amz-Signature=abc&X-Amz-Expires=2 "示例"\)/,
+  )
 })
 
 test('normalizeRelations reads Response.Issues', () => {

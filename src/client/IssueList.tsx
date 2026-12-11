@@ -10,7 +10,6 @@ import {
 } from './store.js'
 
 const TYPE_OPTIONS: FilterOption[] = [
-  { value: 'ALL', label: '全部类型' },
   { value: 'REQUIREMENT', label: '需求' },
   { value: 'DEFECT', label: '缺陷' },
   { value: 'MISSION', label: '任务' },
@@ -19,7 +18,6 @@ const TYPE_OPTIONS: FilterOption[] = [
 ]
 
 const PRIORITY_OPTIONS: FilterOption[] = [
-  { value: '', label: '全部优先级' },
   { value: '3', label: 'P3 · 紧急' },
   { value: '2', label: 'P2 · 高' },
   { value: '1', label: 'P1 · 中' },
@@ -28,7 +26,7 @@ const PRIORITY_OPTIONS: FilterOption[] = [
 
 const UNASSIGNED: FilterOption = { value: 'UNSPECIFIC', label: '未指派' }
 
-type FilterKey = keyof IssueFilters
+type ArrayFilterKey = 'types' | 'statusIds' | 'assignees' | 'priorities'
 
 export function IssueList(props: {
   items: IssueSummary[]
@@ -38,9 +36,9 @@ export function IssueList(props: {
   error?: ApiErrorView
   meta?: { stale: boolean; fetchedAt: number }
   filters: IssueFilters
-  statusOptions: string[]
+  statusOptions: FilterOption[]
   assigneeOptions: FilterOption[]
-  onFilterChange: <K extends FilterKey>(key: K, value: IssueFilters[K], immediate?: boolean) => void
+  onFilterChange: <K extends keyof IssueFilters>(key: K, value: IssueFilters[K], immediate?: boolean) => void
   onClearFilters: () => void
   onRefresh: () => void
   onCollapse?: () => void
@@ -67,34 +65,57 @@ export function IssueList(props: {
 
   const filters = props.filters
   const active = hasActiveFilters(filters)
-  const statuses = filters.status && !props.statusOptions.includes(filters.status)
-    ? [filters.status, ...props.statusOptions]
-    : props.statusOptions
-  const assignees = withSelectedOption(
+  const statuses = withSelected(props.statusOptions, filters.statusIds, (value) => `状态 #${value}`)
+  const assignees = withSelected(
     [UNASSIGNED, ...props.assigneeOptions.filter((option) => option.value !== UNASSIGNED.value)],
-    filters.assignee,
+    filters.assignees,
+    (value) => (value === UNASSIGNED.value ? UNASSIGNED.label : `用户 #${value}`),
   )
-  const selectedTypeLabel = optionLabel(TYPE_OPTIONS, filters.type)
-  const priorityLabel = optionLabel(PRIORITY_OPTIONS, filters.priority)
-  const assigneeLabel = optionLabel(assignees, filters.assignee)
 
-  const tags: Array<{ key: FilterKey; label: string }> = []
-  if (filters.type !== 'ALL') tags.push({ key: 'type', label: selectedTypeLabel })
-  if (filters.status) tags.push({ key: 'status', label: filters.status })
-  if (filters.assignee) tags.push({ key: 'assignee', label: assigneeLabel })
-  if (filters.priority) tags.push({ key: 'priority', label: priorityLabel })
-
-  const removeTag = (key: FilterKey) => {
-    if (key === 'type') props.onFilterChange('type', 'ALL', true)
-    else if (key === 'status') props.onFilterChange('status', '', true)
-    else if (key === 'assignee') props.onFilterChange('assignee', '', true)
-    else props.onFilterChange('priority', '', true)
+  const tags: Array<{ key: ArrayFilterKey; value: string; label: string }> = []
+  for (const value of filters.types) tags.push({ key: 'types', value, label: optionLabel(TYPE_OPTIONS, value) })
+  for (const value of filters.statusIds) tags.push({ key: 'statusIds', value, label: optionLabel(statuses, value) })
+  for (const value of filters.assignees) tags.push({ key: 'assignees', value, label: optionLabel(assignees, value) })
+  for (const value of filters.priorities) {
+    tags.push({ key: 'priorities', value, label: optionLabel(PRIORITY_OPTIONS, value) })
   }
 
-  const pick = <K extends FilterKey>(key: K, value: IssueFilters[K]) => {
-    props.onFilterChange(key, value, true)
+  const toggle = (key: ArrayFilterKey, value: string) => {
+    const current = filters[key]
+    const next = current.includes(value)
+      ? current.filter((item) => item !== value)
+      : [...current, value]
+    props.onFilterChange(key, next, true)
+  }
+
+  /** `未指派` is exclusive: it never mixes with a concrete user id. */
+  const toggleAssignee = (value: string) => {
+    const current = filters.assignees
+    if (value === UNASSIGNED.value) {
+      props.onFilterChange('assignees', current.includes(value) ? [] : [value], true)
+      return
+    }
+    const rest = current.filter((item) => item !== UNASSIGNED.value)
+    props.onFilterChange(
+      'assignees',
+      rest.includes(value) ? rest.filter((item) => item !== value) : [...rest, value],
+      true,
+    )
+  }
+
+  const clearGroup = (key: ArrayFilterKey) => {
+    props.onFilterChange(key, [], true)
     setOpenMenu(null)
   }
+
+  const typeLabelText = groupLabel('全部类型', '类型', filters.types, (value) => optionLabel(TYPE_OPTIONS, value))
+  const statusLabelText = groupLabel('全部状态', '状态', filters.statusIds, (value) => optionLabel(statuses, value))
+  const assigneeLabelText = groupLabel('全部负责人', '负责人', filters.assignees, (value) =>
+    optionLabel(assignees, value),
+  )
+  const priorityLabelText = groupLabel('全部优先级', '优先级', filters.priorities, (value) =>
+    optionLabel(PRIORITY_OPTIONS, value),
+  )
 
   return (
     <div className="ds-pane-inner">
@@ -155,70 +176,88 @@ export function IssueList(props: {
       <div className="ds-filter-row" ref={filtersRef}>
         <FilterMenu
           id="type"
-          label={selectedTypeLabel}
-          active={filters.type !== 'ALL'}
+          label={typeLabelText}
+          active={filters.types.length > 0}
           open={openMenu === 'type'}
           onToggle={() => setOpenMenu((value) => (value === 'type' ? null : 'type'))}
         >
+          <OptionButton
+            label="全部类型"
+            selected={filters.types.length === 0}
+            onPick={() => clearGroup('types')}
+          />
           {TYPE_OPTIONS.map((option) => (
             <OptionButton
               key={option.value}
               label={option.label}
-              selected={filters.type === option.value}
-              onPick={() => pick('type', option.value)}
+              selected={filters.types.includes(option.value)}
+              onPick={() => toggle('types', option.value)}
             />
           ))}
         </FilterMenu>
 
         <FilterMenu
           id="status"
-          label={filters.status || '全部状态'}
-          active={Boolean(filters.status)}
+          label={statusLabelText}
+          active={filters.statusIds.length > 0}
           open={openMenu === 'status'}
           onToggle={() => setOpenMenu((value) => (value === 'status' ? null : 'status'))}
         >
-          <OptionButton label="全部状态" selected={!filters.status} onPick={() => pick('status', '')} />
+          <OptionButton
+            label="全部状态"
+            selected={filters.statusIds.length === 0}
+            onPick={() => clearGroup('statusIds')}
+          />
           {statuses.map((status) => (
             <OptionButton
-              key={status}
-              label={status}
-              selected={filters.status === status}
-              onPick={() => pick('status', status)}
+              key={status.value}
+              label={status.label}
+              selected={filters.statusIds.includes(status.value)}
+              onPick={() => toggle('statusIds', status.value)}
             />
           ))}
         </FilterMenu>
 
         <FilterMenu
           id="assignee"
-          label={filters.assignee ? assigneeLabel : '全部负责人'}
-          active={Boolean(filters.assignee)}
+          label={assigneeLabelText}
+          active={filters.assignees.length > 0}
           open={openMenu === 'assignee'}
           onToggle={() => setOpenMenu((value) => (value === 'assignee' ? null : 'assignee'))}
         >
-          <OptionButton label="全部负责人" selected={!filters.assignee} onPick={() => pick('assignee', '')} />
+          <OptionButton
+            label="全部负责人"
+            selected={filters.assignees.length === 0}
+            onPick={() => clearGroup('assignees')}
+          />
           {assignees.map((option) => (
             <OptionButton
               key={option.value}
               label={option.label}
-              selected={filters.assignee === option.value}
-              onPick={() => pick('assignee', option.value)}
+              selected={filters.assignees.includes(option.value)}
+              onPick={() => toggleAssignee(option.value)}
             />
           ))}
         </FilterMenu>
 
         <FilterMenu
           id="priority"
-          label={filters.priority ? priorityLabel : '更多筛选'}
-          active={Boolean(filters.priority)}
+          label={priorityLabelText}
+          active={filters.priorities.length > 0}
           open={openMenu === 'priority'}
           onToggle={() => setOpenMenu((value) => (value === 'priority' ? null : 'priority'))}
         >
+          <OptionButton
+            label="全部优先级"
+            selected={filters.priorities.length === 0}
+            onPick={() => clearGroup('priorities')}
+          />
           {PRIORITY_OPTIONS.map((option) => (
             <OptionButton
-              key={option.value || 'all'}
+              key={option.value}
               label={option.label}
-              selected={filters.priority === option.value}
-              onPick={() => pick('priority', option.value)}
+              selected={filters.priorities.includes(option.value)}
+              onPick={() => toggle('priorities', option.value)}
             />
           ))}
         </FilterMenu>
@@ -233,9 +272,13 @@ export function IssueList(props: {
       {tags.length > 0 ? (
         <div className="ds-active-filters" aria-label="已选筛选条件">
           {tags.map((tag) => (
-            <span key={tag.key} className="ds-filter-tag">
+            <span key={`${tag.key}:${tag.value}`} className="ds-filter-tag">
               {tag.label}
-              <button type="button" aria-label={`移除筛选 ${tag.label}`} onClick={() => removeTag(tag.key)}>
+              <button
+                type="button"
+                aria-label={`移除筛选 ${tag.label}`}
+                onClick={() => toggle(tag.key, tag.value)}
+              >
                 ×
               </button>
             </span>
@@ -335,11 +378,14 @@ function OptionButton(props: { label: string; selected: boolean; onPick: () => v
   return (
     <button
       type="button"
-      role="menuitemradio"
+      role="menuitemcheckbox"
       aria-checked={props.selected}
       className={props.selected ? 'is-on' : undefined}
       onClick={props.onPick}
     >
+      <span className="ds-check" aria-hidden="true">
+        {props.selected ? '✓' : ''}
+      </span>
       {props.label}
     </button>
   )
@@ -390,9 +436,27 @@ function optionLabel(options: FilterOption[], value: string): string {
   return options.find((option) => option.value === value)?.label ?? value
 }
 
-function withSelectedOption(options: FilterOption[], value: string): FilterOption[] {
-  if (!value || options.some((option) => option.value === value)) return options
-  return [...options, { value, label: value === UNASSIGNED.value ? UNASSIGNED.label : `用户 #${value}` }]
+function withSelected(
+  options: FilterOption[],
+  values: string[],
+  fallback: (value: string) => string,
+): FilterOption[] {
+  const map = new Map(options.map((option) => [option.value, option]))
+  for (const value of values) {
+    if (!map.has(value)) map.set(value, { value, label: fallback(value) })
+  }
+  return [...map.values()]
+}
+
+function groupLabel(
+  all: string,
+  prefix: string,
+  values: string[],
+  labelOf: (value: string) => string,
+): string {
+  if (values.length === 0) return all
+  if (values.length === 1) return labelOf(values[0]!)
+  return `${prefix} · ${values.length}`
 }
 
 

@@ -204,6 +204,29 @@ const FILE_CONTENT: Record<string, string> = {
   ].join('\n'),
 }
 
+/**
+ * Mock image assets used by the Markdown rendering fixture. Names are looked up
+ * after the route decodes percent-encoded path segments.
+ */
+const MOCK_IMAGES: Record<string, { contentType: string; data: string }> = {
+  'diagram.svg': { contentType: 'image/svg+xml; charset=utf-8', data: svgImage('架构示意图', 640, 360, '#3B82F6') },
+  '测试.svg': { contentType: 'image/svg+xml; charset=utf-8', data: svgImage('百分号编码图片', 480, 240, '#10B981') },
+  'small.svg': { contentType: 'image/svg+xml; charset=utf-8', data: svgImage('缩略图 A', 160, 120, '#8B5CF6') },
+  '缩略图.svg': { contentType: 'image/svg+xml; charset=utf-8', data: svgImage('缩略图 B', 160, 120, '#EC4899') },
+  'wide.svg': { contentType: 'image/svg+xml; charset=utf-8', data: svgImage('超宽截图 2400 × 900', 2400, 900, '#F59E0B') },
+}
+
+function svgImage(label: string, width: number, height: number, color: string): string {
+  const fontSize = Math.round(Math.min(width, height) / 10)
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}">`,
+    `<rect width="100%" height="100%" fill="${color}"/>`,
+    `<rect x="8" y="8" width="${width - 16}" height="${height - 16}" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="4"/>`,
+    `<text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="${fontSize}">${label}</text>`,
+    '</svg>',
+  ].join('')
+}
+
 interface IssueInput {
   project: string
   code: number
@@ -352,6 +375,26 @@ const ISSUES: Json[] = [
       '1. 未配置模型时应明确提示，不伪造回答',
       '2. 同一事项重复打开对话始终复用同一个会话',
       '3. 评论、改状态、关联等写操作执行前需确认',
+      '',
+      '## 图片渲染验证（Mock）',
+      '带 alt 与 title 的普通图片：',
+      '![架构示意图](/devstudio/api/mock/images/diagram.svg "架构流程图")',
+      '',
+      '一行多图：![缩略图 A](/devstudio/api/mock/images/small.svg) ![缩略图 B](/devstudio/api/mock/images/%E7%BC%A9%E7%95%A5%E5%9B%BE.svg?X-Amz-Signature=abc%2Fdef%3D&X-Amz-Expires=600)',
+      '',
+      '超大图（2400 × 900，应限制在容器内）：',
+      '![超宽截图](/devstudio/api/mock/images/wide.svg)',
+      '',
+      '加载失败图（应显示占位与提示）：',
+      '![无法加载的图片](/devstudio/api/mock/images/missing.svg)',
+      '',
+      'HTML 图片：<img src="/devstudio/api/mock/images/diagram.svg" alt="HTML 图片" title="HTML 图片示例">',
+      '',
+      '行内代码里的图片语法保持原样：`![行内代码不应渲染](/devstudio/api/mock/images/diagram.svg)`',
+      '',
+      '```markdown',
+      '![代码块不应渲染](/devstudio/api/mock/images/diagram.svg)',
+      '```',
     ].join('\n'),
     statusId: 2,
     statusName: '处理中',
@@ -373,7 +416,16 @@ const ISSUES: Json[] = [
     thirdLinks: [{ Id: 1, ThirdType: 'coding', Link: 'https://coding.net', Title: '原始事项' }],
     relationCodes: [102],
     comments: [
-      comment(10101, 1, '查询详情时要包含关联缺陷，避免遗漏回归范围。', 1796446000000),
+      comment(
+        10101,
+        1,
+        [
+          '查询详情时要包含关联缺陷，避免遗漏回归范围。',
+          '',
+          '![评论截图](/devstudio/api/mock/images/%E6%B5%8B%E8%AF%95.svg)',
+        ].join('\n'),
+        1796446000000,
+      ),
       comment(10102, 2, '所有写操作都需要先确认。', 1796456000000, 10101),
     ],
   }),
@@ -622,6 +674,10 @@ export class MockCodingClient implements CodingApi {
     return FILE_CONTENT[fileId]
   }
 
+  imageContent(name: string): { contentType: string; data: string } | undefined {
+    return MOCK_IMAGES[name]
+  }
+
   private handle(action: string, body: Record<string, unknown>): unknown {
     switch (action) {
       case 'DescribeCodingCurrentUser':
@@ -696,24 +752,41 @@ export class MockCodingClient implements CodingApi {
       throw mockError('ResourceNotFound', `项目 ${project} 不存在`)
     }
     const type = String(body.IssueType ?? 'ALL')
-    const conditions = new Map<string, string>()
+    const conditions = new Map<string, Record<string, unknown>>()
     for (const condition of asArray(body.Conditions)) {
       const record = asRecord(condition)
-      if (record.Key && record.Value !== undefined) conditions.set(String(record.Key), String(record.Value))
+      const key = String(record.Key ?? '')
+      if (key) conditions.set(key, record)
     }
-    const iteration = conditions.get('ITERATION')
-    const status = conditions.get('STATUS')
+    const valueOf = (key: string): string => {
+      const record = conditions.get(key)
+      return record?.Value === undefined ? '' : String(record.Value)
+    }
+    const iteration = valueOf('ITERATION')
+    const status = valueOf('STATUS')
     const assignee = conditions.get('ASSIGNEE')
-    const priority = conditions.get('PRIORITY')
-    const keyword = (conditions.get('KEYWORD') ?? '').toLowerCase()
+    const priority = valueOf('PRIORITY')
+    const keyword = valueOf('KEYWORD').toLowerCase()
+    const issueTypes = valueOf('ISSUE_TYPE')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
 
     const filtered = ISSUES.filter((item) => {
       const issue = item.Issue
       if (item.ProjectName !== project) return false
       if (type !== 'ALL' && issue.Type !== type) return false
+      if (issueTypes.length > 0 && !issueTypes.includes(String(issue.Type))) return false
       if (iteration && String(issue.Iteration.Code) !== iteration) return false
-      if (status && issue.IssueStatusName !== status && issue.IssueStatusType !== status) return false
-      if (assignee && !matchesMultiValue(assignee, issue.Assignee?.Id ?? 0)) return false
+      if (status && !matchesMultiValue(status, issue.IssueStatusId)) return false
+      if (assignee) {
+        if (String(assignee.ConstValue ?? '') === 'UNSPECIFIC') {
+          if ((issue.Assignee?.Id ?? 0) !== 0) return false
+        } else {
+          const ids = assignee.Value === undefined ? '' : String(assignee.Value)
+          if (ids && !matchesMultiValue(ids, issue.Assignee?.Id ?? 0)) return false
+        }
+      }
       if (priority && !matchesMultiValue(priority, issue.Priority)) return false
       if (keyword && !`${issue.Code} ${issue.Name}`.toLowerCase().includes(keyword)) return false
       return true

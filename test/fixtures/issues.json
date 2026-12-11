@@ -7,6 +7,7 @@
           "Code": 1001,
           "Type": "REQUIREMENT",
           "Name": "支持批量导入",
+          "IssueStatusId": 2,
           "IssueStatusName": "处理中",
           "IssueStatusType": "PROCESSING",
           "Priority": "P1",

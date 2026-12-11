@@ -23,6 +23,9 @@ function makeService(overrides = {}) {
     getComments: async () => ({ value: [], stale: false, fetchedAt: 4 }),
     getRelations: async () => ({ value: [], stale: false, fetchedAt: 5 }),
     getAttachmentUrl: async () => 'https://example.test/file',
+    mockImage: (name) =>
+      name === 'diagram.svg' ? { contentType: 'image/svg+xml', data: '<svg/>' } : undefined,
+    fetchImage: async () => ({ contentType: 'image/png', data: Buffer.from([1, 2, 3]) }),
     credentialStatus: async (ref) => ({ ref, configured: true, writable: true }),
     setCredential: async (ref) => ({ ref, configured: true, writable: true, source: 'file' }),
     clearCredential: async (ref) => ({ ref, configured: false, writable: true }),
@@ -64,6 +67,56 @@ test('mock attachment preview bypasses the JSON envelope', async () => {
   assert.equal(reply.status, 200)
   assert.equal(reply.raw.contentType, 'text/plain; charset=utf-8')
   assert.equal(reply.raw.data, 'log line')
+})
+
+test('mock image preview bypasses the JSON envelope and decodes the name', async () => {
+  const reply = await dispatch(
+    {},
+    makeService(),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/mock/images/diagram.svg'),
+  )
+  assert.equal(reply.status, 200)
+  assert.equal(reply.raw.contentType, 'image/svg+xml')
+  assert.equal(reply.raw.data, '<svg/>')
+
+  const missing = await dispatch(
+    {},
+    makeService(),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/mock/images/missing.svg'),
+  )
+  assert.equal(missing.status, 404)
+  assert.equal(missing.body.error.code, 'NOT_FOUND')
+})
+
+test('image proxy requires src and returns raw bytes', async () => {
+  let captured
+  const reply = await dispatch(
+    {},
+    makeService({
+      fetchImage: async (src) => {
+        captured = src
+        return { contentType: 'image/png', data: Buffer.from([1, 2, 3]) }
+      },
+    }),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/images?src=https%3A%2F%2Fcdn.coding.net%2Fa.png'),
+  )
+  assert.equal(reply.status, 200)
+  assert.equal(captured, 'https://cdn.coding.net/a.png')
+  assert.equal(reply.raw.contentType, 'image/png')
+  assert.ok(Buffer.isBuffer(reply.raw.data))
+
+  const missing = await dispatch({}, makeService(), {}, config, logger, makeReq('/devstudio/api/images'))
+  assert.equal(missing.status, 400)
+  assert.equal(missing.body.error.code, 'INVALID_ARGUMENT')
 })
 
 test('session route returns the issue binding', async () => {
@@ -189,9 +242,28 @@ test('issue list route forwards assignee and priority filters', async () => {
   )
   assert.equal(reply.status, 200)
   assert.equal(captured.project, 'demo')
-  assert.equal(captured.query.assignee, '7')
-  assert.equal(captured.query.priority, '2')
+  assert.deepEqual(captured.query.assignees, ['7'])
+  assert.deepEqual(captured.query.priorities, ['2'])
   assert.equal(captured.query.keyword, 'import')
+})
+
+test('issue list route keeps repeated filter values', async () => {
+  let captured
+  await dispatch(
+    {},
+    makeService({
+      listIssues: async (project, query) => {
+        captured = { project, query }
+        return { value: [], stale: false, fetchedAt: 2 }
+      },
+    }),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/projects/demo/issues?status=1&status=2&type=REQUIREMENT&type=DEFECT'),
+  )
+  assert.deepEqual(captured.query.statusIds, ['1', '2'])
+  assert.deepEqual(captured.query.types, ['REQUIREMENT', 'DEFECT'])
 })
 
 test('invalid issue code is rejected with 400', async () => {

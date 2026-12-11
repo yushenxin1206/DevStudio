@@ -16,6 +16,23 @@ export interface IssueSessionView {
   updatedAt: number
 }
 
+export interface BundledSkillView {
+  name: string
+  description: string
+  whenToUse?: string
+  path: string
+  directory: string
+  content: string
+  enabled: boolean
+  active: { source: string; provider: string } | null
+}
+
+export interface SkillCatalogView {
+  root: string
+  globalRoot: string
+  skills: BundledSkillView[]
+}
+
 export class ApiError extends Error {
   readonly code: string
   readonly status: number
@@ -77,6 +94,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ref }),
     }),
+  skills: () => request<SkillCatalogView>('/api/skills'),
   projects: (refresh = false) => request<ProjectSummary[]>(`/api/projects?refresh=${refresh ? 1 : 0}`),
   iterations: (project: string, refresh = false) =>
     request<IterationSummary[]>(`/api/projects/${encodeURIComponent(project)}/iterations?refresh=${refresh ? 1 : 0}`),
@@ -84,31 +102,34 @@ export const api = {
     project: string,
     query: {
       iteration?: string
-      type?: string
-      status?: string
-      assignee?: string
-      priority?: string
+      types?: string[]
+      statusIds?: string[]
+      assignees?: string[]
+      priorities?: string[]
       keyword?: string
     },
     refresh = false,
-  ) =>
-    request<IssueSummary[]>(
-      `/api/projects/${encodeURIComponent(project)}/issues?${new URLSearchParams({
-        ...(query.iteration ? { iteration: query.iteration } : {}),
-        ...(query.type ? { type: query.type } : {}),
-        ...(query.status ? { status: query.status } : {}),
-        ...(query.assignee ? { assignee: query.assignee } : {}),
-        ...(query.priority ? { priority: query.priority } : {}),
-        ...(query.keyword ? { keyword: query.keyword } : {}),
-        refresh: refresh ? '1' : '0',
-      }).toString()}`,
-    ),
+  ) => {
+    const params = new URLSearchParams()
+    if (query.iteration) params.set('iteration', query.iteration)
+    for (const type of query.types ?? []) params.append('type', type)
+    for (const status of query.statusIds ?? []) params.append('status', status)
+    for (const assignee of query.assignees ?? []) params.append('assignee', assignee)
+    for (const priority of query.priorities ?? []) params.append('priority', priority)
+    if (query.keyword) params.set('keyword', query.keyword)
+    params.set('refresh', refresh ? '1' : '0')
+    return request<IssueSummary[]>(
+      `/api/projects/${encodeURIComponent(project)}/issues?${params.toString()}`,
+    )
+  },
   issue: (project: string, code: number) =>
     request<IssueDetail>(`/api/projects/${encodeURIComponent(project)}/issues/${code}`),
   comments: (project: string, code: number) =>
     request<Comment[]>(`/api/projects/${encodeURIComponent(project)}/issues/${code}/comments`),
-  relations: (project: string, code: number) =>
-    request<IssueRelation[]>(`/api/projects/${encodeURIComponent(project)}/issues/${code}/relations`),
+  relations: (project: string, code: number, refresh = false) =>
+    request<IssueRelation[]>(
+      `/api/projects/${encodeURIComponent(project)}/issues/${code}/relations?refresh=${refresh ? 1 : 0}`,
+    ),
   attachmentUrl: (project: string, code: number, fileId: string) =>
     request<{ url: string }>(
       `/api/projects/${encodeURIComponent(project)}/issues/${code}/attachments/${encodeURIComponent(fileId)}/url`,

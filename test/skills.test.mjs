@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { test } from 'node:test'
+import {
+  BUNDLED_SKILL_RANK,
+  BundledSkillCatalog,
+  createBundledSkillProvider,
+  dispatch,
+  normalizeConfig,
+  parseSkillDocument,
+  readBundledSkills,
+} from '../lib/index.js'
+
+const logger = { info() {}, warn() {}, error() {} }
+
+async function writeSkill(root, name, frontmatter, body = `# ${name}\n\nBody for ${name}.`) {
+  const directory = join(root, name)
+  await mkdir(directory, { recursive: true })
+  await writeFile(
+    join(directory, 'SKILL.md'),
+    `---\n${frontmatter}\n---\n\n${body}\n`,
+    'utf8',
+  )
+}
+
+test('parseSkillDocument enforces DSH frontmatter rules', () => {
+  const parsed = parseSkillDocument(`---\nname: my-skill\ndescription: Does a thing.\nwhenToUse: When needed.\n---\n\n# Body\n`)
+  assert.deepEqual(parsed, {
+    name: 'my-skill',
+    description: 'Does a thing.',
+    whenToUse: 'When needed.',
+    content: '# Body',
+  })
+  assert.equal(parseSkillDocument('# no frontmatter'), undefined)
+  assert.equal(parseSkillDocument('---\nname: My Skill\ndescription: x\n---\n'), undefined)
+  assert.equal(parseSkillDocument('---\nname: ok\ndescription: ""\n---\n'), undefined)
+  assert.equal(parseSkillDocument('---\nname: ok\n---\n'), undefined)
+})
+
+test('readBundledSkills discovers directory bundles and flat files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
+  try {
+    await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
+    await writeSkill(root, 'broken-name', 'name: Broken Name\ndescription: invalid.')
+    await writeFile(join(root, 'flat-skill.md'), '---\nname: flat-skill\ndescription: Flat.\n---\n\n# Flat\n', 'utf8')
+    await writeFile(join(root, 'ignored.txt'), 'not a skill', 'utf8')
+
+    const skills = await readBundledSkills(root, logger)
+    assert.deepEqual(skills.map((skill) => skill.name), ['alpha-skill', 'flat-skill'])
+    assert.equal(skills[1].content, '# Flat')
+    assert.equal(skills[1].directory, root)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('bundled provider exposes rank 600 and omits disabled skills', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
+  try {
+    await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
+    await writeSkill(root, 'beta-skill', 'name: beta-skill\ndescription: Beta.')
+    const disabled = new Set(['beta-skill'])
+    const provider = createBundledSkillProvider({
+      root,
+      logger,
+      isDisabled: () => disabled,
+    })
+
+    const candidates = await provider.list({})
+    assert.equal(candidates.length, 1)
+    assert.equal(candidates[0].name, 'alpha-skill')
+    assert.equal(candidates[0].rank, BUNDLED_SKILL_RANK)
+    assert.equal(candidates[0].source, 'bundled')
+    assert.equal(candidates[0].provider, 'devstudio-bundled')
+    assert.deepEqual(candidates[0].invocation, { modelInvocable: true, userInvocable: true })
+
+    const definition = await provider.get(candidates[0], {})
+    assert.equal(definition.content, '# alpha-skill\n\nBody for alpha-skill.')
+    assert.equal(definition.resourceBase.kind, 'directory')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('skill config normalizes duplicate and blank names', () => {
+  const config = normalizeConfig({ skills: { disabled: ['a', 'a', ' ', 7, 'b'] } })
+  assert.deepEqual(config.skills.disabled, ['a', 'b'])
+  assert.deepEqual(normalizeConfig({}).skills.disabled, [])
+})
+
+test('catalog marks a same-name skill in the user DSH directory as the override', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'devstudio-home-'))
+  const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
+  const previous = process.env.DSH_HOME
+  try {
+    process.env.DSH_HOME = home
+    await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
+    await writeSkill(join(home, 'skills'), 'alpha-skill', 'name: alpha-skill\ndescription: User alpha.')
+    const catalog = new BundledSkillCatalog(
+      { root, logger, isDisabled: () => new Set() },
+      () => ({
+        registerProvider: () => () => {},
+        list: async () => [{
+          name: 'alpha-skill',
+          description: 'Alpha.',
+          source: 'bundled',
+          provider: 'devstudio-bundled',
+          invocation: { modelInvocable: true, userInvocable: true },
+        }],
+      }),
+    )
+    const view = await catalog.list()
+    assert.deepEqual(view.skills[0].active, { source: 'user-dsh', provider: 'filesystem' })
+    assert.equal(view.globalRoot, join(home, 'skills'))
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('GET /api/skills reports enabled state and the winning catalog source', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
+  try {
+    await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
+    await writeSkill(root, 'beta-skill', 'name: beta-skill\ndescription: Beta.')
+    const catalog = new BundledSkillCatalog(
+      { root, logger, isDisabled: () => new Set(['beta-skill']) },
+      () => ({
+        registerProvider: () => () => {},
+        list: async () => [
+          {
+            name: 'alpha-skill',
+            description: 'Alpha.',
+            source: 'user-dsh',
+            provider: 'filesystem',
+            invocation: { modelInvocable: true, userInvocable: true },
+          },
+        ],
+      }),
+    )
+    const req = Readable.from([])
+    req.url = '/devstudio/api/skills'
+    req.method = 'GET'
+    req.headers = {}
+    const reply = await dispatch({}, {}, {}, normalizeConfig({}), logger, req, catalog)
+    assert.equal(reply.status, 200)
+    const [alpha, beta] = reply.body.data.skills
+    assert.equal(alpha.enabled, true)
+    assert.deepEqual(alpha.active, { source: 'user-dsh', provider: 'filesystem' })
+    assert.equal(beta.enabled, false)
+    assert.equal(beta.active, null)
+    assert.match(alpha.content, /Body for alpha-skill/)
+    assert.equal(reply.body.data.root, root)
+    assert.match(reply.body.data.globalRoot, /skills$/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

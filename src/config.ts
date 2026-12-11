@@ -37,11 +37,17 @@ export interface WorkspaceConfig {
   projectMap: Record<string, string>
 }
 
+export interface SkillConfig {
+  /** Names of bundled skills the user switched off in the plugin config page. */
+  disabled: string[]
+}
+
 export interface Config {
   version: string
   coding: CodingConfig
   cache: CacheConfig
   workspace: WorkspaceConfig
+  skills: SkillConfig
 }
 
 /**
@@ -73,6 +79,9 @@ export const Config = z.object({
     root: z.string().default('.'),
     projectMap: z.dict(z.string()).default({}),
   }).default({}),
+  skills: z.object({
+    disabled: z.array(z.string()).default([]).volatile(),
+  }).default({}),
 })
 
 export function normalizeConfig(raw: unknown): Config {
@@ -80,6 +89,7 @@ export function normalizeConfig(raw: unknown): Config {
   const coding = (input.coding ?? {}) as Record<string, any>
   const cache = (input.cache ?? {}) as Record<string, any>
   const workspace = (input.workspace ?? {}) as Record<string, any>
+  const skills = (input.skills ?? {}) as Record<string, any>
 
   return {
     version: stringOr(input.version, '0.1.1'),
@@ -105,6 +115,9 @@ export function normalizeConfig(raw: unknown): Config {
     workspace: {
       root: stringOr(workspace.root, '.'),
       projectMap: isRecord(workspace.projectMap) ? workspace.projectMap : {},
+    },
+    skills: {
+      disabled: normalizeSkillNames(readValue(skills.disabled)),
     },
   }
 }
@@ -134,4 +147,18 @@ function intOr(value: unknown, fallback: number): number {
 
 function isRecord(value: unknown): value is Record<string, string> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function normalizeSkillNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const name = item.trim()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    names.push(name)
+  }
+  return names
 }

@@ -7,6 +7,7 @@ import { readEnvelope, readResponse } from './coding/envelope.js'
 import { MockCodingClient } from './coding/mock.js'
 import { TtlCache, type CacheResult } from './coding/cache.js'
 import { CodingError, isCodingError } from './coding/errors.js'
+import { resolveCodingImageTarget } from './coding/images.js'
 import {
   normalizeAttachmentUrlFrom,
   normalizeComments,
@@ -40,6 +41,9 @@ export interface OpenApiWriteEvent {
   issueCode?: number
   requirementCode?: number
 }
+
+/** Upper bound for proxied images; protects the DSH process from huge bodies. */
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
 export class CodingService {
   private client: CodingApi
@@ -321,6 +325,61 @@ export class CodingService {
     return this.mock?.attachmentContent(fileId)
   }
 
+  /** Mock-only image bytes; returns undefined in real mode or for unknown names. */
+  mockImage(name: string): { contentType: string; data: string } | undefined {
+    return this.mock?.imageContent(name)
+  }
+
+  /**
+   * Fetch an upstream image for the `/api/images` proxy. Signed URLs are
+   * fetched verbatim (adding Authorization would break the signature); other
+   * CODING URLs receive the same token as the OpenAPI client.
+   */
+  async fetchImage(source: string): Promise<{ contentType: string; data: Buffer }> {
+    const target = resolveCodingImageTarget(source, this.config)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), this.config.coding.timeoutMs)
+    try {
+      const headers: Record<string, string> = { Accept: 'image/*' }
+      if (target.requiresAuth) {
+        const token = await this.resolveToken()
+        if (!token) throw new CodingError('AUTH_REQUIRED', '未配置 CODING 令牌')
+        headers.Authorization =
+          this.config.coding.authMode === 'oauth' ? `Bearer ${token}` : `token ${token}`
+      }
+      const response = await fetch(target.url, {
+        method: 'GET',
+        headers,
+        redirect: 'follow',
+        signal: controller.signal,
+      })
+      if (!response.ok) {
+        throw new CodingError('UPSTREAM_ERROR', `图片请求失败 (${response.status})`)
+      }
+      const contentType = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+      if (!contentType.startsWith('image/')) {
+        throw new CodingError('UPSTREAM_ERROR', '上游返回的不是图片')
+      }
+      const length = Number(response.headers.get('content-length') ?? 0)
+      if (Number.isFinite(length) && length > MAX_IMAGE_BYTES) {
+        throw new CodingError('UPSTREAM_ERROR', '图片超过大小限制')
+      }
+      const data = Buffer.from(await response.arrayBuffer())
+      if (data.length > MAX_IMAGE_BYTES) {
+        throw new CodingError('UPSTREAM_ERROR', '图片超过大小限制')
+      }
+      return { contentType, data }
+    } catch (error) {
+      if (error instanceof CodingError) throw error
+      if ((error as Error)?.name === 'AbortError') {
+        throw new CodingError('NETWORK_OFFLINE', '图片请求超时')
+      }
+      throw new CodingError('NETWORK_OFFLINE', String((error as Error)?.message ?? error))
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   dispose(): void {
     this.cache.clear()
   }
@@ -395,12 +454,15 @@ export class CodingService {
   private async fetchIssues(project: string, query: IssueQuery): Promise<IssueSummary[]> {
     const collected: IssueSummary[] = []
     const limit = Math.min(query.limit ?? this.config.coding.pageSize, this.config.coding.pageSize * this.config.coding.maxPages)
-    const conditions = buildConditions(query)
+    const types = query.types ?? []
+    // `IssueType` only accepts one value; multiple types go through a condition.
+    const issueType = types.length === 1 ? types[0]! : 'ALL'
+    const conditions = buildConditions({ ...query, types: types.length > 1 ? types : [] })
 
     for (let page = 0; page < this.config.coding.maxPages && collected.length < limit; page += 1) {
       const payload = await this.call('DescribeIssueList', {
         ProjectName: project,
-        IssueType: query.type ?? 'ALL',
+        IssueType: issueType,
         Conditions: conditions,
         SortKey: 'UPDATED_AT',
         SortValue: 'DESC',
@@ -461,12 +523,19 @@ function autoUserIdError(error: unknown): unknown {
   return wrapped
 }
 
-export function buildConditions(query: IssueQuery): Array<{ Key: string; Value: string }> {
-  const conditions: Array<{ Key: string; Value: string }> = []
+export function buildConditions(
+  query: IssueQuery,
+): Array<{ Key: string; Value?: string; ConstValue?: string }> {
+  const conditions: Array<{ Key: string; Value?: string; ConstValue?: string }> = []
   if (query.iteration) conditions.push({ Key: 'ITERATION', Value: String(query.iteration) })
-  if (query.status) conditions.push({ Key: 'STATUS', Value: query.status })
-  if (query.assignee) conditions.push({ Key: 'ASSIGNEE', Value: query.assignee })
-  if (query.priority) conditions.push({ Key: 'PRIORITY', Value: query.priority })
+  if (query.types?.length) conditions.push({ Key: 'ISSUE_TYPE', Value: query.types.join(',') })
+  // STATUS takes IssueStatusId values, not status names.
+  if (query.statusIds?.length) conditions.push({ Key: 'STATUS', Value: query.statusIds.join(',') })
+  if (query.priorities?.length) conditions.push({ Key: 'PRIORITY', Value: query.priorities.join(',') })
+  const assignees = query.assignees ?? []
+  const assigneeIds = assignees.filter((value) => value !== 'UNSPECIFIC')
+  if (assigneeIds.length) conditions.push({ Key: 'ASSIGNEE', Value: assigneeIds.join(',') })
+  else if (assignees.includes('UNSPECIFIC')) conditions.push({ Key: 'ASSIGNEE', ConstValue: 'UNSPECIFIC' })
   if (query.keyword) conditions.push({ Key: 'KEYWORD', Value: query.keyword })
   return conditions
 }

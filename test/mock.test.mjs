@@ -269,6 +269,36 @@ test('mock issue list filters assignee and priority server-side', async () => {
   assert.deepEqual(unassigned.map((issue) => issue.code), [])
 })
 
+test('mock issue list filters status by IssueStatusId, not by name', async () => {
+  const client = new MockCodingClient()
+  const query = (conditions) =>
+    client.call('DescribeIssueList', {
+      ProjectName: 'devstudio-demo',
+      IssueType: 'ALL',
+      Conditions: conditions,
+      SortKey: 'UPDATED_AT',
+      SortValue: 'DESC',
+      Offset: 0,
+      Limit: 50,
+      ShowImageOutUrl: true,
+    })
+
+  const byOne = normalizeIssues(await query([{ Key: 'STATUS', Value: '1' }]))
+  assert.deepEqual(byOne.map((issue) => issue.code), [103])
+
+  const byMany = normalizeIssues(await query([{ Key: 'STATUS', Value: '1,2' }]))
+  assert.deepEqual(byMany.map((issue) => issue.code).sort(), [101, 102, 103])
+
+  const byName = normalizeIssues(await query([{ Key: 'STATUS', Value: '处理中' }]))
+  assert.deepEqual(byName.map((issue) => issue.code), [])
+
+  const byTypes = normalizeIssues(await query([{ Key: 'ISSUE_TYPE', Value: 'REQUIREMENT,DEFECT' }]))
+  assert.deepEqual(byTypes.map((issue) => issue.code).sort(), [101, 102, 103])
+
+  const unassigned = normalizeIssues(await query([{ Key: 'ASSIGNEE', ConstValue: 'UNSPECIFIC' }]))
+  assert.deepEqual(unassigned.map((issue) => issue.code), [])
+})
+
 test('mock issue detail covers all documented top-level fields', async () => {
   const client = new MockCodingClient()
   const payload = await client.call('DescribeIssue', { ProjectName: 'devstudio-demo', IssueCode: 101 })

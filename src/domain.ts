@@ -20,6 +20,7 @@ export interface IssueSummary {
   code: number
   type: Exclude<IssueType, 'ALL'>
   title: string
+  statusId?: number
   statusName?: string
   statusType?: string
   priority?: string
@@ -68,12 +69,13 @@ export interface IssueDetail extends IssueSummary {
 
 export interface IssueQuery {
   iteration?: string
-  type?: IssueType
-  status?: string
-  /** CODING user id, comma-separated ids, or `UNSPECIFIC`. */
-  assignee?: string
-  /** CODING priority code (`0`–`3`), comma-separated codes are accepted. */
-  priority?: string
+  types?: string[]
+  /** CODING `IssueStatusId` values; sent comma-separated. */
+  statusIds?: string[]
+  /** CODING user ids; `UNSPECIFIC` matches unassigned issues. */
+  assignees?: string[]
+  /** CODING priority codes (`0`–`3`); sent comma-separated. */
+  priorities?: string[]
   keyword?: string
   limit?: number
 }

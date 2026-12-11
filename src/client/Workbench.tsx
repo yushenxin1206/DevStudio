@@ -8,10 +8,14 @@ import {
   clearIssueFilters,
   collapseColumns,
   getSnapshot,
+  goBackTrail,
+  goToTrail,
   hydrate,
   loadIssues,
   openConversation,
+  openRelated,
   refreshCurrent,
+  retryRelations,
   selectIssue,
   selectIteration,
   selectProject,
@@ -155,7 +159,9 @@ export function Workbench({ openSession }: WorkbenchProps) {
           ) : (
             <IssueList
               items={state.issues}
-              selected={state.issueCode}
+              selected={
+                state.issues.some((item) => item.code === state.issueCode) ? state.issueCode : undefined
+              }
               onSelect={(code) => void selectIssue(code)}
               loading={state.loading.issues}
               error={state.errors.issues}
@@ -180,14 +186,27 @@ export function Workbench({ openSession }: WorkbenchProps) {
             detail={state.detail}
             comments={state.comments}
             relations={state.relations}
+            relationsLoading={state.loading.relations}
+            relationsError={state.errors.relations}
+            trail={state.trail}
+            trailIndex={state.trailIndex}
             loading={state.loading.detail}
             error={state.errors.detail}
             opening={state.opening}
             openError={state.errors.open}
             onOpenConversation={() => void onOpenConversation()}
+            onOpenRelation={(relation) => void openRelated(relation)}
+            onRetryRelations={() => void retryRelations()}
+            onBack={() => void goBackTrail()}
+            onGoToTrail={(index) => void goToTrail(index)}
           />
         </section>
       </div>
+      {state.notice ? (
+        <div className="ds-toast" role="status">
+          {state.notice}
+        </div>
+      ) : null}
     </div>
   )
 }

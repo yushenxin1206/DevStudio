@@ -71,6 +71,7 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
     code,
     type: normalizeIssueType(record.Type ?? record.IssueType) as Exclude<IssueType, 'ALL'>,
     title: str(record.Name) ?? str(record.Title) ?? `#${code}`,
+    statusId: num(record.IssueStatusId),
     statusName: str(record.IssueStatusName) ?? str(record.StatusName),
     statusType: str(record.IssueStatusType),
     priority: priorityLabel(priorityCode),
@@ -276,6 +277,7 @@ function firstString(value: unknown): string | undefined {
 
 function stripHtml(html: string): string {
   return html
+    .replace(/<img\b[^>]*>/gi, (tag) => `\n${htmlImageToMarkdown(tag)}\n`)
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|li)>/gi, '\n')
     .replace(/<[^>]+>/g, '')
@@ -284,4 +286,19 @@ function stripHtml(html: string): string {
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
     .trim()
+}
+
+/** Keep HTML images in comment bodies so the Markdown renderer can show them. */
+function htmlImageToMarkdown(tag: string): string {
+  const src = htmlAttribute(tag, 'src')
+  if (!src) return ''
+  const alt = (htmlAttribute(tag, 'alt') ?? '').replace(/\]/g, '\\]')
+  const title = htmlAttribute(tag, 'title')
+  const suffix = title ? ` "${title.replace(/"/g, '\\"')}"` : ''
+  return `![${alt}](${src}${suffix})`
+}
+
+function htmlAttribute(tag: string, name: string): string | undefined {
+  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag)
+  return match?.[1] ?? match?.[2] ?? match?.[3]
 }
