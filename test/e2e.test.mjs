@@ -290,7 +290,7 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.match(tool.description, /已截断|truncated/)
     const gitTool = tools.get('coding_git')
     assert.ok(gitTool, 'read-only git tool registered')
-    assert.match(gitTool.description, /push.*未提供|不支持 push/)
+    assert.match(gitTool.description, /不对远端做任何写入或修改/)
     await assert.rejects(
       () => gitTool.execute({ action: 'push', repo: 'demo' }, { agent: { id: 'x' } }),
       /取值无效|不支持 push/,
