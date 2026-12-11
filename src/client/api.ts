@@ -125,6 +125,9 @@ export interface ImageDiagnosis {
   status?: number
   host?: string
   expired?: boolean
+  requestedUrl?: string
+  upstreamUrl?: string
+  contentType?: string
 }
 
 export class ApiError extends Error {

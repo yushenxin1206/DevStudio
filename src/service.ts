@@ -416,9 +416,10 @@ export class CodingService {
           ok: false,
           kind: error.code === 'FORBIDDEN' ? 'host-rejected' : 'invalid',
           message: error.message,
+          requestedUrl: source,
         }
       }
-      return { ok: false, kind: 'invalid', message: '图片地址无效' }
+      return { ok: false, kind: 'invalid', message: '图片地址无效', requestedUrl: source }
     }
 
     const host = target.host
@@ -430,19 +431,25 @@ export class CodingService {
         host,
         expired: true,
         message: '图片签名已过期，请刷新事项后重试',
+        requestedUrl: source,
+        upstreamUrl: target.url,
       }
     }
 
     try {
       const response = await this.requestImage(target, false)
       const status = response.response.status
-      const contentType = response.response.headers.get('content-type')
+      const rawContentType = response.response.headers.get('content-type')
+      const contentType = rawContentType?.split(';')[0]?.trim().toLowerCase() || undefined
       await response.response.body?.cancel().catch(() => undefined)
-      const classified = classifyImageResponse(status, contentType, !target.requiresAuth)
+      const classified = classifyImageResponse(status, rawContentType, !target.requiresAuth)
       return {
         ...classified,
         status,
         host,
+        requestedUrl: source,
+        upstreamUrl: target.url,
+        ...(contentType ? { contentType } : {}),
         ...(classified.kind === 'expired' ? { expired: true } : {}),
       }
     } catch (error) {
@@ -453,9 +460,23 @@ export class CodingService {
             : error.code === 'AUTH_REQUIRED' || error.code === 'AUTH_EXPIRED'
               ? 'forbidden'
               : 'network'
-        return { ok: false, kind, message: error.message, host }
+        return {
+          ok: false,
+          kind,
+          message: error.message,
+          host,
+          requestedUrl: source,
+          upstreamUrl: target.url,
+        }
       }
-      return { ok: false, kind: 'network', message: '图片网络请求失败', host }
+      return {
+        ok: false,
+        kind: 'network',
+        message: '图片网络请求失败',
+        host,
+        requestedUrl: source,
+        upstreamUrl: target.url,
+      }
     }
   }
 

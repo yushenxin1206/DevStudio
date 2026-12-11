@@ -248,7 +248,7 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
   const [loaded, setLoaded] = useState(false)
   const [open, setOpen] = useState(false)
   const [diagnosis, setDiagnosis] = useState<ImageDiagnosis | undefined>(() =>
-    target?.expired ? expiredDiagnosis() : undefined,
+    target?.expired ? expiredDiagnosis(source, target.directSrc) : undefined,
   )
   const diagnosed = useRef<string | undefined>(undefined)
   const retried = useRef(false)
@@ -258,7 +258,7 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
     setActiveSrc(target?.src)
     setLoaded(false)
     setOpen(false)
-    setDiagnosis(target?.expired ? expiredDiagnosis() : undefined)
+    setDiagnosis(target?.expired ? expiredDiagnosis(source, target.directSrc) : undefined)
     diagnosed.current = undefined
     retried.current = false
   }, [target])
@@ -286,8 +286,15 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
     setAttempt('failed')
 
     if (!target?.proxied) {
-      setDiagnosis({ ok: false, kind: 'unknown', message: '图片加载失败' })
-      console.warn('[devstudio] 图片加载失败', { host: hostOf(source), reason: 'unknown' })
+      setDiagnosis({ ok: false, kind: 'unknown', message: '图片加载失败', requestedUrl: source })
+      console.warn('[devstudio] 图片加载失败', {
+        host: hostOf(source),
+        reason: 'unknown',
+        status: undefined,
+        requestedUrl: source,
+        browserUrl: target?.src ?? source,
+        upstreamUrl: undefined,
+      })
       return
     }
     if (diagnosed.current === source) return
@@ -299,6 +306,9 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
           host: result.host ?? hostOf(source),
           reason: result.kind,
           status: result.status,
+          requestedUrl: source,
+          browserUrl: target?.src ?? source,
+          upstreamUrl: result.upstreamUrl,
         })
         if (result.ok) {
           // The proxy says the bytes are an image, so the <img> failure was
@@ -320,6 +330,11 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
         setDiagnosis({ ok: false, kind: 'network', message: '图片加载失败（诊断不可用）' })
         console.warn('[devstudio] 图片诊断不可用', {
           host: hostOf(source),
+          reason: 'network',
+          status: undefined,
+          requestedUrl: source,
+          browserUrl: target?.src ?? source,
+          upstreamUrl: undefined,
           error: String((error as Error)?.message ?? error),
         })
       })
@@ -330,18 +345,40 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
     const message = diagnosis?.ok
       ? '图片加载失败，请稍后重试'
       : diagnosis?.message ?? (target?.expired ? '图片已过期，请刷新事项后重试' : '图片加载失败')
+    const browserUrl = target?.proxied ? target.src : target?.directSrc ?? source
+    const addresses: { label: string; value: string }[] = []
+    const seen = new Set<string>()
+    const addAddress = (label: string, value: string | undefined) => {
+      if (!value || seen.has(value)) return
+      seen.add(value)
+      addresses.push({ label, value })
+    }
+    addAddress('原图地址', source)
+    if (target?.proxied) addAddress('浏览器请求', browserUrl)
+    addAddress('上游地址', diagnosis?.upstreamUrl)
+    const responseSummary = diagnosis?.status
+      ? `HTTP ${diagnosis.status}${diagnosis.contentType ? ` ${diagnosis.contentType}` : ''}`
+      : undefined
     return (
       <span
         className="ds-md-image-error"
         data-reason={reason}
-        role="img"
+        role="group"
         aria-label={`${alt || '图片'}加载失败：${message}`}
       >
-        <span className="ds-md-image-error-icon" aria-hidden="true">
-          !
+        <span className="ds-md-image-error-head">
+          <span className="ds-md-image-error-icon" aria-hidden="true">
+            !
+          </span>
+          <span className="ds-md-image-error-text">{message}</span>
         </span>
-        <span className="ds-md-image-error-text">{message}</span>
-        {alt ? <span className="ds-md-image-error-alt">{alt}</span> : null}
+        <span className="ds-md-image-error-details">
+          {responseSummary ? <FailureAddress label="响应" value={responseSummary} /> : null}
+          {addresses.map((address) => (
+            <FailureAddress key={address.label} label={address.label} value={address.value} />
+          ))}
+          {alt ? <span className="ds-md-image-error-alt">{alt}</span> : null}
+        </span>
       </span>
     )
   }
@@ -402,13 +439,47 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
   )
 }
 
-function expiredDiagnosis(): ImageDiagnosis {
+function FailureAddress({ label, value }: { label: string; value: string }) {
+  const [expanded, setExpanded] = useState(false)
+  return (
+    <span className="ds-md-image-error-field">
+      <span className="ds-md-image-error-label">{label}</span>
+      <span
+        className={`ds-md-image-error-url${expanded ? ' is-expanded' : ''}`}
+        title={value}
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((current) => !current)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            setExpanded((current) => !current)
+          }
+        }}
+      >
+        {expanded ? value : middleTruncate(value)}
+      </span>
+    </span>
+  )
+}
+
+function middleTruncate(value: string, max = 88): string {
+  if (value.length <= max) return value
+  const head = Math.ceil((max - 1) * 0.62)
+  const tail = max - 1 - head
+  return `${value.slice(0, head)}…${value.slice(-tail)}`
+}
+
+function expiredDiagnosis(source: string, upstreamUrl?: string): ImageDiagnosis {
   return {
     ok: false,
     kind: 'expired',
     status: 403,
     expired: true,
     message: '图片已过期，请刷新事项后重试',
+    requestedUrl: source,
+    ...(upstreamUrl ? { upstreamUrl } : {}),
   }
 }
 

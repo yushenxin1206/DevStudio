@@ -131,7 +131,7 @@ test('200 responses only succeed when they actually contain an image', () => {
   assert.doesNotMatch(html.message, /HTTP|tpl\.coding|主机|白名单|状态码/)
 })
 
-test('diagnoseImage distinguishes 200 text, 200 html, and 200 image', async () => {
+test('diagnoseImage distinguishes 200 text, 200 html, 404, and 200 image', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-image-'))
   const config = normalizeConfig({
     coding: { mode: 'mock', team: 'acme', gateway: 'https://acme.coding.net/open-api' },
@@ -143,18 +143,87 @@ test('diagnoseImage distinguishes 200 text, 200 html, and 200 image', async () =
   const source = 'https://acme.coding.net/a.png?X-Amz-Signature=abc'
   try {
     const cases = [
-      { contentType: 'text/plain', kind: 'not-image', ok: false, body: 'placeholder' },
-      { contentType: 'text/html; charset=utf-8', kind: 'not-image', ok: false, body: '<html>login</html>' },
-      { contentType: 'image/png', kind: 'ok', ok: true, body: 'png-bytes' },
+      {
+        status: 200,
+        contentType: 'text/plain',
+        kind: 'not-image',
+        ok: false,
+        body: 'placeholder',
+        expectedType: 'text/plain',
+      },
+      {
+        status: 200,
+        contentType: 'text/html; charset=utf-8',
+        kind: 'not-image',
+        ok: false,
+        body: '<html>login</html>',
+        expectedType: 'text/html',
+      },
+      {
+        status: 404,
+        contentType: 'text/html; charset=utf-8',
+        kind: 'not-found',
+        ok: false,
+        body: '<html>not found</html>',
+        expectedType: 'text/html',
+      },
+      {
+        status: 200,
+        contentType: 'image/png',
+        kind: 'ok',
+        ok: true,
+        body: 'png-bytes',
+        expectedType: 'image/png',
+      },
     ]
     for (const item of cases) {
       globalThis.fetch = async () =>
-        new Response(item.body, { status: 200, headers: { 'content-type': item.contentType } })
+        new Response(item.body, {
+          status: item.status,
+          headers: { 'content-type': item.contentType },
+        })
       const result = await service.diagnoseImage(source)
       assert.equal(result.kind, item.kind)
       assert.equal(result.ok, item.ok)
+      assert.equal(result.requestedUrl, source)
+      assert.equal(result.upstreamUrl, source)
+      assert.equal(result.contentType, item.expectedType)
+      assert.equal(result.status, item.status)
       assert.doesNotMatch(result.message, /HTTP|acme\.coding\.net|主机|白名单|状态码/)
     }
+  } finally {
+    globalThis.fetch = originalFetch
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('diagnoseImage returns both addresses for expired images without fetching', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-image-'))
+  const config = normalizeConfig({
+    coding: { mode: 'mock', team: 'acme', gateway: 'https://acme.coding.net/open-api' },
+    workspace: { root },
+  })
+  const service = new CodingService({}, config, {
+    info() {},
+    warn() {},
+    error() {},
+    debug() {},
+  })
+  const originalFetch = globalThis.fetch
+  const source =
+    'http://thumbor.coding.udp.cntaiping.com/unsafe/a%3FX-Amz-Date%3D20200101T000000Z%26X-Amz-Expires%3D3600%26X-Amz-Signature%3Dabc'
+  try {
+    let fetched = false
+    globalThis.fetch = async () => {
+      fetched = true
+      return new Response('should not fetch')
+    }
+    const result = await service.diagnoseImage(source)
+    assert.equal(fetched, false)
+    assert.equal(result.kind, 'expired')
+    assert.equal(result.requestedUrl, source)
+    assert.equal(result.upstreamUrl, source)
+    assert.equal(result.status, 403)
   } finally {
     globalThis.fetch = originalFetch
     rmSync(root, { recursive: true, force: true })

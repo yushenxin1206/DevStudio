@@ -732,11 +732,13 @@ export const workspaceCss = `
 }
 .ds-md-image-loading { display: block; padding: 6px 2px 0; color: var(--ds-faint); font-size: 10.5px; }
 .ds-md-image-error {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
   min-height: 46px;
   margin: 4px 6px 4px 0;
   padding: 10px 12px;
@@ -746,6 +748,13 @@ export const workspaceCss = `
   color: var(--ds-muted);
   font-size: 11px;
   vertical-align: top;
+}
+.ds-md-image-error-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 .ds-md-image-error-icon {
   width: 18px;
@@ -760,6 +769,42 @@ export const workspaceCss = `
   font-weight: 700;
 }
 .ds-md-image-error-text { color: var(--ds-muted); }
+.ds-md-image-error-details {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+}
+.ds-md-image-error-field {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ds-md-image-error-label {
+  flex: 0 0 auto;
+  color: var(--ds-faint);
+  font-size: 10.5px;
+}
+.ds-md-image-error-url {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-ink-2);
+  font-family: var(--ds-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+  user-select: text;
+}
+.ds-md-image-error-url.is-expanded {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
 .ds-md-image-error-alt { color: var(--ds-faint); overflow-wrap: anywhere; }
 .ds-md-image-error[data-reason="expired"] .ds-md-image-error-icon {
   background: var(--ds-amber-soft, var(--ds-red-soft));

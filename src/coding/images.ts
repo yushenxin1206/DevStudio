@@ -30,6 +30,12 @@ export interface ImageDiagnosis {
   status?: number
   host?: string
   expired?: boolean
+  /** Original reference from the issue body. */
+  requestedUrl?: string
+  /** Absolute URL that the proxy actually requested. */
+  upstreamUrl?: string
+  /** Upstream response content-type, when a response was received. */
+  contentType?: string
 }
 
 /**
