@@ -289,12 +289,14 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.doesNotMatch(tool.description, /默认白名单|常用参数|100000/)
     assert.match(tool.description, /已截断|truncated/)
     const gitTool = tools.get('coding_git')
-    assert.ok(gitTool, 'read-only git tool registered')
-    assert.match(gitTool.description, /不对远端做任何写入或修改/)
-    await assert.rejects(
-      () => gitTool.execute({ action: 'push', repo: 'demo' }, { agent: { id: 'x' } }),
-      /取值无效|不支持 push/,
-    )
+    assert.ok(gitTool, 'sync-only git tool registered')
+    assert.match(gitTool.description, /^只用于把远端仓库的代码同步到本地。/)
+    for (const action of ['push', 'status', 'log', 'checkout']) {
+      await assert.rejects(
+        () => gitTool.execute({ action, repo: 'demo' }, { agent: { id: 'x' } }),
+        /只做远端到本地的同步，支持：clone、fetch、pull、ls-remote/,
+      )
+    }
     const exec = { agent: { id: sessionId, session: { id: sessionId } } }
     await assert.rejects(
       () => tool.execute({ Action: 'DeleteProject', params: '{}' }, exec),

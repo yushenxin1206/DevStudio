@@ -96,6 +96,11 @@ test('coding_git clones and pulls without writing credentials', async (t) => {
   })
   try {
     const url = `http://127.0.0.1:${port}/repo.git`
+    const listed = await runner.run({ action: 'ls-remote', repo: url })
+    assert.equal(listed.exitCode, 0)
+    assert.match(listed.stdout, /master/)
+    assert.equal(listed.stdout.includes(TOKEN), false)
+
     const cloned = await runner.run({ action: 'clone', repo: url })
     assert.equal(cloned.exitCode, 0)
     assert.equal(cloned.stdout.includes(TOKEN), false)
@@ -106,9 +111,6 @@ test('coding_git clones and pulls without writing credentials', async (t) => {
     const config = await readFile(join(directory, '.git', 'config'), 'utf8')
     assert.equal(config.includes(TOKEN), false)
     assert.equal(config.includes('Authorization'), false)
-
-    const status = await runner.run({ action: 'status', repo: 'repo' })
-    assert.equal(status.exitCode, 0)
 
     await writeFile(join(repos.work, 'README.md'), 'one\ntwo\n')
     git(repos.work, 'commit', '-qam', 'second')
@@ -121,7 +123,7 @@ test('coding_git clones and pulls without writing credentials', async (t) => {
     assert.match(await readFile(join(directory, 'README.md'), 'utf8'), /two/)
 
     await assert.rejects(
-      runner.run({ action: 'status', repo: '../escaped' }),
+      runner.run({ action: 'fetch', repo: '../escaped' }),
       /单级仓库名|越界/,
     )
     await assert.rejects(

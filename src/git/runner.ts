@@ -3,29 +3,10 @@ import { mkdir, stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { CodingError } from '../coding/errors.js'
 
-/** Read-only git operations exposed to the agent. Push and remote writes are absent by design. */
-export type GitAction =
-  | 'clone'
-  | 'fetch'
-  | 'pull'
-  | 'ls-remote'
-  | 'status'
-  | 'log'
-  | 'branch'
-  | 'checkout'
-  | 'switch'
+/** Remote-to-local sync operations only. Local repository commands stay in the agent's own shell. */
+export type GitAction = 'clone' | 'fetch' | 'pull' | 'ls-remote'
 
-const ACTIONS = new Set<string>([
-  'clone',
-  'fetch',
-  'pull',
-  'ls-remote',
-  'status',
-  'log',
-  'branch',
-  'checkout',
-  'switch',
-])
+const ACTIONS = new Set<string>(['clone', 'fetch', 'pull', 'ls-remote'])
 
 const NETWORK_ACTIONS = new Set<GitAction>(['clone', 'fetch', 'pull', 'ls-remote'])
 const BRANCH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
@@ -40,9 +21,7 @@ export interface GitRunInput {
   action: GitAction | string
   repo: string
   branch?: string
-  ref?: string
   depth?: number
-  limit?: number
 }
 
 export interface GitRunResult {
@@ -105,9 +84,9 @@ export class GitRunner {
     if (action === 'clone' || action === 'ls-remote') {
       const url = parseRemote(repo.trim(), this.options.host)
       const name = repoName(url)
+      await mkdir(this.root, { recursive: true })
       if (action === 'ls-remote') return { repo: name, url }
       const directory = this.joinInside(name)
-      await mkdir(this.root, { recursive: true })
       const exists = await stat(directory).then(() => true).catch(() => false)
       if (exists) throw new CodingError('INVALID_ARGUMENT', `目录 ${name} 已存在；请使用 fetch 或 pull`)
       return { repo: name, url, directory }
@@ -139,11 +118,9 @@ export class GitRunner {
     input: GitRunInput,
   ): Promise<GitRunResult> {
     const branch = input.branch === undefined ? undefined : validateBranch(input.branch)
-    const ref = input.ref === undefined ? undefined : validateBranch(input.ref)
     const depth = input.depth === undefined ? undefined : clampInt(input.depth, 1, 100, 'depth')
-    const limit = input.limit === undefined ? 20 : clampInt(input.limit, 1, 200, 'limit')
 
-    const args = buildArgs(action, target.url, branch, ref, depth, limit)
+    const args = buildArgs(action, target.url, branch, depth)
     const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
     const secrets: string[] = []
     if (NETWORK_ACTIONS.has(action)) {
@@ -227,9 +204,7 @@ function buildArgs(
   action: GitAction,
   url: string | undefined,
   branch: string | undefined,
-  ref: string | undefined,
   depth: number | undefined,
-  limit: number,
 ): string[] {
   switch (action) {
     case 'clone':
@@ -240,18 +215,6 @@ function buildArgs(
       return ['fetch', '--prune', 'origin', ...(branch ? [branch] : [])]
     case 'pull':
       return ['pull', '--ff-only', ...(branch ? ['origin', branch] : [])]
-    case 'status':
-      return ['status', '--porcelain=v1', '--branch']
-    case 'log':
-      return ['log', `-n${limit}`, '--date=short', '--pretty=format:%h %ad %s', ...(ref ? [ref] : [])]
-    case 'branch':
-      return ['branch', '--list']
-    case 'checkout':
-      if (!branch) throw new CodingError('INVALID_ARGUMENT', 'checkout 需要 branch')
-      return ['checkout', branch]
-    case 'switch':
-      if (!branch) throw new CodingError('INVALID_ARGUMENT', 'switch 需要 branch')
-      return ['switch', branch]
   }
 }
 

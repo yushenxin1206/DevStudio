@@ -562,16 +562,14 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
               autoComplete="username"
               spellCheck={false}
               value={usernameDraft}
-              placeholder="CODING 登录用户名"
+              placeholder="与访问令牌配套使用"
               disabled={disabled || tokenBusy}
               onChange={(event) => {
                 setUsernameDraft(event.target.value)
                 setNotice(null)
               }}
             />
-            <div className="devstudio-config-hint">
-              与访问令牌一起保存在同一凭据引用下；用户名会回显，令牌不会。真实模式必填，Mock 模式可留空。
-            </div>
+            <div className="devstudio-config-hint">与访问令牌配套使用。</div>
             <label className="devstudio-config-label" htmlFor="devstudio-config-coding-token">
               访问令牌
             </label>
