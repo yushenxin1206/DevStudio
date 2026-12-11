@@ -58,6 +58,7 @@ DevStudio 卡片。
    - **鉴权方式**：Token
    - **凭据引用**：保留 `CODING_ACCESS_TOKEN`，或改成你们约定的名称
    - **Git 主机 / Git 目录**：`coding_git` 的凭据注入主机与本地 clone 根目录
+     （默认 `<DSH_HOME>/devstudio/git`，所有 profile 共用）
    - **令牌用户名**：与访问令牌配套使用；真实模式必填，Mock 模式可留空
    - **访问令牌**：粘贴 CODING 访问令牌
    - **Action 白名单 / 返回字符上限**：一般保持默认；白名单默认包含 12 个 Action

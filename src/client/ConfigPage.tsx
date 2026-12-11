@@ -110,8 +110,8 @@ const FIELDS: FieldDef[] = [
     path: ['coding', 'gitRoot'],
     label: 'Git 目录',
     kind: 'text',
-    placeholder: '.devstudio/git',
-    hint: 'clone 的本地根目录；相对路径基于 workspace.root。',
+    placeholder: 'devstudio/git',
+    hint: 'clone 的本地根目录；相对路径基于 DSH home（默认 <DSH_HOME>/devstudio/git），也可填绝对路径。',
   },
   {
     path: ['coding', 'pageSize'],

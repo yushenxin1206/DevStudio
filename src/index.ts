@@ -181,6 +181,7 @@ export {
 export { Config, normalizeConfig, resolveGateway } from './config.js'
 export { buildConditions, encodeCredential, parseCredentialValue } from './service.js'
 export { GitRunner, redactGitOutput } from './git/runner.js'
+export { resolveGitRoot } from './tools/git.js'
 export {
   BUNDLED_SKILL_RANK,
   BundledSkillCatalog,

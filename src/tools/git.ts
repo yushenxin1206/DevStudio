@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from 'node:path'
 import type { Config } from '../config.js'
 import { CodingError } from '../coding/errors.js'
 import { GitRunner } from '../git/runner.js'
-import { resolveRoot } from '../paths.js'
+import { resolveDshHome } from '../paths.js'
 import type { CodingService } from '../service.js'
 import type { Context } from '../types.js'
 import { registerTool } from './registry.js'
@@ -17,10 +17,11 @@ const SUPPORTED = ['clone', 'fetch', 'pull', 'ls-remote'] as const
  * repo name and never sees the token.
  */
 export function registerGitTool(ctx: Context, service: CodingService, _config: Config): void {
-  // Resolve host/root per call: these come from volatile config and the tool
-  // must follow edits without remounting the plugin.
+  // DSH home is fixed for the lifetime of the process; the root is resolved per
+  // call because `gitRoot` itself is volatile config.
+  const home = resolveDshHome(profileHome(ctx))
   const runner = new GitRunner({
-    root: () => resolveGitRoot(service.liveConfig),
+    root: () => resolveGitRoot(service.liveConfig, home),
     host: () => service.liveConfig.coding.gitHost,
     credential: () => service.gitCredential(),
   })
@@ -35,6 +36,7 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
       'pull：获取并快进合并远端更新；',
       'ls-remote：查看远端引用，不克隆；',
       'repo：clone 和 ls-remote 填完整 http(s) 仓库地址，fetch/pull 填本地仓库名。',
+      '返回字段：url 是原始仓库地址（clone/ls-remote），repo 是本地仓库名，directory 是本地绝对目录；后续 fetch/pull 用 repo。',
     ].join(''),
     parameters: {
       type: 'object',
@@ -63,8 +65,9 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
       type: 'object',
       properties: {
         action: { type: 'string' },
-        repo: { type: 'string' },
-        directory: { type: 'string' },
+        repo: { type: 'string', description: '本地仓库名，fetch/pull 直接使用。' },
+        url: { type: 'string', description: 'clone/ls-remote 的原始仓库地址。' },
+        directory: { type: 'string', description: '仓库的本地绝对目录。' },
         exitCode: { type: 'number' },
         stdout: { type: 'string' },
         stderr: { type: 'string' },
@@ -91,8 +94,25 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
   })
 }
 
-export function resolveGitRoot(config: Config): string {
-  return isAbsolute(config.coding.gitRoot)
-    ? config.coding.gitRoot
-    : resolve(resolveRoot(config.workspace.root), config.coding.gitRoot)
+/**
+ * Absolute clone root. An absolute `gitRoot` is used verbatim; a relative one
+ * resolves against DSH home (never the process cwd), so the same directory is
+ * used by every profile and by both the desktop and CLI hosts.
+ */
+export function resolveGitRoot(config: Config, home?: string): string {
+  const configured = config.coding.gitRoot.trim()
+  if (!configured) return resolve(resolveDshHome(home), 'devstudio', 'git')
+  return isAbsolute(configured)
+    ? resolve(configured)
+    : resolve(resolveDshHome(home), configured)
+}
+
+/** Host-provided profile home, when the deployment exposes a profile context. */
+function profileHome(ctx: Context): string | undefined {
+  try {
+    const profile = ctx.get<{ home?: unknown }>('profileContext')
+    return typeof profile?.home === 'string' ? profile.home : undefined
+  } catch {
+    return undefined
+  }
 }

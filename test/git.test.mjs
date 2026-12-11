@@ -5,7 +5,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { GitRunner, redactGitOutput } from '../lib/index.js'
+import { GitRunner, normalizeConfig, redactGitOutput, resolveGitRoot } from '../lib/index.js'
 
 const USERNAME = 'alice'
 const TOKEN = 'secret-token'
@@ -128,11 +128,17 @@ test('coding_git clones and pulls without writing credentials', async (t) => {
     const url = `http://127.0.0.1:${port}/repo.git`
     const listed = await runner.run({ action: 'ls-remote', repo: url })
     assert.equal(listed.exitCode, 0)
+    assert.equal(listed.repo, 'repo')
+    assert.equal(listed.url, url)
+    assert.equal('directory' in listed, false)
     assert.match(listed.stdout, /master/)
     assert.equal(listed.stdout.includes(TOKEN), false)
 
     const cloned = await runner.run({ action: 'clone', repo: url })
     assert.equal(cloned.exitCode, 0)
+    assert.equal(cloned.repo, 'repo')
+    assert.equal(cloned.url, url)
+    assert.equal(cloned.directory, join(repos.clones, 'repo'))
     assert.equal(cloned.stdout.includes(TOKEN), false)
     assert.equal(cloned.stderr.includes(TOKEN), false)
 
@@ -178,4 +184,23 @@ test('git output redaction removes tokens and URL userinfo', () => {
   assert.equal(redacted.includes(TOKEN), false)
   assert.equal(redacted.includes(BASIC), false)
   assert.match(redacted, /https:\/\/\*\*\*@example\.test/)
+})
+
+test('clone root is based on DSH home, never the host process cwd', () => {
+  const home = join(tmpdir(), 'devstudio-dsh-home')
+  const absolute = join(tmpdir(), 'abs-clones')
+
+  assert.equal(resolveGitRoot(normalizeConfig({}), home), join(home, 'devstudio', 'git'))
+  assert.equal(
+    resolveGitRoot(normalizeConfig({ coding: { gitRoot: 'repos' } }), home),
+    join(home, 'repos'),
+  )
+  assert.equal(
+    resolveGitRoot(normalizeConfig({ coding: { gitRoot: absolute } }), home),
+    absolute,
+  )
+  assert.equal(
+    resolveGitRoot(normalizeConfig({ workspace: { root: absolute } }), home),
+    join(home, 'devstudio', 'git'),
+  )
 })

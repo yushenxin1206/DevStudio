@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { mkdir, stat } from 'node:fs/promises'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { CodingError } from '../coding/errors.js'
 
 /** Remote-to-local sync operations only. Local repository commands stay in the agent's own shell. */
@@ -32,7 +32,11 @@ export interface GitRunInput {
 
 export interface GitRunResult {
   action: GitAction
+  /** Local repository name; fetch/pull take exactly this value. */
   repo: string
+  /** Original remote address, set for clone and ls-remote. */
+  url?: string
+  /** Absolute local directory, set for clone and local operations. */
   directory?: string
   exitCode: number
   stdout: string
@@ -100,7 +104,9 @@ export class GitRunner {
       if (action === 'ls-remote') return { repo: name, url }
       const directory = this.joinInside(name)
       const exists = await stat(directory).then(() => true).catch(() => false)
-      if (exists) throw new CodingError('INVALID_ARGUMENT', `目录 ${name} 已存在；请使用 fetch 或 pull`)
+      if (exists) {
+        throw new CodingError('INVALID_ARGUMENT', `目录 ${directory} 已存在；请使用 fetch 或 pull（repo: ${name}）`)
+      }
       return { repo: name, url, directory }
     }
     const name = repo.trim()
@@ -109,17 +115,23 @@ export class GitRunner {
     }
     const directory = this.joinInside(name)
     const exists = await stat(directory).then((info) => info.isDirectory()).catch(() => false)
-    if (!exists) throw new CodingError('INVALID_ARGUMENT', `仓库 ${name} 尚未 clone`)
+    if (!exists) throw new CodingError('INVALID_ARGUMENT', `仓库 ${name} 尚未 clone（目录 ${directory} 不存在）`)
     return { repo: name, directory }
   }
 
+  /**
+   * Join a single-segment repository name under the root. `relative` treats
+   * Windows paths case-insensitively, so a differently-cased drive letter or
+   * directory name cannot be mistaken for an escape.
+   */
   private joinInside(name: string): string {
-    const directory = resolve(join(this.root, name))
-    if (directory !== this.root && !directory.startsWith(this.root.endsWith(sep) ? this.root : this.root + sep)) {
-      throw new CodingError('INVALID_ARGUMENT', '仓库路径越界')
-    }
     if (isAbsolute(name) || name.includes('/') || name.includes('\\')) {
       throw new CodingError('INVALID_ARGUMENT', '仓库名不能包含路径分隔符')
+    }
+    const directory = resolve(join(this.root, name))
+    const inside = relative(this.root, directory)
+    if (!inside || inside.startsWith('..') || isAbsolute(inside) || inside.includes(sep)) {
+      throw new CodingError('INVALID_ARGUMENT', '仓库路径越界')
     }
     return directory
   }
@@ -163,6 +175,7 @@ export class GitRunner {
     return {
       action,
       repo: target.repo,
+      ...(target.url ? { url: target.url } : {}),
       ...(target.directory ? { directory: target.directory } : {}),
       exitCode: result.exitCode,
       stdout: redact(result.stdout, secrets),

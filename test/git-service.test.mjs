@@ -161,6 +161,39 @@ test('coding_git clones with a legacy token-only credential', async (t) => {
   }
 })
 
+test('coding_git resolves a relative gitRoot under DSH_HOME, not the process cwd', async (t) => {
+  try {
+    git(process.cwd(), '--version')
+  } catch {
+    t.skip('git is unavailable')
+    return
+  }
+  const home = await mkdtemp(join(tmpdir(), 'devstudio-git-home-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const tools = makeHarness({
+      storedCredential: JSON.stringify({ version: 1, username: FALLBACK_USERNAME, token: TOKEN }),
+      host: '127.0.0.1:1',
+      gitRoot: 'devstudio/git',
+    })
+    const tool = tools.get('coding_git')
+    assert.ok(tool, 'coding_git registered')
+    const result = await tool.execute(
+      { action: 'clone', repo: 'http://127.0.0.1:1/repo.git' },
+      { agent: { id: 'git-home-test' } },
+    )
+    // The remote is unreachable on purpose; the landing directory is what matters.
+    assert.notEqual(result.exitCode, 0)
+    assert.equal(result.repo, 'repo')
+    assert.equal(result.url, 'http://127.0.0.1:1/repo.git')
+    assert.equal(result.directory, join(home, 'devstudio', 'git', 'repo'))
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
+})
+
 test('coding_git clones with a token + username credential', async (t) => {
   let repos
   try {

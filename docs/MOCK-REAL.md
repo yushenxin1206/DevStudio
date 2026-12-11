@@ -18,7 +18,7 @@
 | `maxPages` | `10` | 否 | 列表最多翻页数 |
 | `timeoutMs` | `15000` | 否 | 单次网关请求超时，单位毫秒 |
 | `gitHost` | `e.coding.udp.cntaiping.com` | 否 | `coding_git` 只对该主机注入凭据，其它主机一律拒绝 |
-| `gitRoot` | `.devstudio/git` | 否 | `coding_git` 的 clone 根目录；相对路径基于 `workspace.root` |
+| `gitRoot` | `devstudio/git` | 否 | `coding_git` 的 clone 根目录，默认 `<DSH_HOME>/devstudio/git`；相对路径基于 DSH home，绝对路径原样使用 |
 
 ### `cache`
 
