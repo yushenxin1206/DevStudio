@@ -37,7 +37,7 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
       'pull：获取并快进合并远端更新；',
       'ls-remote：查看远端引用，不克隆；',
       'repo：clone 和 ls-remote 填完整 http(s) 仓库地址，fetch/pull 填本地仓库名。',
-      'clone 落点优先级：显式配置的 gitRoot > 当前会话的工作目录（<工作目录>/.devstudio/git）> DSH 家目录默认（<DSH_HOME>/devstudio/git）。',
+      'clone 落点优先级：显式配置的 gitRoot > 当前会话的工作区（<工作区>/.devstudio/git）> 用户目录下的 .dsh/devstudio/git。',
       'fetch/pull 会按仓库名在候选根目录中查找已 clone 的仓库。',
       '返回字段：url 是原始仓库地址（clone/ls-remote），repo 是本地仓库名，directory 是仓库绝对目录，gitRoot 是所在根目录，rootKind 是落点类型（configured/workspace/default）；后续 fetch/pull 用 repo。',
     ].join(''),
@@ -74,7 +74,7 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
         gitRoot: { type: 'string', description: '仓库所在根目录的绝对路径。' },
         rootKind: {
           type: 'string',
-          description: '落点类型：configured（显式 gitRoot）、workspace（会话工作目录）、default（DSH 家目录）。',
+          description: '落点类型：configured（显式 gitRoot）、workspace（会话工作区）、default（用户目录）。',
         },
         exitCode: { type: 'number' },
         stdout: { type: 'string' },

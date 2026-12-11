@@ -111,7 +111,7 @@ const FIELDS: FieldDef[] = [
     label: '代码存放目录',
     kind: 'text',
     placeholder: '留空自动选择',
-    hint: '从 CODING 拉取的代码默认存放在这里。留空：有会话工作区就放工作区的 .devstudio/git，没有就放 DSH 家目录的 devstudio/git；填相对路径按 DSH 家目录算，填绝对路径就用这个路径。注意：填写后只认这个目录，之前落在工作区的代码不会再被找到。',
+    hint: '从 CODING 拉取的代码默认存放在这里。留空自动选择：有会话工作区就放工作区的 .devstudio/git，没有就放用户目录下的 .dsh/devstudio/git（Windows 如 C:\\Users\\<用户名>\\.dsh\\devstudio\\git，macOS/Linux 如 ~/.dsh/devstudio/git）。填相对路径按用户目录算，填绝对路径就用这个路径。注意：填写后只认这个目录，之前落在工作区的代码不会再被找到。',
   },
   {
     path: ['coding', 'pageSize'],
