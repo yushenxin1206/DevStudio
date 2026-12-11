@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ChangeEvent } from 'react'
-import { DEFAULT_ACTION_WHITELIST, isValidActionName } from '../actions.js'
+import { isValidActionName } from '../actions.js'
+import { DEFAULT_CONFIG, DEFAULT_GATEWAY, DEFAULT_GIT_HOST, defaultFieldValue } from '../defaults.js'
 import {
   ApiError,
   api,
@@ -48,28 +49,11 @@ interface FieldDef {
   max?: number
 }
 
+// Derived from the shipped defaults so "恢复默认" and the first render can never
+// disagree with the schema, the normalizer or cordis.patch.yml.
 const DEFAULTS = {
-  coding: {
-    mode: 'mock',
-    gateway: 'http://tpl.coding.udp.cntaiping.com/open-api',
-    team: '',
-    authMode: 'token',
-    tokenRef: 'CODING_ACCESS_TOKEN',
-    pageSize: 50,
-    maxPages: 10,
-    timeoutMs: 15_000,
-    actionWhitelist: DEFAULT_ACTION_WHITELIST.join('\n'),
-    maxResultChars: 100_000,
-    gitHost: 'e.coding.udp.cntaiping.com',
-    gitRoot: '.devstudio/git',
-  },
-  cache: {
-    projectsTtlMs: 600_000,
-    iterationsTtlMs: 300_000,
-    issuesTtlMs: 120_000,
-    detailTtlMs: 60_000,
-    relationsTtlMs: 300_000,
-  },
+  coding: { ...DEFAULT_CONFIG.coding, actionWhitelist: DEFAULT_CONFIG.coding.actionWhitelist.join('\n') },
+  cache: { ...DEFAULT_CONFIG.cache },
 }
 
 const FIELDS: FieldDef[] = [
@@ -94,7 +78,7 @@ const FIELDS: FieldDef[] = [
     path: ['coding', 'gateway'],
     label: '网关地址',
     kind: 'text',
-    placeholder: 'http://tpl.coding.udp.cntaiping.com/open-api',
+    placeholder: DEFAULT_GATEWAY,
     hint: '默认指向公司内部网关；如走公有云可填 https://{team}.coding.net/open-api 并配置团队。',
   },
   {
@@ -117,7 +101,7 @@ const FIELDS: FieldDef[] = [
     path: ['coding', 'gitHost'],
     label: 'Git 主机',
     kind: 'text',
-    placeholder: 'e.coding.udp.cntaiping.com',
+    placeholder: DEFAULT_GIT_HOST,
     hint: 'coding_git 只对该主机注入凭据；其它主机一律拒绝。',
   },
   {
@@ -349,9 +333,9 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
 
   const resetField = (field: FieldDef) => {
     const key = field.path.join('.')
-    const inherited = getPath(snapshot.base, field.path) ?? getPath(DEFAULTS, field.path)
+    const reset = defaultFieldValue(field.path)
     setDraft((current) =>
-      setPath(current, field.path, field.kind === 'list' ? toListText(inherited) : inherited),
+      setPath(current, field.path, field.kind === 'list' ? toListText(reset) : reset),
     )
     setDirty(true)
     setResetKeys((current) => new Set(current).add(key))
@@ -390,7 +374,15 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
     for (const field of FIELDS) {
       const key = field.path.join('.')
       if (resetKeys.has(key)) {
-        ops.push({ op: 'unset', path: field.path })
+        const reset = normalizeFieldValue(field, defaultFieldValue(field.path))
+        const inherited = normalizeFieldValue(field, getPath(snapshot.base, field.path))
+        const baseHasDefault = field.kind === 'list' ? sameList(reset, inherited) : sameValue(reset, inherited)
+        // Drop the user layer only when the inherited layer already carries the
+        // shipped default. An old profile/base layer would otherwise resurrect
+        // the pre-upgrade value right after "恢复默认".
+        ops.push(baseHasDefault
+          ? { op: 'unset', path: field.path }
+          : { op: 'set', path: field.path, value: reset })
         continue
       }
       const next = normalizeFieldValue(field, getPath(draft, field.path))

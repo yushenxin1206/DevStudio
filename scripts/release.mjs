@@ -20,12 +20,11 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from
 import { existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '..')
 const repoParent = resolve(repoRoot, '..')
-const EXPECTED_GATEWAY = 'http://tpl.coding.udp.cntaiping.com/open-api'
 const TOKEN_USERNAME_ESCAPED = '\\u4EE4\\u724C\\u7528\\u6237\\u540D' // 令牌用户名
 const VERSION_FILES = [
   'package.json',
@@ -101,6 +100,11 @@ async function main() {
   await stage('构建产物', async () => {
     await run('npm', ['run', 'build'], { cwd: repoRoot })
   })
+  // Read the expected default from the built artifact instead of restating it,
+  // so the release assertion follows the single source in src/defaults.ts.
+  const { DEFAULT_GATEWAY: EXPECTED_GATEWAY } = await import(
+    pathToFileURL(join(repoRoot, 'lib/index.js')).href
+  )
 
   await stage('准备暂存目录', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'devstudio-release-stage-'))

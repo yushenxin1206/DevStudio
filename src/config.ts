@@ -1,5 +1,6 @@
 import z from '@deepseek-ai/schemastery'
-import { DEFAULT_ACTION_WHITELIST, normalizeActionWhitelist } from './actions.js'
+import { normalizeActionWhitelist } from './actions.js'
+import { DEFAULT_CACHE, DEFAULT_CODING } from './defaults.js'
 
 export type AuthMode = 'token' | 'oauth'
 export type CodingMode = 'mock' | 'real'
@@ -61,25 +62,25 @@ export interface Config {
 export const Config = z.object({
   version: z.string().default('0.1.4'),
   coding: z.object({
-    mode: z.union(['mock', 'real'] as const).default('mock').volatile(),
-    gateway: z.string().min(1).default('http://tpl.coding.udp.cntaiping.com/open-api').volatile(),
-    team: z.string().default('').volatile(),
-    authMode: z.union(['token', 'oauth'] as const).default('token').volatile(),
-    tokenRef: z.string().min(1).default('CODING_ACCESS_TOKEN').volatile(),
-    pageSize: z.number().step(1).min(1).max(200).default(50).volatile(),
-    maxPages: z.number().step(1).min(1).max(100).default(10).volatile(),
-    timeoutMs: z.number().step(1).min(1000).max(120_000).default(15_000).volatile(),
-    actionWhitelist: z.array(z.string()).default([...DEFAULT_ACTION_WHITELIST]).volatile(),
-    maxResultChars: z.number().step(1).min(1_000).max(10_000_000).default(100_000).volatile(),
-    gitHost: z.string().default('e.coding.udp.cntaiping.com').volatile(),
-    gitRoot: z.string().default('.devstudio/git').volatile(),
+    mode: z.union(['mock', 'real'] as const).default(DEFAULT_CODING.mode).volatile(),
+    gateway: z.string().min(1).default(DEFAULT_CODING.gateway).volatile(),
+    team: z.string().default(DEFAULT_CODING.team).volatile(),
+    authMode: z.union(['token', 'oauth'] as const).default(DEFAULT_CODING.authMode).volatile(),
+    tokenRef: z.string().min(1).default(DEFAULT_CODING.tokenRef).volatile(),
+    pageSize: z.number().step(1).min(1).max(200).default(DEFAULT_CODING.pageSize).volatile(),
+    maxPages: z.number().step(1).min(1).max(100).default(DEFAULT_CODING.maxPages).volatile(),
+    timeoutMs: z.number().step(1).min(1000).max(120_000).default(DEFAULT_CODING.timeoutMs).volatile(),
+    actionWhitelist: z.array(z.string()).default([...DEFAULT_CODING.actionWhitelist]).volatile(),
+    maxResultChars: z.number().step(1).min(1_000).max(10_000_000).default(DEFAULT_CODING.maxResultChars).volatile(),
+    gitHost: z.string().default(DEFAULT_CODING.gitHost).volatile(),
+    gitRoot: z.string().default(DEFAULT_CODING.gitRoot).volatile(),
   }).default({}),
   cache: z.object({
-    projectsTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(600_000).volatile(),
-    iterationsTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(300_000).volatile(),
-    issuesTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(120_000).volatile(),
-    detailTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(60_000).volatile(),
-    relationsTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(300_000).volatile(),
+    projectsTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(DEFAULT_CACHE.projectsTtlMs).volatile(),
+    iterationsTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(DEFAULT_CACHE.iterationsTtlMs).volatile(),
+    issuesTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(DEFAULT_CACHE.issuesTtlMs).volatile(),
+    detailTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(DEFAULT_CACHE.detailTtlMs).volatile(),
+    relationsTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(DEFAULT_CACHE.relationsTtlMs).volatile(),
   }).default({}),
   workspace: z.object({
     root: z.string().default('.'),
@@ -100,25 +101,25 @@ export function normalizeConfig(raw: unknown): Config {
   return {
     version: stringOr(input.version, '0.1.4'),
     coding: {
-      mode: readValue(coding.mode) === 'real' ? 'real' : 'mock',
-      gateway: stringOr(coding.gateway, 'http://tpl.coding.udp.cntaiping.com/open-api'),
-      team: stringOr(coding.team, ''),
-      authMode: readValue(coding.authMode) === 'oauth' ? 'oauth' : 'token',
-      tokenRef: stringOr(coding.tokenRef, 'CODING_ACCESS_TOKEN'),
-      pageSize: intOr(coding.pageSize, 50),
-      maxPages: intOr(coding.maxPages, 10),
-      timeoutMs: intOr(coding.timeoutMs, 15_000),
+      mode: readValue(coding.mode) === 'real' ? 'real' : DEFAULT_CODING.mode,
+      gateway: stringOr(coding.gateway, DEFAULT_CODING.gateway),
+      team: stringOr(coding.team, DEFAULT_CODING.team),
+      authMode: readValue(coding.authMode) === 'oauth' ? 'oauth' : DEFAULT_CODING.authMode,
+      tokenRef: stringOr(coding.tokenRef, DEFAULT_CODING.tokenRef),
+      pageSize: intOr(coding.pageSize, DEFAULT_CODING.pageSize),
+      maxPages: intOr(coding.maxPages, DEFAULT_CODING.maxPages),
+      timeoutMs: intOr(coding.timeoutMs, DEFAULT_CODING.timeoutMs),
       actionWhitelist: normalizeActionWhitelist(readValue(coding.actionWhitelist)),
-      maxResultChars: intOr(coding.maxResultChars, 100_000),
-      gitHost: stringOr(coding.gitHost, 'e.coding.udp.cntaiping.com'),
-      gitRoot: stringOr(coding.gitRoot, '.devstudio/git'),
+      maxResultChars: intOr(coding.maxResultChars, DEFAULT_CODING.maxResultChars),
+      gitHost: stringOr(coding.gitHost, DEFAULT_CODING.gitHost),
+      gitRoot: stringOr(coding.gitRoot, DEFAULT_CODING.gitRoot),
     },
     cache: {
-      projectsTtlMs: intOr(cache.projectsTtlMs, 600_000),
-      iterationsTtlMs: intOr(cache.iterationsTtlMs, 300_000),
-      issuesTtlMs: intOr(cache.issuesTtlMs, 120_000),
-      detailTtlMs: intOr(cache.detailTtlMs, 60_000),
-      relationsTtlMs: intOr(cache.relationsTtlMs, 300_000),
+      projectsTtlMs: intOr(cache.projectsTtlMs, DEFAULT_CACHE.projectsTtlMs),
+      iterationsTtlMs: intOr(cache.iterationsTtlMs, DEFAULT_CACHE.iterationsTtlMs),
+      issuesTtlMs: intOr(cache.issuesTtlMs, DEFAULT_CACHE.issuesTtlMs),
+      detailTtlMs: intOr(cache.detailTtlMs, DEFAULT_CACHE.detailTtlMs),
+      relationsTtlMs: intOr(cache.relationsTtlMs, DEFAULT_CACHE.relationsTtlMs),
     },
     workspace: {
       root: stringOr(workspace.root, '.'),
