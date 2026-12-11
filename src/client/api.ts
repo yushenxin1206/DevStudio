@@ -128,6 +128,14 @@ export interface ImageDiagnosis {
   requestedUrl?: string
   upstreamUrl?: string
   contentType?: string
+  /** Error code parsed from a JSON failure body. */
+  upstreamCode?: string
+  /** Error message parsed from the same body. */
+  upstreamMessage?: string
+  /** Whitespace-collapsed prefix of a non-image response body. */
+  upstreamBody?: string
+  /** CODING web-app route: a browser session is required instead of a token. */
+  requiresWebSession?: boolean
 }
 
 export class ApiError extends Error {

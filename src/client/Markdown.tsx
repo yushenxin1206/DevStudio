@@ -306,6 +306,11 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
           host: result.host ?? hostOf(source),
           reason: result.kind,
           status: result.status,
+          contentType: result.contentType,
+          requiresWebSession: result.requiresWebSession,
+          upstreamCode: result.upstreamCode,
+          upstreamMessage: result.upstreamMessage,
+          upstreamBody: result.upstreamBody,
           requestedUrl: source,
           browserUrl: target?.src ?? source,
           upstreamUrl: result.upstreamUrl,
@@ -355,7 +360,9 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
     }
     addAddress('原图地址', source)
     if (target?.proxied) addAddress('浏览器请求', browserUrl)
-    addAddress('上游地址', diagnosis?.upstreamUrl)
+    // A web-session-only image cannot be fetched by the proxy, so the absolute
+    // address is labelled for the user to open in the logged-in browser.
+    addAddress(diagnosis?.requiresWebSession ? '可在浏览器打开' : '上游地址', diagnosis?.upstreamUrl)
     const responseSummary = diagnosis?.status
       ? `HTTP ${diagnosis.status}${diagnosis.contentType ? ` ${diagnosis.contentType}` : ''}`
       : undefined
@@ -374,6 +381,11 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
         </span>
         <span className="ds-md-image-error-details">
           {responseSummary ? <FailureAddress label="响应" value={responseSummary} /> : null}
+          {diagnosis?.upstreamCode ? <FailureAddress label="错误码" value={diagnosis.upstreamCode} /> : null}
+          {diagnosis?.upstreamMessage ? (
+            <FailureAddress label="错误信息" value={diagnosis.upstreamMessage} />
+          ) : null}
+          {diagnosis?.upstreamBody ? <FailureAddress label="响应体" value={diagnosis.upstreamBody} /> : null}
           {addresses.map((address) => (
             <FailureAddress key={address.label} label={address.label} value={address.value} />
           ))}

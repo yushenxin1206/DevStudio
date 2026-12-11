@@ -12,9 +12,12 @@ import {
   imageRequestHeaders,
   isCodingImageHost,
   isPresignedImageUrl,
+  isProjectFilePreviewUrl,
   isSignedUrlExpired,
+  isWebAppImageRoute,
   normalizeConfig,
   normalizeImageReference,
+  parseUpstreamBody,
   resolveCodingImageTarget,
 } from '../lib/index.js'
 
@@ -190,6 +193,117 @@ test('diagnoseImage distinguishes 200 text, 200 html, 404, and 200 image', async
       assert.equal(result.contentType, item.expectedType)
       assert.equal(result.status, item.status)
       assert.doesNotMatch(result.message, /HTTP|acme\.coding\.net|主机|白名单|状态码/)
+    }
+  } finally {
+    globalThis.fetch = originalFetch
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('upstream JSON bodies expose the CODING error code and message', () => {
+  const envelope = parseUpstreamBody(
+    '{"Response":{"Error":{"Code":"PermissionDenied","Message":"no access to project file"},"RequestId":"abc"}}',
+  )
+  assert.equal(envelope.code, 'PermissionDenied')
+  assert.equal(envelope.message, 'no access to project file')
+  assert.match(envelope.snippet, /PermissionDenied/)
+
+  const lower = parseUpstreamBody('{"error":{"code":"AuthFailure","message":"not logged in"}}')
+  assert.equal(lower.code, 'AuthFailure')
+  assert.equal(lower.message, 'not logged in')
+
+  const flat = parseUpstreamBody('{"Code":403,"Message":"denied"}')
+  assert.equal(flat.code, '403')
+  assert.equal(flat.message, 'denied')
+
+  const plain = parseUpstreamBody('{"hello":"world"}')
+  assert.equal(plain.code, undefined)
+  assert.equal(plain.message, undefined)
+  assert.equal(plain.snippet, '{"hello":"world"}')
+
+  const truncated = parseUpstreamBody('{"Response":{"Error":{"Code":"X","Message":"cut')
+  assert.equal(truncated.code, 'X')
+  assert.equal(truncated.message, 'cut')
+
+  assert.equal(parseUpstreamBody('   '), undefined)
+  assert.equal(parseUpstreamBody('<html>login</html>').snippet, '<html>login</html>')
+})
+
+test('web-app image routes are told apart from the OpenAPI gateway', () => {
+  assert.equal(isWebAppImageRoute('https://acme.coding.net/api/project/1211/files/1/imagePreview'), true)
+  assert.equal(isWebAppImageRoute('https://acme.coding.net/open-api'), false)
+  assert.equal(isProjectFilePreviewUrl('https://acme.coding.net/api/project/1211/files/1/imagePreview'), true)
+  assert.equal(
+    isProjectFilePreviewUrl(
+      'https://acme.coding.net/api/km/v1/spaces/page/1/blocks/2/external/imagePreview?module=collaboration',
+    ),
+    false,
+  )
+})
+
+test('diagnoseImage surfaces the JSON body of a project-file preview request', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-image-'))
+  const config = normalizeConfig({
+    coding: { mode: 'mock', team: 'acme', gateway: 'https://acme.coding.net/open-api' },
+    workspace: { root },
+  })
+  const ctx = {
+    get: (name) =>
+      name === 'credentials'
+        ? {
+            resolve: async () => 'project-file-token',
+            describe: async () => ({ configured: true }),
+          }
+        : undefined,
+  }
+  const service = new CodingService(ctx, config, { info() {}, warn() {}, error() {}, debug() {} })
+  const originalFetch = globalThis.fetch
+  const source = '/api/project/1211/files/6551018/imagePreview'
+  try {
+    const cases = [
+      {
+        body: '{"Response":{"Error":{"Code":"PermissionDenied","Message":"no access to project file"}}}',
+        contentType: 'application/json',
+        expected: {
+          ok: false,
+          kind: 'not-image',
+          webSession: true,
+          code: 'PermissionDenied',
+          message: 'no access to project file',
+        },
+      },
+      {
+        body: '{"traceId":"abc","data":null}',
+        contentType: 'application/json; charset=utf-8',
+        expected: { ok: false, kind: 'not-image', webSession: true },
+      },
+      {
+        body: 'png-bytes',
+        contentType: 'image/png',
+        expected: { ok: true, kind: 'ok', webSession: undefined },
+      },
+    ]
+    for (const item of cases) {
+      globalThis.fetch = async () =>
+        new Response(item.body, { status: 200, headers: { 'content-type': item.contentType } })
+      const result = await service.diagnoseImage(source)
+      assert.equal(result.ok, item.expected.ok)
+      assert.equal(result.kind, item.expected.kind)
+      assert.equal(result.status, 200)
+      assert.equal(result.upstreamUrl, 'https://acme.coding.net/api/project/1211/files/6551018/imagePreview')
+      assert.equal(result.requiresWebSession, item.expected.webSession)
+      if (item.expected.code) {
+        assert.equal(result.upstreamCode, item.expected.code)
+        assert.equal(result.upstreamMessage, item.expected.message)
+        assert.match(result.message, /项目文件/)
+        assert.match(result.message, /网页登录/)
+      } else if (item.expected.ok) {
+        assert.equal(result.upstreamCode, undefined)
+        assert.equal(result.upstreamBody, undefined)
+      } else {
+        assert.match(result.upstreamBody, /traceId/)
+        assert.equal(result.upstreamCode, undefined)
+      }
     }
   } finally {
     globalThis.fetch = originalFetch

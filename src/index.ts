@@ -212,6 +212,9 @@ export {
   classifyImageResponse,
   isAllowedCodingImageHost,
   codingBaseUrl,
+  parseUpstreamBody,
+  isWebAppImageRoute,
+  isProjectFilePreviewUrl,
 } from './coding/images.js'
 export { getBinding, getBindingBySession, putBinding } from './runs/bindings.js'
 export { FileKV } from './kv.js'

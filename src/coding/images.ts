@@ -36,6 +36,14 @@ export interface ImageDiagnosis {
   upstreamUrl?: string
   /** Upstream response content-type, when a response was received. */
   contentType?: string
+  /** Error code from a JSON failure body (`{"Response":{"Error":{"Code":..}}}`). */
+  upstreamCode?: string
+  /** Error message from the same JSON failure body. */
+  upstreamMessage?: string
+  /** Whitespace-collapsed prefix of a non-image upstream body. */
+  upstreamBody?: string
+  /** The URL is a CODING web-app route, which needs a browser session, not a token. */
+  requiresWebSession?: boolean
 }
 
 /**
@@ -139,6 +147,137 @@ export function classifyImageResponse(
     }
   }
   return { ok: false, ...classifyImageFailure(status, signed) }
+}
+
+export interface UpstreamBodyInfo {
+  /** CODING error code from a JSON failure body, when present. */
+  code?: string
+  /** CODING error message from the same body, when present. */
+  message?: string
+  /** Whitespace-collapsed prefix of the raw body; safe to show in the UI. */
+  snippet: string
+}
+
+const SNIPPET_LIMIT = 240
+const MESSAGE_LIMIT = 300
+
+/**
+ * CODING web routes answer failures with a 200 and a JSON envelope such as
+ * `{"Response":{"Error":{"Code":..,"Message":..}}}`. The HTTP status alone says
+ * nothing, so the body is the only evidence of why an image cannot be read.
+ */
+export function parseUpstreamBody(text: string): UpstreamBodyInfo | undefined {
+  const raw = text.trim()
+  if (!raw) return undefined
+  const info: UpstreamBodyInfo = { snippet: collapseWhitespace(raw).slice(0, SNIPPET_LIMIT) }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    // A truncated or non-JSON body: keep whatever the regexes can still find.
+    parsed = undefined
+  }
+
+  if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const record = parsed as Record<string, unknown>
+    const response = asRecord(record.Response) ?? asRecord(record.response)
+    const error = asRecord(response?.Error) ?? asRecord(response?.error)
+    const topError = error ?? asRecord(record.Error) ?? asRecord(record.error)
+    const code = firstText(topError?.Code, topError?.code, record.Code, record.code)
+    const message = firstText(
+      topError?.Message,
+      topError?.message,
+      response?.Message,
+      response?.message,
+      record.Message,
+      record.message,
+      record.errorMessage,
+      typeof record.error === 'string' ? record.error : undefined,
+    )
+    if (code) info.code = code.slice(0, 80)
+    if (message) info.message = message.slice(0, MESSAGE_LIMIT)
+    return info
+  }
+
+  const code = /"Code"\s*:\s*"?([^",}\s]+)/i.exec(raw)?.[1]
+  const message = /"Message"\s*:\s*"((?:[^"\\]|\\.)*)(?:"|$)/i.exec(raw)?.[1]
+  if (code) info.code = code.slice(0, 80)
+  if (message) info.message = unescapeJsonString(message).slice(0, MESSAGE_LIMIT)
+  return info
+}
+
+/** Read at most `limit` bytes of a response body, then cancel the stream. */
+export async function readResponsePrefix(response: Response, limit = 2048): Promise<string> {
+  const body = response.body
+  if (!body) return (await response.text().catch(() => '')).slice(0, limit)
+
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    while (size < limit) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value?.length) continue
+      chunks.push(value)
+      size += value.length
+    }
+  } catch {
+    // Keep the bytes that did arrive; a reset body is still evidence.
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+
+  const merged = new Uint8Array(Math.min(size, limit))
+  let offset = 0
+  for (const chunk of chunks) {
+    if (offset >= merged.length) break
+    const slice = chunk.subarray(0, merged.length - offset)
+    merged.set(slice, offset)
+    offset += slice.length
+  }
+  return new TextDecoder().decode(merged)
+}
+
+/** OpenAPI actions live under `/open-api`; `/api/...` is the CODING web app. */
+export function isWebAppImageRoute(url: string): boolean {
+  try {
+    return new URL(url).pathname.startsWith('/api/')
+  } catch {
+    return false
+  }
+}
+
+/** `/api/project/{id}/files/{fileId}/imagePreview` is a project-file preview. */
+export function isProjectFilePreviewUrl(url: string): boolean {
+  try {
+    return /^\/api\/project\/[^/]+\/files\/[^/]+\/imagePreview$/.test(new URL(url).pathname)
+  } catch {
+    return false
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function firstText(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  }
+  return undefined
+}
+
+function collapseWhitespace(value: string): string {
+  return value.replace(/\s+/g, ' ')
+}
+
+function unescapeJsonString(value: string): string {
+  return value.replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\')
 }
 
 export function isAllowedCodingImageHost(hostname: string, config: Config): boolean {

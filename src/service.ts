@@ -11,9 +11,14 @@ import {
   classifyImageResponse,
   imageRequestHeaders,
   isAllowedCodingImageHost,
+  isProjectFilePreviewUrl,
+  isWebAppImageRoute,
+  parseUpstreamBody,
+  readResponsePrefix,
   resolveCodingImageTarget,
   type CodingImageTarget,
   type ImageDiagnosis,
+  type UpstreamBodyInfo,
 } from './coding/images.js'
 import { isSignedUrlExpired } from './coding/image-url.js'
 import {
@@ -441,16 +446,30 @@ export class CodingService {
       const status = response.response.status
       const rawContentType = response.response.headers.get('content-type')
       const contentType = rawContentType?.split(';')[0]?.trim().toLowerCase() || undefined
-      await response.response.body?.cancel().catch(() => undefined)
+      // A 200 without an image body is the interesting case: the body carries
+      // the CODING error code/message that explains why the image is missing.
+      const body =
+        contentType?.startsWith('image/') === true
+          ? undefined
+          : parseUpstreamBody(await readResponsePrefix(response.response))
+      if (body === undefined) {
+        await response.response.body?.cancel().catch(() => undefined)
+      }
       const classified = classifyImageResponse(status, rawContentType, !target.requiresAuth)
+      const requiresWebSession = !classified.ok && isWebAppImageRoute(target.url)
       return {
         ...classified,
+        message: diagnoseMessage(classified.message, body, target.url, requiresWebSession),
         status,
         host,
         requestedUrl: source,
         upstreamUrl: target.url,
         ...(contentType ? { contentType } : {}),
         ...(classified.kind === 'expired' ? { expired: true } : {}),
+        ...(body?.code ? { upstreamCode: body.code } : {}),
+        ...(body?.message ? { upstreamMessage: body.message } : {}),
+        ...(body?.snippet ? { upstreamBody: body.snippet } : {}),
+        ...(requiresWebSession ? { requiresWebSession: true } : {}),
       }
     } catch (error) {
       if (error instanceof CodingError) {
@@ -526,8 +545,12 @@ export class CodingService {
       }
       const contentType = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
       if (!contentType.startsWith('image/')) {
-        await response.body?.cancel().catch(() => undefined)
-        throw new CodingError('UPSTREAM_ERROR', '上游返回的不是图片')
+        const body = parseUpstreamBody(await readResponsePrefix(response))
+        const detail = [body?.code, body?.message].filter(Boolean).join('：')
+        throw new CodingError(
+          'UPSTREAM_ERROR',
+          detail ? `上游返回的不是图片（${detail}）` : '上游返回的不是图片',
+        )
       }
       const length = Number(response.headers.get('content-length') ?? 0)
       if (Number.isFinite(length) && length > MAX_IMAGE_BYTES) {
@@ -691,6 +714,27 @@ export class CodingService {
 /** Cache owner subscribes to raw write events; the call path never invalidates directly. */
 export function registerWriteCacheInvalidation(ctx: Context, service: CodingService): void {
   ctx.on?.('devstudio/openapi-write', (event: OpenApiWriteEvent) => service.invalidateWriteCache(event))
+}
+
+const MESSAGE_DETAIL_LIMIT = 200
+
+/**
+ * One sentence for the failure placeholder. The upstream code/message stay in
+ * their own fields so the UI can show them verbatim.
+ */
+function diagnoseMessage(
+  base: string,
+  body: UpstreamBodyInfo | undefined,
+  url: string,
+  requiresWebSession: boolean,
+): string {
+  if (requiresWebSession) {
+    return isProjectFilePreviewUrl(url)
+      ? '这是 CODING 项目文件的预览图，访问令牌读不到，需要网页登录态；请在浏览器打开原图地址'
+      : '这张图来自 CODING 网页接口，访问令牌读不到，需要网页登录态；请在浏览器打开原图地址'
+  }
+  const detail = [body?.code, body?.message].filter(Boolean).join('：')
+  return detail ? `上游返回错误：${detail.slice(0, MESSAGE_DETAIL_LIMIT)}` : base
 }
 
 function writeEvent(
