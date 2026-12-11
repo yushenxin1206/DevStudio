@@ -111,7 +111,7 @@ const FIELDS: FieldDef[] = [
     label: '代码存放目录',
     kind: 'text',
     placeholder: '留空自动选择',
-    hint: '从 CODING 拉取的代码默认存放在这里。留空自动选择：有会话工作区就放工作区的 .devstudio/git，没有就放用户目录下的 .dsh/devstudio/git（Windows 如 C:\\Users\\<用户名>\\.dsh\\devstudio\\git，macOS/Linux 如 ~/.dsh/devstudio/git）。填相对路径按用户目录算，填绝对路径就用这个路径。注意：填写后只认这个目录，之前落在工作区的代码不会再被找到。',
+    hint: '从 CODING 拉取的代码默认存放在这里。留空自动选择：有会话工作区就放工作区的 .devstudio/git，没有就放用户目录下的 .dsh/devstudio/git（Windows 如 C:\\Users\\<用户名>\\.dsh\\devstudio\\git，macOS/Linux 如 ~/.dsh/devstudio/git）。',
   },
   {
     path: ['coding', 'pageSize'],
@@ -1335,8 +1335,16 @@ function validateDraft(draft: JsonRecord): Record<string, string> {
       if (typeof value !== 'string') errors[key] = '请输入团队名称。'
       continue
     }
-    // Empty gitRoot is meaningful: auto-pick the session workspace or DSH home.
-    if (key === 'coding.gitRoot') continue
+    // Empty gitRoot is meaningful: auto-pick the session workspace or the
+    // user-directory default. Anything filled in must be absolute — relative
+    // values are rejected instead of being resolved against another base.
+    if (key === 'coding.gitRoot') {
+      const text = typeof value === 'string' ? value.trim() : ''
+      if (text && !isAbsolutePath(text)) {
+        errors[key] = '请填绝对路径：Windows 带盘符（如 C:\\repos），macOS/Linux 以 / 开头（如 /Users/me/repos）。'
+      }
+      continue
+    }
     if (typeof value !== 'string' || value.trim() === '') {
       errors[key] = '不能为空。'
       continue
@@ -1363,6 +1371,11 @@ function validateDraft(draft: JsonRecord): Record<string, string> {
     errors['coding.tokenRef'] = '真实模式需要凭据引用。'
   }
   return errors
+}
+
+/** Windows drive/UNC path or a POSIX root; relative values are not accepted. */
+function isAbsolutePath(value: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\') || value.startsWith('/')
 }
 
 function normalizeFieldValue(field: FieldDef, value: unknown): unknown {

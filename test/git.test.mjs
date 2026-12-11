@@ -209,7 +209,7 @@ test('git output redaction removes tokens and URL userinfo', () => {
   assert.match(redacted, /https:\/\/\*\*\*@example\.test/)
 })
 
-test('clone roots prefer the session workspace, then DSH home, unless gitRoot is set', () => {
+test('clone roots prefer the session workspace, then the user directory, unless gitRoot is set', () => {
   const home = join(tmpdir(), 'devstudio-dsh-home')
   const workspace = join(tmpdir(), 'devstudio-workspace')
   const absolute = join(tmpdir(), 'abs-clones')
@@ -222,14 +222,15 @@ test('clone roots prefer the session workspace, then DSH home, unless gitRoot is
     { kind: 'workspace', path: join(workspace, '.devstudio', 'git') },
     { kind: 'default', path: join(home, 'devstudio', 'git') },
   ])
-  // An explicit gitRoot beats every workspace, relative ones hang off DSH home.
-  assert.deepEqual(
-    resolveGitRoots(normalizeConfig({ coding: { gitRoot: 'repos' } }), { home, workspaceRoot: workspace }),
-    [{ kind: 'configured', path: join(home, 'repos') }],
-  )
+  // An explicit absolute gitRoot beats every workspace.
   assert.deepEqual(
     resolveGitRoots(normalizeConfig({ coding: { gitRoot: absolute } }), { home, workspaceRoot: workspace }),
     [{ kind: 'configured', path: absolute }],
+  )
+  // Relative values are rejected instead of being resolved against a base.
+  assert.throws(
+    () => resolveGitRoots(normalizeConfig({ coding: { gitRoot: 'repos' } }), { home, workspaceRoot: workspace }),
+    /必须是绝对路径/,
   )
   // Other project workspaces are appended for lookup only.
   assert.deepEqual(

@@ -37,7 +37,7 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
       'pull：获取并快进合并远端更新；',
       'ls-remote：查看远端引用，不克隆；',
       'repo：clone 和 ls-remote 填完整 http(s) 仓库地址，fetch/pull 填本地仓库名。',
-      'clone 落点优先级：显式配置的 gitRoot > 当前会话的工作区（<工作区>/.devstudio/git）> 用户目录下的 .dsh/devstudio/git。',
+      'clone 落点优先级：显式配置的 gitRoot（只接受绝对路径）> 当前会话的工作区（<工作区>/.devstudio/git）> 用户目录下的 .dsh/devstudio/git。',
       'fetch/pull 会按仓库名在候选根目录中查找已 clone 的仓库。',
       '返回字段：url 是原始仓库地址（clone/ls-remote），repo 是本地仓库名，directory 是仓库绝对目录，gitRoot 是所在根目录，rootKind 是落点类型（configured/workspace/default）；后续 fetch/pull 用 repo。',
     ].join(''),
@@ -114,21 +114,21 @@ export interface GitRootOptions {
 
 /**
  * Ordered roots for one call. An explicit `gitRoot` is the only root, so the
- * configured location never silently loses to a workspace. Otherwise the
- * session workspace is the clone target, the shared DSH root is the next
- * candidate, and other known workspaces follow for fetch/pull lookups.
+ * configured location never silently loses to a workspace; it must be absolute
+ * and is never resolved against another base. Otherwise the session workspace is
+ * the clone target, the shared DSH root is the next candidate, and other known
+ * workspaces follow for fetch/pull lookups.
  */
 export function resolveGitRoots(config: Config, options: GitRootOptions = {}): GitRootChoice[] {
   const configured = config.coding.gitRoot.trim()
   if (configured) {
-    return [
-      {
-        kind: 'configured',
-        path: isAbsolute(configured)
-          ? resolve(configured)
-          : resolve(resolveDshHome(options.home), configured),
-      },
-    ]
+    if (!isAbsolute(configured)) {
+      throw new CodingError(
+        'INVALID_ARGUMENT',
+        `代码存放目录必须是绝对路径（Windows 以盘符开头，如 C:\\Users\\<用户名>\\repos；macOS/Linux 以 / 开头），当前值：${configured}`,
+      )
+    }
+    return [{ kind: 'configured', path: resolve(configured) }]
   }
   const roots: GitRootChoice[] = []
   if (options.workspaceRoot) {

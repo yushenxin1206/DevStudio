@@ -61,8 +61,7 @@ DevStudio 卡片。
      拉取的代码默认存放目录（留空自动：有会话工作区就放工作区的
      `.devstudio/git`，没有就放用户目录下的 `.dsh/devstudio/git`，如 Windows 的
      `C:\Users\<用户名>\.dsh\devstudio\git`、macOS/Linux 的
-     `~/.dsh/devstudio/git`；填相对路径按用户目录算，填绝对路径就用该路径；
-     填写后只认这个目录）
+     `~/.dsh/devstudio/git`；填写时只接受绝对路径，填相对路径会直接报错）
    - **令牌用户名**：与访问令牌配套使用；真实模式必填，Mock 模式可留空
    - **访问令牌**：粘贴 CODING 访问令牌
    - **Action 白名单 / 返回字符上限**：一般保持默认；白名单默认包含 12 个 Action

@@ -262,6 +262,23 @@ test('coding_git uses an explicit gitRoot before any workspace', async (t) => {
   assert.equal(result.directory, join(pinned, 'repo'))
 })
 
+test('coding_git rejects a relative gitRoot instead of resolving it', async () => {
+  const tools = makeHarness({
+    storedCredential: LANDING_CREDENTIAL,
+    host: '127.0.0.1:1',
+    gitRoot: 'repos',
+  })
+  const tool = tools.get('coding_git')
+  assert.ok(tool, 'coding_git registered')
+  await assert.rejects(
+    tool.execute(
+      { action: 'clone', repo: 'http://127.0.0.1:1/repo.git' },
+      { agent: { id: 'git-relative-test' } },
+    ),
+    /必须是绝对路径/,
+  )
+})
+
 test('coding_git clones with a token + username credential', async (t) => {
   let repos
   try {
