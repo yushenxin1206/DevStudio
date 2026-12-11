@@ -1,4 +1,4 @@
-import type { IterationSummary } from '../domain.js'
+import type { IssueSummary, IterationSummary } from '../domain.js'
 
 export const TYPE_LABELS: Record<string, string> = {
   REQUIREMENT: '需求',
@@ -86,4 +86,109 @@ export function formatIterationLabel(iterations: IterationSummary[], code?: stri
   if (!duplicated) return name
   const suffix = target.code.length > 8 ? target.code.slice(-6) : target.code
   return `${name} · ${suffix}`
+}
+
+export interface AssigneeOption {
+  value: string
+  label: string
+}
+
+/** Label used when the payload carries an id but no name for that assignee. */
+export const UNNAMED_ASSIGNEE_PREFIX = '用户 #'
+
+interface AssigneeEntry {
+  name?: string
+  /** `UpdatedAt` of the issue the name was read from; the newest one wins. */
+  updatedAt: number
+}
+
+/**
+ * Build the `负责人` dropdown options from issue data.
+ *
+ * - One option per user id, even when several issues (or a multi-assignee
+ *   issue) repeat it.
+ * - Each id is labelled with its own name, never with another member's name.
+ * - When the same id is seen with different names, the name from the most
+ *   recently updated issue wins, so the label does not flip between loads.
+ * - Two accounts sharing a name keep two options; the id is appended so the
+ *   rows stay distinguishable.
+ *
+ * `previous` is the option list cached for the same project+iteration; callers
+ * must pass an empty array when the scope changed so nothing leaks across.
+ */
+export function assigneeOptionsFrom(
+  issues: IssueSummary[],
+  previous: AssigneeOption[] = [],
+): AssigneeOption[] {
+  const directory = new Map<string, AssigneeEntry>()
+  for (const option of previous) {
+    if (!isUserId(option.value)) continue
+    const label = stripDisambiguation(option.label, option.value)
+    const named = label !== '' && !label.startsWith(UNNAMED_ASSIGNEE_PREFIX)
+    directory.set(option.value, { ...(named ? { name: label } : {}), updatedAt: 0 })
+  }
+  for (const issue of issues) {
+    const ids = issue.assigneeIds ?? (issue.assigneeId ? [issue.assigneeId] : [])
+    if (ids.length === 0) continue
+    const names = new Map<string, string>()
+    for (const member of issue.assignees ?? []) {
+      if (member.name) names.set(member.id, member.name)
+    }
+    for (const id of ids) {
+      if (!isUserId(id)) continue
+      rememberAssignee(directory, id, names.get(id), issue.updatedAt ?? 0)
+    }
+  }
+  return renderAssigneeOptions(directory)
+}
+
+function rememberAssignee(
+  directory: Map<string, AssigneeEntry>,
+  id: string,
+  name: string | undefined,
+  updatedAt: number,
+): void {
+  const current = directory.get(id)
+  if (!current) {
+    directory.set(id, name ? { name, updatedAt } : { updatedAt })
+    return
+  }
+  if (name !== undefined) {
+    // A real name always beats the fallback; newer data beats older data.
+    if (current.name === undefined || updatedAt > current.updatedAt) {
+      directory.set(id, { name, updatedAt })
+    }
+    return
+  }
+  if (current.name === undefined && updatedAt > current.updatedAt) {
+    directory.set(id, { updatedAt })
+  }
+}
+
+function renderAssigneeOptions(directory: Map<string, AssigneeEntry>): AssigneeOption[] {
+  const labels = [...directory].map(([id, entry]) => ({
+    id,
+    label: entry.name ?? `${UNNAMED_ASSIGNEE_PREFIX}${id}`,
+  }))
+  const counts = new Map<string, number>()
+  for (const item of labels) counts.set(item.label, (counts.get(item.label) ?? 0) + 1)
+  return labels
+    .sort((left, right) => left.label.localeCompare(right.label, 'zh-Hans-CN') || compareIds(left.id, right.id))
+    .map(({ id, label }) => ({
+      value: id,
+      label: (counts.get(label) ?? 0) > 1 ? `${label} · #${id}` : label,
+    }))
+}
+
+function stripDisambiguation(label: string, id: string): string {
+  const suffix = ` · #${id}`
+  return label.endsWith(suffix) ? label.slice(0, -suffix.length) : label
+}
+
+function isUserId(value: string): boolean {
+  return /^[1-9]\d*$/.test(value)
+}
+
+function compareIds(left: string, right: string): number {
+  return left.length - right.length || left.localeCompare(right)
 }

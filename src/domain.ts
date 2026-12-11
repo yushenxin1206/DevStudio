@@ -16,6 +16,12 @@ export interface IterationSummary {
   endDate?: string
 }
 
+/** One assignee with its own display name (multi-assignee issues). */
+export interface IssueAssignee {
+  id: string
+  name?: string
+}
+
 export interface IssueSummary {
   code: number
   type: Exclude<IssueType, 'ALL'>
@@ -28,6 +34,8 @@ export interface IssueSummary {
   assigneeId?: string
   /** All assignee user ids (multi-assignee issues); `assigneeId` is the first. */
   assigneeIds?: string[]
+  /** Per-assignee identity; names here belong to the matching id, not to `assigneeName`. */
+  assignees?: IssueAssignee[]
   assigneeName?: string
   iterationCode?: string
   updatedAt?: number

@@ -1,4 +1,5 @@
 import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary } from '../domain.js'
+import { assigneeOptionsFrom } from './presentation.js'
 import { ApiError, api } from './api.js'
 
 export type Scope = 'projects' | 'iterations' | 'issues' | 'detail' | 'relations' | 'open' | 'health'
@@ -96,6 +97,12 @@ const ITERATION_FILTER_KEY = 'devstudio.iteration-filter.v1'
 const ISSUE_FILTER_KEY = 'devstudio.issue-filter.v1'
 const TRAIL_KEY = 'devstudio.trail.v1'
 
+/**
+ * Project+iteration whose option labels are currently cached. Declared before
+ * `state` because `restoreFilters()` runs while the initial state is built.
+ */
+let optionScope = ''
+
 const initial: ViewState = {
   layout: { collapsed: { scope: false, issues: false } },
   filters: { ...EMPTY_FILTERS },
@@ -133,8 +140,6 @@ let detailSeq = 0
 let relationsSeq = 0
 let filterTimer: ReturnType<typeof setTimeout> | undefined
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
-/** Project+iteration whose option labels are currently cached. */
-let optionScope = ''
 /** False until the first panel mount of this page load; distinguishes refresh from remount. */
 let sessionStarted = false
 
@@ -314,12 +319,12 @@ export async function loadIssues(
           : undefined,
       ),
     )
-    const assignees = assigneeOptionsFrom(result.data)
     // Options belong to one project+iteration scope. Reusing them across scopes
     // would keep stale user ids that CODING silently ignores.
-    const scope = `${project}::${iteration ?? ''}`
+    const scope = scopeKey(project, iteration)
     const sameScope = scope === optionScope
     optionScope = scope
+    const assignees = assigneeOptionsFrom(result.data, sameScope ? state.assigneeOptions : [])
     const trailActive = state.trail.length > 0
     const currentCode = state.issueCode
     const issueCode = trailActive
@@ -333,7 +338,7 @@ export async function loadIssues(
       issues: result.data,
       issueCode,
       statusOptions: mergeOptions(sameScope ? state.statusOptions : [], statuses),
-      assigneeOptions: mergeOptions(sameScope ? state.assigneeOptions : [], assignees),
+      assigneeOptions: assignees,
       ...(!trailActive && (issueCode === undefined || selectionChanged)
         ? { detail: undefined, comments: [], relations: [] }
         : {}),
@@ -427,6 +432,8 @@ export async function selectProject(project: string): Promise<void> {
   invalidateIssueLoad()
   detailSeq += 1
   const resetPath = state.trail.length > 1
+  // A new project invalidates the cached option labels entirely.
+  optionScope = ''
   set({
     project,
     iterations: [],
@@ -455,6 +462,8 @@ export async function selectIteration(iteration: string | undefined): Promise<vo
   invalidateIssueLoad()
   detailSeq += 1
   const resetPath = state.trail.length > 1
+  // Options are scope-bound; drop them before the next list arrives.
+  optionScope = ''
   set({
     iteration,
     issues: [],
@@ -464,6 +473,8 @@ export async function selectIteration(iteration: string | undefined): Promise<vo
     relations: [],
     trail: [],
     trailIndex: 0,
+    statusOptions: [],
+    assigneeOptions: [],
   })
   persistSelection()
   persistTrail()
@@ -585,11 +596,27 @@ export function updateIssueFilter<K extends keyof IssueFilters>(
 
 /** One canonical assignee filter value: user ids, or the exclusive UNSPECIFIC. */
 function sanitizeAssignees(value: unknown): string[] {
-  const values = Array.isArray(value) ? value.map((item) => String(item)) : []
-  const unique = [...new Set(values)]
-  const ids = unique.filter((item) => /^[1-9]\d*$/.test(item))
+  const unique = new Set<string>()
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const text = String(item).trim()
+      if (text === 'UNSPECIFIC') {
+        unique.add(text)
+        continue
+      }
+      const id = canonicalUserId(text)
+      if (id) unique.add(id)
+    }
+  }
+  const ids = [...unique].filter((item) => item !== 'UNSPECIFIC')
   if (ids.length > 0) return ids
-  return unique.includes('UNSPECIFIC') ? ['UNSPECIFIC'] : []
+  return unique.has('UNSPECIFIC') ? ['UNSPECIFIC'] : []
+}
+
+/** `12`, `" 12"` and `"0012"` all address the same user. */
+function canonicalUserId(value: string): string | undefined {
+  const text = value.trim().replace(/^0+(?=\d)/, '')
+  return /^[1-9]\d*$/.test(text) ? text : undefined
 }
 
 export function clearIssueFilters(): void {
@@ -768,17 +795,8 @@ function mergeOptions(previous: FilterOption[], next: FilterOption[]): FilterOpt
   return [...map.values()]
 }
 
-function assigneeOptionsFrom(issues: IssueSummary[]): FilterOption[] {
-  const map = new Map<string, string>()
-  for (const issue of issues) {
-    const ids = issue.assigneeIds ?? (issue.assigneeId ? [issue.assigneeId] : [])
-    for (const id of ids) {
-      // Only concrete user ids are valid `ASSIGNEE` values; skip 0/names.
-      if (!/^[1-9]\d*$/.test(id)) continue
-      map.set(id, issue.assigneeName || `用户 #${id}`)
-    }
-  }
-  return [...map.entries()].map(([value, label]) => ({ value, label }))
+function scopeKey(project: string | undefined, iteration: string | undefined): string {
+  return `${project ?? ''}::${iteration ?? ''}`
 }
 
 function persistTrail(): void {
@@ -891,7 +909,7 @@ function restoreLayout(): Partial<ViewState> {
   }
 }
 
-/** Filters and their option labels survive a browser refresh. */
+/** Filters, their option labels and the scope those labels belong to. */
 function persistFilters(): void {
   try {
     localStorage.setItem(
@@ -900,6 +918,7 @@ function persistFilters(): void {
         filters: state.filters,
         statusOptions: state.statusOptions,
         assigneeOptions: state.assigneeOptions,
+        optionScope,
       }),
     )
   } catch {
@@ -915,20 +934,28 @@ function restoreFilters(): Partial<ViewState> {
       filters?: Partial<IssueFilters>
       statusOptions?: unknown
       assigneeOptions?: unknown
+      optionScope?: unknown
     }
     const filters = parsed.filters ?? {}
+    const selection = restoreSelection()
+    const scope = scopeKey(selection.project, selection.iteration)
+    // Option labels are only valid for the scope they were aggregated in.
+    const scoped = parsed.optionScope === scope
+    if (scoped) optionScope = scope
     return {
       filters: {
         keyword: typeof filters.keyword === 'string' ? filters.keyword : '',
         types: stringArray(filters.types),
         statusIds: stringArray(filters.statusIds),
-        assignees: stringArray(filters.assignees).filter(
-          (value) => value === 'UNSPECIFIC' || /^[1-9]\d*$/.test(value),
-        ),
+        assignees: stringArray(filters.assignees).flatMap((value) => {
+          if (value === 'UNSPECIFIC') return ['UNSPECIFIC']
+          const id = canonicalUserId(value)
+          return id ? [id] : []
+        }),
         priorities: stringArray(filters.priorities),
       },
-      statusOptions: optionsArray(parsed.statusOptions),
-      assigneeOptions: optionsArray(parsed.assigneeOptions),
+      statusOptions: scoped ? optionsArray(parsed.statusOptions) : [],
+      assigneeOptions: scoped ? optionsArray(parsed.assigneeOptions) : [],
     }
   } catch {
     return {}

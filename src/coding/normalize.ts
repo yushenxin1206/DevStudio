@@ -71,8 +71,11 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
   if (code === undefined) return undefined
   const iteration = asRecord(record.Iteration)
   const assignee = asRecord(record.Assignee)
-  const assignees = asArray(record.Assignees)
-  const firstAssignee = asRecord(assignees[0])
+  const assigneeEntries = asArray(record.Assignees).map((item) => {
+    const member = asRecord(item)
+    // `Assignees` is normally a user object list, but tolerate bare ids too.
+    return { id: userId(member.Id) ?? userId(item), name: str(member.Name) }
+  })
   const priorityCode = str(record.Priority)
   // `AssigneeId` is the documented assignee user id; the user object is a
   // fallback for payloads that omit the scalar. All ids feed the filter options
@@ -82,11 +85,22 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
       [
         userId(record.AssigneeId),
         userId(assignee.Id),
-        userId(firstAssignee.Id),
-        ...assignees.map((item) => userId(asRecord(item).Id)),
+        ...assigneeEntries.map((entry) => entry.id),
       ].filter((value): value is string => value !== undefined),
     ),
   ]
+  // Names must be read from the user object that owns the id: `assigneeName`
+  // below only describes the primary assignee and must not label every member.
+  const assigneeNames = new Map<string, string>()
+  const rememberName = (id: string | undefined, name: string | undefined) => {
+    if (id && name && !assigneeNames.has(id)) assigneeNames.set(id, name)
+  }
+  rememberName(userId(assignee.Id), str(assignee.Name))
+  for (const entry of assigneeEntries) rememberName(entry.id, entry.name)
+  const assignees = assigneeIds.map((id) => {
+    const name = assigneeNames.get(id)
+    return name ? { id, name } : { id }
+  })
   return {
     code,
     type: normalizeIssueType(record.Type ?? record.IssueType) as Exclude<IssueType, 'ALL'>,
@@ -96,9 +110,9 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
     statusType: str(record.IssueStatusType),
     priority: priorityLabel(priorityCode),
     priorityCode,
-    ...(assigneeIds.length > 0 ? { assigneeId: assigneeIds[0], assigneeIds } : {}),
+    ...(assigneeIds.length > 0 ? { assigneeId: assigneeIds[0], assigneeIds, assignees } : {}),
     assigneeName:
-      str(assignee.Name) ?? str(firstAssignee.Name) ?? str(record.AssigneeName),
+      str(assignee.Name) ?? str(assigneeEntries[0]?.name) ?? str(record.AssigneeName),
     iterationCode: codeText(iteration.Code) ?? codeText(record.IterationCode),
     updatedAt: num(record.UpdatedAt),
   }
@@ -276,10 +290,17 @@ function codeText(value: unknown): string | undefined {
  * Assignee identity used by the `ASSIGNEE` condition. The contract wants a
  * user id; `AssigneeId` is only a fallback because some payloads omit it or
  * send 0 while the user object still carries the real id.
+ *
+ * Both number and string ids are canonicalised to one decimal string so the
+ * same user can never be counted twice (e.g. `12`, `"12"` and `"0012"`).
  */
 function userId(value: unknown): string | undefined {
-  const text = codeText(value)
-  return text && text !== '0' ? text : undefined
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : undefined
+  }
+  if (typeof value !== 'string') return undefined
+  const text = value.trim().replace(/^0+(?=\d)/, '')
+  return /^[1-9]\d*$/.test(text) ? text : undefined
 }
 
 function bool(value: unknown): boolean {

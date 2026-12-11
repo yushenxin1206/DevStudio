@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
+  assigneeOptionsFrom,
   formatIterationLabel,
   normalizeComments,
   normalizeCurrentUser,
@@ -75,6 +76,130 @@ test('normalizeIssues prefers AssigneeId and collects every assignee user id', (
   assert.equal(issues[2].assigneeIds, undefined)
   assert.equal(issues[3].assigneeId, '15')
   assert.deepEqual(issues[3].assigneeIds, ['15', '9', '31'])
+})
+
+test('normalizeIssues keeps each assignee name bound to its own id', () => {
+  const [issue] = normalizeIssues({
+    Response: {
+      IssueList: [
+        {
+          Code: 1,
+          Name: 'a',
+          AssigneeId: 9,
+          Assignee: { Id: 9, Name: '张三' },
+          Assignees: [{ Id: 9, Name: '张三' }, { Id: 31, Name: '李四' }, 41],
+        },
+      ],
+    },
+  })
+  assert.deepEqual(issue.assigneeIds, ['9', '31', '41'])
+  assert.deepEqual(issue.assignees, [
+    { id: '9', name: '张三' },
+    { id: '31', name: '李四' },
+    { id: '41' },
+  ])
+  assert.equal(issue.assigneeName, '张三')
+})
+
+test('normalizeIssues canonicalises user ids and drops unassigned sentinels', () => {
+  const issues = normalizeIssues({
+    Response: {
+      IssueList: [
+        { Code: 1, AssigneeId: ' 00012 ' },
+        { Code: 2, AssigneeId: '12' },
+        { Code: 3, AssigneeId: 0, Assignee: { Id: null, Name: '' }, Assignees: [{ Id: 0 }, { Id: '' }] },
+      ],
+    },
+  })
+  assert.deepEqual(issues[0].assigneeIds, ['12'])
+  assert.deepEqual(issues[1].assigneeIds, ['12'])
+  assert.equal(issues[2].assigneeId, undefined)
+})
+
+test('assignee options label each member with its own name exactly once', () => {
+  const options = assigneeOptionsFrom([
+    {
+      code: 1,
+      type: 'REQUIREMENT',
+      title: 'a',
+      assigneeIds: ['9', '31', '41', '9'],
+      assignees: [{ id: '9', name: '张三' }, { id: '31', name: '李四' }, { id: '41' }],
+      updatedAt: 200,
+    },
+  ])
+  const labels = new Map(options.map((option) => [option.value, option.label]))
+  assert.equal(options.length, 3)
+  assert.equal(labels.get('9'), '张三')
+  assert.equal(labels.get('31'), '李四')
+  assert.equal(labels.get('41'), '用户 #41')
+})
+
+test('assignee options keep the newest name for one id, whatever the issue order', () => {
+  const older = {
+    code: 1,
+    type: 'REQUIREMENT',
+    title: 'a',
+    assigneeIds: ['7'],
+    assignees: [{ id: '7', name: '张三' }],
+    updatedAt: 100,
+  }
+  const newer = {
+    code: 2,
+    type: 'REQUIREMENT',
+    title: 'b',
+    assigneeIds: ['7'],
+    assignees: [{ id: '7', name: '张三丰' }],
+    updatedAt: 200,
+  }
+  assert.deepEqual(assigneeOptionsFrom([older, newer]), [{ value: '7', label: '张三丰' }])
+  assert.deepEqual(assigneeOptionsFrom([newer, older]), [{ value: '7', label: '张三丰' }])
+  // A cached unnamed option never overwrites a real name from newer data.
+  assert.deepEqual(assigneeOptionsFrom([older], [{ value: '7', label: '用户 #7' }]), [
+    { value: '7', label: '张三' },
+  ])
+})
+
+test('assignee options keep same-name accounts as two distinguishable entries', () => {
+  const options = assigneeOptionsFrom([
+    {
+      code: 1,
+      type: 'REQUIREMENT',
+      title: 'a',
+      assigneeIds: ['9'],
+      assignees: [{ id: '9', name: '张三' }],
+      updatedAt: 1,
+    },
+    {
+      code: 2,
+      type: 'REQUIREMENT',
+      title: 'b',
+      assigneeIds: ['31'],
+      assignees: [{ id: '31', name: '张三' }],
+      updatedAt: 1,
+    },
+  ])
+  const labels = new Map(options.map((option) => [option.value, option.label]))
+  assert.equal(options.length, 2)
+  assert.equal(labels.get('9'), '张三 · #9')
+  assert.equal(labels.get('31'), '张三 · #31')
+})
+
+test('assignee options only reuse cached values inside the same scope', () => {
+  const cached = [{ value: '9', label: '张三 · #9' }]
+  const issue = {
+    code: 1,
+    type: 'REQUIREMENT',
+    title: 'a',
+    assigneeIds: ['9', '31'],
+    assignees: [{ id: '9', name: '张三' }, { id: '31', name: '张三' }],
+    updatedAt: 5,
+  }
+  const sameScope = assigneeOptionsFrom([issue], cached)
+  assert.equal(sameScope.length, 2)
+  // A scope switch passes an empty cache: no id from the old scope survives.
+  const reset = assigneeOptionsFrom([issue], [])
+  assert.equal(reset.every((option) => option.value === '9' || option.value === '31'), true)
+  assert.equal(reset.length, 2)
 })
 
 test('normalizeIssueDetail extracts description, assignee and attachment metadata', () => {
