@@ -15,9 +15,11 @@ await build({
   target: 'node22',
   sourcemap: true,
   logLevel: 'info',
-  // `yaml` is a runtime dependency; bundle-free so its CommonJS require calls
-  // resolve through Node instead of esbuild's ESM shim.
-  external: ['yaml'],
+  // Bundle `yaml` (a CommonJS package) and give its internal `require` calls a
+  // real Node resolver, so the tarball has no runtime npm dependencies.
+  banner: {
+    js: "import { createRequire as __devstudioCreateRequire } from 'node:module';\nconst require = __devstudioCreateRequire(import.meta.url);",
+  },
 })
 
 const PLATFORM_MODULES = [

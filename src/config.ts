@@ -55,7 +55,7 @@ export interface Config {
  * settings form; ordinary fields stay editable only through the profile patch.
  */
 export const Config = z.object({
-  version: z.string().default('0.1.1'),
+  version: z.string().default('0.1.2'),
   coding: z.object({
     mode: z.union(['mock', 'real'] as const).default('mock').volatile(),
     gateway: z.string().min(1).default('https://{team}.coding.net/open-api').volatile(),
@@ -92,7 +92,7 @@ export function normalizeConfig(raw: unknown): Config {
   const skills = (input.skills ?? {}) as Record<string, any>
 
   return {
-    version: stringOr(input.version, '0.1.1'),
+    version: stringOr(input.version, '0.1.2'),
     coding: {
       mode: readValue(coding.mode) === 'real' ? 'real' : 'mock',
       gateway: stringOr(coding.gateway, 'https://{team}.coding.net/open-api'),
