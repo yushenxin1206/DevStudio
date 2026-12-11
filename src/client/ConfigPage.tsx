@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { ChangeEvent } from 'react'
 import { isValidActionName } from '../actions.js'
 import { DEFAULT_CONFIG, DEFAULT_GATEWAY, DEFAULT_GIT_HOST, defaultFieldValue } from '../defaults.js'
+import { formatSettingsFailure, type SettingsRemoteFailure } from '../settings-write.js'
 import {
   ApiError,
   api,
@@ -18,13 +19,13 @@ import { configCss } from './styles.js'
 
 type JsonRecord = Record<string, unknown>
 
-interface PathOp {
+export interface PathOp {
   op: 'set' | 'unset'
   path: string[]
   value?: unknown
 }
 
-interface ConfigFormSnapshot {
+export interface ConfigFormSnapshot {
   status: 'loading' | 'ready' | 'unavailable'
   value?: JsonRecord
   base?: unknown
@@ -33,10 +34,20 @@ interface ConfigFormSnapshot {
   writable: boolean
 }
 
-interface ConfigFormLike {
+export type SettingsWriteResult =
+  | { ok: true }
+  | { ok: false; error: SettingsRemoteFailure }
+
+export interface ConfigFormLike {
   getSnapshot(): ConfigFormSnapshot
   subscribe(listener: () => void): () => void
   mutate(ops: PathOp[], expectedRevision?: number): Promise<boolean>
+  /**
+   * Host Remote write that keeps the refusal reason. The Host's shared
+   * `ConfigFormController` answers only `true`/`false`, which is why the page
+   * cannot explain a field-level rejection through {@link mutate}.
+   */
+  mutateDetailed?(ops: PathOp[], expectedRevision?: number): Promise<SettingsWriteResult>
   dispose?(): void | Promise<void>
 }
 
@@ -309,6 +320,15 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
 
   const disabled = saving || tokenBusy || !snapshot.writable || snapshot.status !== 'ready'
   const mode = String(getPath(draft, ['coding', 'mode']) ?? 'mock')
+  // A field the Host does not project into this namespace's form schema cannot
+  // be written through settings.mutate. That happens when the Host still runs an
+  // older build of this plugin after an upgrade, so show it disabled instead of
+  // letting the user fill it in and fail on save.
+  const unsupported = new Set(
+    snapshot.value === undefined
+      ? []
+      : FIELDS.filter((field) => !hasPath(snapshot.value, field.path)).map((field) => field.path.join('.')),
+  )
 
   const clearError = (key: string) => {
     setErrors((current) => {
@@ -356,10 +376,36 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
     setNotice(null)
   }
 
+  const showWriteFailure = (error: SettingsRemoteFailure, ops: PathOp[]) => {
+    const summary = formatSettingsFailure(error)
+    const fieldErrors: Record<string, string> = {}
+    const labels = new Set<string>()
+    for (const path of summary.fields) {
+      const label = FIELD_LABELS.get(path)
+      if (label === undefined) continue
+      labels.add(label)
+      fieldErrors[path] = `宿主拒绝了这个值：${summary.message}`
+    }
+    if (labels.size === 0) {
+      for (const op of ops) {
+        const label = FIELD_LABELS.get(op.path.join('.'))
+        if (label !== undefined) labels.add(label)
+      }
+    }
+    if (Object.keys(fieldErrors).length > 0) {
+      setErrors((current) => ({ ...current, ...fieldErrors }))
+    }
+    const subject = labels.size > 0 ? `（涉及：${[...labels].join('、')}）` : ''
+    setNotice({
+      kind: 'error',
+      text: `部署没有接受这次保存${subject}，已保留草稿供你修改。宿主原因：${summary.message}`,
+    })
+  }
+
   const save = async () => {
     if (disabled || (!dirty && !hasCredentialChange)) return
     const nextMode = String(getPath(draft, ['coding', 'mode']) ?? 'mock')
-    const nextErrors = validateDraft(draft)
+    const nextErrors = validateDraft(draft, unsupported)
     if (nextMode === 'real' && !usernameDraft.trim()) {
       nextErrors[USERNAME_ERROR] = '真实模式下令牌用户名必填；Mock 模式可留空。'
     }
@@ -375,6 +421,7 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
     const ops: PathOp[] = []
     for (const field of FIELDS) {
       const key = field.path.join('.')
+      if (unsupported.has(key)) continue
       if (resetKeys.has(key)) {
         const reset = normalizeFieldValue(field, defaultFieldValue(field.path))
         const inherited = normalizeFieldValue(field, getPath(snapshot.base, field.path))
@@ -407,15 +454,9 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
     setNotice(null)
     try {
       if (ops.length > 0) {
-        const accepted = await form.mutate(ops, snapshot.revision)
-        if (!accepted) {
-          const labels = ops
-            .map((op) => FIELD_LABELS.get(op.path.join('.')) ?? op.path.join('.'))
-            .join('、')
-          setNotice({
-            kind: 'error',
-            text: `部署没有接受这些值（${labels}），已保留草稿供你修改。若设置已在别处修改，请刷新页面后重试。`,
-          })
+        const result = await mutateWithDetails(form, ops, snapshot.revision)
+        if (!result.ok) {
+          showWriteFailure(result.error, ops)
           return
         }
         configSaved = true
@@ -509,6 +550,7 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
     const key = field.path.join('.')
     const value = getPath(draft, field.path)
     const overridden = hasPath(snapshot.user, field.path)
+    const unsupportedField = unsupported.has(key)
     const id = `devstudio-config-${key.replace(/\./g, '-')}`
     const error = errors[key]
     return (
@@ -521,7 +563,7 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
             <button
               type="button"
               className="devstudio-config-reset"
-              disabled={disabled}
+              disabled={disabled || unsupportedField}
               onClick={() => resetField(field)}
             >
               恢复默认
@@ -533,7 +575,7 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
             id={id}
             className="devstudio-config-input devstudio-config-select"
             value={String(value ?? '')}
-            disabled={disabled}
+            disabled={disabled || unsupportedField}
             onChange={(event) => setField(field.path, event.target.value)}
           >
             {field.options?.map((option) => (
@@ -549,7 +591,7 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
             rows={4}
             spellCheck={false}
             value={String(value ?? '')}
-            disabled={disabled}
+            disabled={disabled || unsupportedField}
             onChange={(event) => setField(field.path, event.target.value)}
           />
         ) : (
@@ -562,10 +604,15 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
             min={field.min}
             max={field.max}
             step={field.kind === 'number' ? 1 : undefined}
-            disabled={disabled}
+            disabled={disabled || unsupportedField}
             onChange={(event) => setField(field.path, event.target.value)}
           />
         )}
+        {unsupportedField ? (
+          <div className="devstudio-config-warning">
+            当前宿主没有暴露这个字段。通常是宿主仍在运行旧版本的 DevStudio；完全退出并重新打开宿主，或更新插件后再设置。
+          </div>
+        ) : null}
         {field.hint ? <div className="devstudio-config-hint">{field.hint}</div> : null}
         {key === 'coding.tokenRef' ? (
           <div className="devstudio-config-token">
@@ -717,7 +764,10 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
           放弃修改
         </button>
         {notice ? (
-          <span className={notice.kind === 'ok' ? 'devstudio-config-success' : 'devstudio-config-error'}>
+          <span
+            className={notice.kind === 'ok' ? 'devstudio-config-success' : 'devstudio-config-error'}
+            style={{ whiteSpace: 'pre-wrap' }}
+          >
             {notice.text}
           </span>
         ) : null}
@@ -876,14 +926,13 @@ function SkillsSection({
     setPending(skill.name)
     onNotice(null)
     try {
-      const accepted = await form.mutate(
-        next.length === 0
-          ? [{ op: 'unset', path: ['skills', 'disabled'] }]
-          : [{ op: 'set', path: ['skills', 'disabled'], value: next }],
-        snapshot.revision,
-      )
-      if (!accepted) {
-        onNotice({ kind: 'error', text: '部署没有接受这次 Skill 更改，请重试。' })
+      const op: PathOp = next.length === 0
+        ? { op: 'unset', path: ['skills', 'disabled'] }
+        : { op: 'set', path: ['skills', 'disabled'], value: next }
+      const result = await mutateWithDetails(form, [op], snapshot.revision)
+      if (!result.ok) {
+        const summary = formatSettingsFailure(result.error)
+        onNotice({ kind: 'error', text: `部署没有接受这次 Skill 更改。宿主原因：${summary.message}` })
         return
       }
       onNotice({
@@ -1309,10 +1358,35 @@ function errorLabels(errors: Record<string, string>): string {
     .join('、')
 }
 
-function validateDraft(draft: JsonRecord): Record<string, string> {
+/**
+ * Write through the Host Remote namespace when it is available so a refusal
+ * keeps its code and message; fall back to the shared form for older hosts.
+ */
+async function mutateWithDetails(
+  form: ConfigFormLike,
+  ops: PathOp[],
+  expectedRevision?: number,
+): Promise<SettingsWriteResult> {
+  if (form.mutateDetailed !== undefined) {
+    return form.mutateDetailed(ops, expectedRevision)
+  }
+  const accepted = await form.mutate(ops, expectedRevision)
+  return accepted
+    ? { ok: true }
+    : {
+        ok: false,
+        error: {
+          code: 'settings/rejected',
+          message: '当前宿主没有返回拒绝原因。若设置已在别处修改，请刷新页面后重试。',
+        },
+      }
+}
+
+function validateDraft(draft: JsonRecord, unsupported: ReadonlySet<string> = new Set()): Record<string, string> {
   const errors: Record<string, string> = {}
   for (const field of FIELDS) {
     const key = field.path.join('.')
+    if (unsupported.has(key)) continue
     const value = getPath(draft, field.path)
     if (field.kind === 'number') {
       const number = Number(value)

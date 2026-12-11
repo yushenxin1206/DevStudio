@@ -1,11 +1,14 @@
 import { ConfigPage } from './ConfigPage.js'
+import type { ConfigFormLike, PathOp, SettingsWriteResult } from './ConfigPage.js'
 import { IssueTemplates } from './IssueTemplates.js'
 import { Workbench } from './Workbench.js'
+import { writeSettingsWithRetry, type SettingsRemoteLike } from '../settings-write.js'
 
 /** Mirrors DSH's branded `MainPanelId`; `main` is keyed by this id. */
 const PANEL_ID = 'devstudio'
+const CONFIG_NAMESPACE = 'devstudio'
 
-export const inject = ['slots', 'uiWorkspace', 'configForms']
+export const inject = ['slots', 'uiWorkspace', 'configForms', 'remote', 'remote.settings']
 
 /**
  * Client half: one sidebar entry plus its keyed main panel. Browsing stays in
@@ -55,23 +58,45 @@ export function apply(ctx: any): void {
   // The bundle detail page in the DSH Plugins module. `devstudio` is this
   // bundle's profile entry id; the page only appears while the Host serves its
   // config namespace.
-  const form = ctx.configForms.get('devstudio')
+  const form = ctx.configForms.get(CONFIG_NAMESPACE) as ConfigFormLike
+  const remoteSettings = ctx.remote?.settings as SettingsRemoteLike | undefined
+  const formWithReasons: ConfigFormLike = {
+    getSnapshot: () => form.getSnapshot(),
+    subscribe: (listener) => form.subscribe(listener),
+    // Talk to the Remote namespace directly so the Host's `settings/rejected`
+    // message reaches the page instead of collapsing into `false`. A stale
+    // revision is retried once after re-reading the namespace.
+    mutateDetailed: async (ops: PathOp[], expectedRevision?: number): Promise<SettingsWriteResult> => {
+      if (remoteSettings === undefined) return { ok: false, error: missingSettingsReason() }
+      const result = await writeSettingsWithRetry(remoteSettings, CONFIG_NAMESPACE, ops, expectedRevision)
+      return result.ok ? { ok: true } : { ok: false, error: result.error }
+    },
+    mutate: async (ops, expectedRevision) => (await formWithReasons.mutateDetailed!(ops, expectedRevision)).ok,
+    dispose: () => form.dispose?.(),
+  }
   ctx.effect(() => () => { void form.dispose?.() }, 'devstudio: config form')
   ctx.effect(
     () =>
-      ctx.configForms.whileServed(['devstudio'], () =>
+      ctx.configForms.whileServed([CONFIG_NAMESPACE], () =>
         ctx.slots.inject('plugins.bundle.config', () =>
           ctx.slots.register(
             {
               name: 'plugins.bundle.config',
               key: '@devstudio/dsh-coding',
             },
-            () => <ConfigPage form={form} />,
+            () => <ConfigPage form={formWithReasons} />,
           ),
         ),
       ),
     'devstudio: config page',
   )
+}
+
+function missingSettingsReason(): { code: string; message: string } {
+  return {
+    code: 'settings/unavailable',
+    message: '当前宿主没有提供 settings Remote 命名空间，配置只能通过 Profile 的 cordis.patch.yml 修改。',
+  }
 }
 
 function DevStudioIcon({ size = 16 }: { size?: number }) {

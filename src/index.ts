@@ -180,6 +180,7 @@ export {
   defaultFieldValue,
 } from './defaults.js'
 export { Config, normalizeConfig, resolveGateway } from './config.js'
+export { formatSettingsFailure, writeSettingsWithRetry } from './settings-write.js'
 export { buildConditions, encodeCredential, parseCredentialValue, CodingService } from './service.js'
 export { GitRunner, redactGitOutput } from './git/runner.js'
 export { resolveGitRoots } from './tools/git.js'
