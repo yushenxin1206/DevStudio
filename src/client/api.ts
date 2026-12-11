@@ -16,34 +16,61 @@ export interface IssueSessionView {
   updatedAt: number
 }
 
-export interface BundledSkillView {
+export interface SkillFileView {
   name: string
   description: string
   whenToUse?: string
   path: string
   directory: string
+  /** Markdown body without frontmatter. */
   content: string
+  /** Full SKILL.md, including frontmatter. */
+  document: string
+  origin: 'bundled' | 'managed'
+  source: 'bundled' | 'plugin'
+  readonly: boolean
+  editable: boolean
+  deletable: boolean
   enabled: boolean
   active: { source: string; provider: string } | null
 }
 
 export interface SkillCatalogView {
-  root: string
-  globalRoot: string
-  skills: BundledSkillView[]
+  bundledRoot: string
+  managedRoot: string
+  skills: SkillFileView[]
+}
+
+export interface SkillUploadFile {
+  filename: string
+  content: string
+}
+
+export interface SkillConflict {
+  name: string
+  existing: 'bundled' | 'managed'
+}
+
+export interface SkillUploadResult {
+  imported: string[]
+  overwritten: string[]
+  skipped: string[]
+  shadowedBundled: string[]
 }
 
 export class ApiError extends Error {
   readonly code: string
   readonly status: number
   readonly retryAfter?: number
+  readonly details?: unknown
 
-  constructor(status: number, code: string, message: string, retryAfter?: number) {
+  constructor(status: number, code: string, message: string, retryAfter?: number, details?: unknown) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     if (retryAfter !== undefined) this.retryAfter = retryAfter
+    this.details = details
   }
 }
 
@@ -58,7 +85,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<Envelope<T>
     headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...(init?.headers ?? {}) },
   })
   const json = (await response.json().catch(() => ({}))) as Envelope<T> & {
-    error?: { code?: string; message?: string; retryAfter?: number }
+    error?: { code?: string; message?: string; retryAfter?: number; details?: unknown }
   }
   if (!response.ok || json.error) {
     throw new ApiError(
@@ -66,6 +93,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<Envelope<T>
       json.error?.code ?? 'UPSTREAM_ERROR',
       json.error?.message ?? `请求失败 (${response.status})`,
       json.error?.retryAfter,
+      json.error?.details,
     )
   }
   return json
@@ -95,6 +123,21 @@ export const api = {
       body: JSON.stringify({ ref }),
     }),
   skills: () => request<SkillCatalogView>('/api/skills'),
+  uploadSkills: (files: SkillUploadFile[], policy: 'fail' | 'overwrite' | 'skip' = 'fail') =>
+    request<SkillUploadResult>('/api/skills/upload', {
+      method: 'POST',
+      body: JSON.stringify({ files, policy }),
+    }),
+  updateSkill: (name: string, content: string) =>
+    request<{ name: string; path: string }>('/api/skills/update', {
+      method: 'POST',
+      body: JSON.stringify({ name, content }),
+    }),
+  deleteSkill: (name: string) =>
+    request<{ name: string; path: string }>('/api/skills/delete', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
   projects: (refresh = false) => request<ProjectSummary[]>(`/api/projects?refresh=${refresh ? 1 : 0}`),
   iterations: (project: string, refresh = false) =>
     request<IterationSummary[]>(`/api/projects/${encodeURIComponent(project)}/iterations?refresh=${refresh ? 1 : 0}`),

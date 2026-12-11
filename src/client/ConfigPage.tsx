@@ -1,6 +1,14 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { ChangeEvent } from 'react'
 import { DEFAULT_ACTION_WHITELIST, isValidActionName } from '../actions.js'
-import { api, type BundledSkillView, type SkillCatalogView } from './api.js'
+import {
+  ApiError,
+  api,
+  type SkillCatalogView,
+  type SkillConflict,
+  type SkillFileView,
+  type SkillUploadFile,
+} from './api.js'
 import { configCss } from './styles.js'
 
 type JsonRecord = Record<string, unknown>
@@ -635,6 +643,17 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
   )
 }
 
+function skillKey(skill: SkillFileView): string {
+  return `${skill.origin}:${skill.name}`
+}
+
+function sourceLabel(source: string): string {
+  if (source === 'bundled') return '内置'
+  if (source === 'plugin') return '插件托管'
+  if (source === 'user-dsh') return '用户目录'
+  return source
+}
+
 function SkillsSection({
   form,
   snapshot,
@@ -649,8 +668,18 @@ function SkillsSection({
   const [catalog, setCatalog] = useState<{ status: 'loading' | 'ready' | 'error'; value?: SkillCatalogView }>({
     status: 'loading',
   })
-  const [openName, setOpenName] = useState<string | null>(null)
+  const [openKey, setOpenKey] = useState<string | null>(null)
   const [pending, setPending] = useState<string | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const [uploadErrors, setUploadErrors] = useState<Array<{ filename: string; reason: string }>>([])
+  const [conflict, setConflict] = useState<{ files: SkillUploadFile[]; items: SkillConflict[] } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<SkillFileView | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [editor, setEditor] = useState<{ key: string; name: string; content: string } | null>(null)
+  const [editorError, setEditorError] = useState<string | null>(null)
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [copied, setCopied] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const disabledNames = useMemo(() => {
     const value = getPath(snapshot.value, ['skills', 'disabled'])
@@ -670,8 +699,8 @@ function SkillsSection({
     void load()
   }, [load])
 
-  const toggle = async (skill: BundledSkillView) => {
-    if (busy || pending !== null || !snapshot.writable) return
+  const toggle = async (skill: SkillFileView) => {
+    if (busy || pending !== null || uploading || !snapshot.writable) return
     const enabled = !disabledNames.includes(skill.name)
     const next = enabled
       ? [...disabledNames, skill.name]
@@ -703,45 +732,183 @@ function SkillsSection({
     }
   }
 
+  const sendUpload = async (files: SkillUploadFile[], policy: 'fail' | 'overwrite' | 'skip') => {
+    setUploading(true)
+    setUploadErrors([])
+    onNotice(null)
+    try {
+      const result = await api.uploadSkills(files, policy)
+      setConflict(null)
+      const parts = [`已导入 ${result.data.imported.length} 个 skill`]
+      if (result.data.overwritten.length > 0) parts.push(`覆盖 ${result.data.overwritten.length} 个`)
+      if (result.data.shadowedBundled.length > 0) parts.push(`遮蔽内置 ${result.data.shadowedBundled.length} 个`)
+      if (result.data.skipped.length > 0) parts.push(`跳过同名 ${result.data.skipped.length} 个`)
+      onNotice({ kind: 'ok', text: `${parts.join('，')}。` })
+      await load()
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const details = error.details as { conflicts?: SkillConflict[] } | undefined
+        setConflict({ files, items: details?.conflicts ?? [] })
+        onNotice({ kind: 'error', text: '存在同名 skill，请选择覆盖或跳过。' })
+      } else if (error instanceof ApiError && error.status === 422) {
+        const details = error.details as { errors?: Array<{ filename?: string; reason?: string }> } | undefined
+        setUploadErrors(
+          (details?.errors ?? []).map((item) => ({
+            filename: item.filename ?? '文件',
+            reason: item.reason ?? error.message,
+          })),
+        )
+        onNotice({ kind: 'error', text: '上传未通过校验，文件没有写入。' })
+      } else {
+        onNotice({ kind: 'error', text: `上传失败：${String((error as Error)?.message ?? error)}` })
+      }
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const pickFiles = async (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.currentTarget.files ?? [])
+    event.currentTarget.value = ''
+    if (picked.length === 0) return
+    const files = await Promise.all(
+      picked.map(async (file) => ({ filename: file.name, content: await file.text() })),
+    )
+    await sendUpload(files, 'fail')
+  }
+
+  const removeSkill = async () => {
+    if (deleteTarget === null) return
+    setDeleting(true)
+    onNotice(null)
+    try {
+      await api.deleteSkill(deleteTarget.name)
+      if (openKey === skillKey(deleteTarget)) setOpenKey(null)
+      if (editor?.key === skillKey(deleteTarget)) setEditor(null)
+      onNotice({ kind: 'ok', text: `已删除 ${deleteTarget.name}，模型目录已同步移除。` })
+      setDeleteTarget(null)
+      await load()
+    } catch (error) {
+      onNotice({ kind: 'error', text: `删除失败：${String((error as Error)?.message ?? error)}` })
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const saveEdit = async () => {
+    if (editor === null) return
+    setSavingEdit(true)
+    setEditorError(null)
+    try {
+      await api.updateSkill(editor.name, editor.content)
+      onNotice({ kind: 'ok', text: `已保存 ${editor.name}，模型目录已刷新。` })
+      setEditor(null)
+      await load()
+    } catch (error) {
+      setEditorError(String((error as Error)?.message ?? error))
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  const copyDocument = async (skill: SkillFileView) => {
+    try {
+      await navigator.clipboard.writeText(skill.document)
+      setCopied(skillKey(skill))
+      window.setTimeout(() => setCopied(null), 1600)
+    } catch {
+      onNotice({ kind: 'error', text: '复制失败，请在正文中手动选择后复制。' })
+    }
+  }
+
   const skills = catalog.value?.skills ?? []
-  const globalRoot = catalog.value?.globalRoot ?? '~/.dsh/skills'
-  const bundledRoot = catalog.value?.root ?? '（插件包内 skills/ 目录）'
 
   return (
     <section className="devstudio-config-section">
       <div className="devstudio-config-title-row">
         <h3 className="devstudio-config-title">Skills</h3>
+        <span className="devstudio-spacer" />
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".md,text/markdown"
+          multiple
+          style={{ display: 'none' }}
+          onChange={(event) => void pickFiles(event)}
+        />
+        <button
+          type="button"
+          className="devstudio-config-save devstudio-config-skill-upload"
+          disabled={uploading || pending !== null}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          {uploading ? '导入中…' : '上传 skill'}
+        </button>
         <button
           type="button"
           className="devstudio-config-reset"
-          disabled={pending !== null}
+          disabled={uploading || pending !== null}
           onClick={() => void load()}
         >
           {catalog.status === 'loading' ? '扫描中…' : '重新扫描'}
         </button>
       </div>
       <p className="devstudio-config-hint">
-        插件自带的 skill 随插件一起分发；停用或卸载插件后，模型目录里不会再有它们。
-        这里的开关会立即写入插件配置并持久化。
+        内置 skill 随插件分发，只读；上传的 skill 由插件托管，可编辑或删除。启停会立即写入配置并持久化。
+      </p>
+      <p className="devstudio-config-hint">
+        支持一次选择多个 .md：frontmatter 必须包含 <code>name</code>（小写字母、数字、连字符）和非空
+        <code>description</code>；校验不通过不会写入任何文件。
       </p>
 
       {catalog.status === 'loading' ? (
-        <div className="devstudio-config-notice">正在读取插件自带的 skill…</div>
+        <div className="devstudio-config-notice">正在读取 skill 目录…</div>
       ) : null}
       {catalog.status === 'error' ? (
         <div className="devstudio-config-error">无法读取 skill 目录，请确认插件已正常加载。</div>
       ) : null}
       {catalog.status === 'ready' && skills.length === 0 ? (
-        <div className="devstudio-config-notice">
-          插件包里还没有 skill。把 <code>SKILL.md</code> 放进 {bundledRoot} 后重新扫描即可。
+        <div className="devstudio-config-notice">还没有 skill，点击「上传 skill」导入 .md 文件。</div>
+      ) : null}
+
+      {uploadErrors.length > 0 ? (
+        <div className="devstudio-config-error devstudio-config-skill-errors">
+          <strong>以下文件未导入：</strong>
+          <ul>
+            {uploadErrors.map((item, index) => (
+              <li key={`${item.filename}:${index}`}>
+                <code>{item.filename}</code>：{item.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {conflict ? (
+        <div className="devstudio-config-skill-conflict">
+          <div>
+            以下 skill 已存在：<strong>{conflict.items.map((item) => item.name).join('、')}</strong>。
+            覆盖会替换托管文件；同名内置 skill 会被托管版本遮蔽，但仍保持只读。
+          </div>
+          <div className="devstudio-config-skill-conflict-actions">
+            <button type="button" className="devstudio-config-save" disabled={uploading} onClick={() => void sendUpload(conflict.files, 'overwrite')}>
+              覆盖
+            </button>
+            <button type="button" className="devstudio-config-reset" disabled={uploading} onClick={() => void sendUpload(conflict.files, 'skip')}>
+              跳过同名
+            </button>
+            <button type="button" className="devstudio-config-reset" disabled={uploading} onClick={() => setConflict(null)}>
+              取消
+            </button>
+          </div>
         </div>
       ) : null}
 
       <ul className="devstudio-config-skills">
         {skills.map((skill) => {
+          const key = skillKey(skill)
           const enabled = !disabledNames.includes(skill.name)
-          const activeSource = skill.active?.source
-          const overridden = enabled && activeSource !== undefined && activeSource !== 'bundled'
+          const overridden = enabled && skill.active !== null && skill.active.source !== skill.source
           const state = !enabled
             ? { tone: 'off', text: '已停用' }
             : overridden
@@ -749,13 +916,15 @@ function SkillsSection({
               : skill.active
                 ? { tone: 'on', text: '模型目录可见' }
                 : { tone: 'warn', text: '未进入模型目录' }
-          const expanded = openName === skill.name
+          const expanded = openKey === key
           return (
-            <li key={skill.name} className={enabled ? 'devstudio-config-skill' : 'devstudio-config-skill is-off'}>
+            <li key={key} className={enabled ? 'devstudio-config-skill' : 'devstudio-config-skill is-off'}>
               <div className="devstudio-config-skill-head">
                 <span className="devstudio-config-skill-name">{skill.name}</span>
                 <span className={`devstudio-config-skill-state is-${state.tone}`}>{state.text}</span>
-                <span className="devstudio-config-skill-source">来源：{activeSource ?? 'bundled'}</span>
+                <span className="devstudio-config-skill-source">
+                  来源：{sourceLabel(skill.source)}{skill.readonly ? '（只读）' : ''}
+                </span>
                 <span className="devstudio-spacer" />
                 <button
                   type="button"
@@ -763,7 +932,7 @@ function SkillsSection({
                   aria-checked={enabled}
                   aria-label={`${enabled ? '停用' : '启用'} ${skill.name}`}
                   className={enabled ? 'devstudio-config-switch is-on' : 'devstudio-config-switch'}
-                  disabled={busy || pending !== null || !snapshot.writable}
+                  disabled={busy || pending !== null || uploading || !snapshot.writable}
                   onClick={() => void toggle(skill)}
                 >
                   {pending === skill.name ? '保存中…' : enabled ? '停用' : '启用'}
@@ -779,52 +948,81 @@ function SkillsSection({
                   type="button"
                   className="devstudio-config-reset"
                   aria-expanded={expanded}
-                  onClick={() => setOpenName(expanded ? null : skill.name)}
+                  onClick={() => setOpenKey(expanded ? null : key)}
                 >
-                  {expanded ? '收起正文' : '预览正文'}
+                  {expanded ? '收起正文' : '查看全文'}
                 </button>
+                <button type="button" className="devstudio-config-reset" onClick={() => void copyDocument(skill)}>
+                  {copied === key ? '已复制' : '复制全文'}
+                </button>
+                {skill.editable ? (
+                  <button
+                    type="button"
+                    className="devstudio-config-reset"
+                    onClick={() => {
+                      setEditor({ key, name: skill.name, content: skill.document })
+                      setEditorError(null)
+                      setOpenKey(null)
+                    }}
+                  >
+                    编辑
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="devstudio-config-reset devstudio-config-skill-delete"
+                  disabled={!skill.deletable || deleting}
+                  title={skill.deletable ? `删除 ${skill.name}` : '插件内置 skill 只读，不能删除'}
+                  onClick={() => setDeleteTarget(skill)}
+                >
+                  删除
+                </button>
+                {skill.readonly ? <span className="devstudio-config-hint">内置只读</span> : null}
                 {!enabled ? <span className="devstudio-config-hint">停用后模型无法发现或加载该 skill。</span> : null}
                 {overridden ? (
                   <span className="devstudio-config-hint">
-                    当前生效的是 {activeSource} 的同名 skill（用户目录优先级高于插件内置）。
+                    当前生效的是 {sourceLabel(skill.active?.source ?? '')} 的同名 skill。
                   </span>
                 ) : null}
               </div>
-              {expanded ? (
-                <pre className="devstudio-config-skill-body">{skill.content || '（正文为空）'}</pre>
+              {deleteTarget !== null && skillKey(deleteTarget) === key ? (
+                <div className="devstudio-config-skill-confirm">
+                  <span>
+                    确认删除 <strong>{deleteTarget.name}</strong>？托管文件会被移除，模型目录会立即同步。
+                  </span>
+                  <button type="button" className="devstudio-config-save devstudio-config-skill-delete" disabled={deleting} onClick={() => void removeSkill()}>
+                    {deleting ? '删除中…' : '确认删除'}
+                  </button>
+                  <button type="button" className="devstudio-config-reset" disabled={deleting} onClick={() => setDeleteTarget(null)}>
+                    取消
+                  </button>
+                </div>
+              ) : null}
+              {editor !== null && editor.key === key ? (
+                <div className="devstudio-config-skill-edit">
+                  <textarea
+                    className="devstudio-config-skill-editor"
+                    value={editor.content}
+                    spellCheck={false}
+                    onChange={(event) => setEditor({ ...editor, content: event.target.value })}
+                  />
+                  {editorError ? <div className="devstudio-config-error">{editorError}</div> : null}
+                  <div className="devstudio-config-skill-edit-actions">
+                    <button type="button" className="devstudio-config-save" disabled={savingEdit} onClick={() => void saveEdit()}>
+                      {savingEdit ? '保存中…' : '保存'}
+                    </button>
+                    <button type="button" className="devstudio-config-reset" disabled={savingEdit} onClick={() => setEditor(null)}>
+                      取消
+                    </button>
+                  </div>
+                </div>
+              ) : expanded ? (
+                <pre className="devstudio-config-skill-body" tabIndex={0}>{skill.document || '（正文为空）'}</pre>
               ) : null}
             </li>
           )
         })}
       </ul>
-
-      <details className="devstudio-config-skill-help">
-        <summary>如何添加自己的 skill</summary>
-        <ol className="devstudio-config-skill-help-list">
-          <li>
-            在用户目录 <code>{globalRoot}</code> 下新建目录，写入 <code>SKILL.md</code>：
-            <code>{`${globalRoot}/my-skill/SKILL.md`}</code>（也支持直接放 <code>{`${globalRoot}/my-skill.md`}</code>）。
-          </li>
-          <li>
-            frontmatter 必填 <code>name</code> 与 <code>description</code>；<code>name</code> 只能是小写字母、
-            数字和连字符（kebab-case），建议与目录同名。
-          </li>
-          <li>
-            可选 <code>whenToUse</code> 补充触发说明。用户目录的 rank 是 400，插件内置是 600，
-            所以同名 skill 会覆盖插件自带的版本；插件停用或卸载不会影响用户目录里的 skill。
-          </li>
-        </ol>
-        <pre className="devstudio-config-skill-body">{`---
-name: my-skill
-description: 一句话说明这个 skill 解决什么问题。
-whenToUse: 当用户需要……时使用。
----
-
-# 步骤
-
-1. 先读取相关上下文。
-2. 按团队约定产出结果。`}</pre>
-      </details>
     </section>
   )
 }

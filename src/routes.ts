@@ -6,7 +6,8 @@ import type { Logger } from './logging.js'
 import { getBindingBySession } from './runs/bindings.js'
 import { ensureIssueSession, type SessionRuntime } from './runs/launcher.js'
 import type { CodingService } from './service.js'
-import type { BundledSkillCatalog } from './skills.js'
+import { SkillOperationError } from './skills.js'
+import type { BundledSkillCatalog, SkillUploadFile, SkillUploadPolicy } from './skills.js'
 import type { Context } from './types.js'
 
 const MAX_BODY_BYTES = 1_048_576
@@ -91,6 +92,40 @@ export async function dispatch(
     if (method === 'GET' && path === '/api/skills') {
       if (skills === undefined) throw new CodingError('NOT_FOUND', '技能目录不可用')
       return ok(await skills.list())
+    }
+
+    if (method === 'POST' && path === '/api/skills/upload') {
+      if (skills === undefined) throw new CodingError('NOT_FOUND', '技能目录不可用')
+      const body = await readJson(req)
+      if (!Array.isArray(body.files) || body.files.length === 0) {
+        throw new CodingError('INVALID_ARGUMENT', 'files 必填')
+      }
+      const files: SkillUploadFile[] = body.files.map((file) => {
+        const record = (file ?? {}) as Record<string, unknown>
+        return {
+          filename: typeof record.filename === 'string' ? record.filename : '',
+          content: typeof record.content === 'string' ? record.content : '',
+        }
+      })
+      const policy: SkillUploadPolicy =
+        body.policy === 'overwrite' || body.policy === 'skip' ? body.policy : 'fail'
+      return ok(await skills.upload(files, policy))
+    }
+
+    if (method === 'POST' && path === '/api/skills/update') {
+      if (skills === undefined) throw new CodingError('NOT_FOUND', '技能目录不可用')
+      const body = await readJson(req)
+      const name = requireString(body.name, 'name')
+      if (typeof body.content !== 'string') {
+        throw new CodingError('INVALID_ARGUMENT', 'content 必填')
+      }
+      return ok(await skills.update(name, body.content))
+    }
+
+    if (method === 'POST' && path === '/api/skills/delete') {
+      if (skills === undefined) throw new CodingError('NOT_FOUND', '技能目录不可用')
+      const body = await readJson(req)
+      return ok(await skills.remove(requireString(body.name, 'name')))
     }
 
     if (method === 'GET' && path === '/api/credentials/status') {
@@ -207,6 +242,19 @@ export async function dispatch(
 
     return notFound()
   } catch (error) {
+    if (error instanceof SkillOperationError) {
+      logger.warn(`${req.method} ${path} rejected`, { code: error.code })
+      return {
+        status: error.status,
+        body: {
+          error: {
+            code: error.code,
+            message: error.message,
+            ...(error.details === undefined ? {} : { details: error.details }),
+          },
+        },
+      }
+    }
     const payload = toErrorPayload(error)
     logger.warn(`${req.method} ${path} failed`, { code: (payload.body as any)?.error?.code })
     return { status: payload.status, body: payload.body }

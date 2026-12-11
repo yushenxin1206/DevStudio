@@ -8,8 +8,12 @@ import { registerOpenApiAudit } from './tools/openapi-audit.js'
 import { registerOpenApiTool } from './tools/openapi.js'
 import {
   BundledSkillCatalog,
+  MANAGED_SKILL_PROVIDER,
+  MANAGED_SKILL_RANK,
+  MANAGED_SKILL_SOURCE,
   bundledSkillsRoot,
-  registerBundledSkills,
+  managedSkillsRoot,
+  registerSkillProvider,
   registerSystemPrompt,
 } from './skills.js'
 import type { SkillRegistryLike } from './types.js'
@@ -33,11 +37,25 @@ export function apply(ctx: any, rawConfig: unknown): void {
     logger,
     isDisabled: () => skillState.disabled,
   }
-  const bundledSkills = registerBundledSkills(ctx, skillOptions)
+  const managedOptions = {
+    root: managedSkillsRoot(),
+    logger,
+    isDisabled: () => skillState.disabled,
+    providerName: MANAGED_SKILL_PROVIDER,
+    source: MANAGED_SKILL_SOURCE,
+    rank: MANAGED_SKILL_RANK,
+  }
+  const bundledSkills = registerSkillProvider(ctx, skillOptions)
+  const managedSkills = registerSkillProvider(ctx, managedOptions)
+  const invalidateSkills = () => {
+    bundledSkills?.invalidate()
+    managedSkills?.invalidate()
+  }
   const skillCatalog = new BundledSkillCatalog(
     skillOptions,
     () => (ctx as { skills?: SkillRegistryLike }).skills
       ?? (ctx.get('skills') as SkillRegistryLike | undefined),
+    { root: managedOptions.root, invalidate: invalidateSkills },
   )
 
   ctx.effect(() => () => {
@@ -56,7 +74,7 @@ export function apply(ctx: any, rawConfig: unknown): void {
         const disabled = new Set(next.skills.disabled)
         if (!sameNames(disabled, skillState.disabled)) {
           skillState.disabled = disabled
-          bundledSkills?.invalidate()
+          invalidateSkills()
         }
       } catch (error) {
         logger.warn('config reconfigure failed', { error: String((error as Error)?.message ?? error) })
@@ -89,7 +107,17 @@ function sameNames(left: ReadonlySet<string>, right: ReadonlySet<string>): boole
 // Testable seams (also handy for other plugins that want the same adapters).
 export { DEFAULT_ACTION_WHITELIST, normalizeActionWhitelist } from './actions.js'
 export { Config, normalizeConfig, resolveGateway } from './config.js'
-export { BUNDLED_SKILL_RANK, BundledSkillCatalog, createBundledSkillProvider, parseSkillDocument, readBundledSkills } from './skills.js'
+export {
+  BUNDLED_SKILL_RANK,
+  BundledSkillCatalog,
+  MANAGED_SKILL_RANK,
+  SkillOperationError,
+  createBundledSkillProvider,
+  managedSkillsRoot,
+  parseSkillDocument,
+  parseSkillDocumentDetailed,
+  readBundledSkills,
+} from './skills.js'
 export { MockCodingClient, mockAttachmentContent } from './coding/mock.js'
 export { CodingClient } from './coding/client.js'
 export { normalizeImageReference, isPresignedImageUrl, isCodingImageHost, decodeHtmlEntities } from './coding/image-url.js'

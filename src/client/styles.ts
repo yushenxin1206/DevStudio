@@ -1417,7 +1417,8 @@ export const configCss = `
   line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 360px;
+  user-select: text;
+  max-height: 440px;
   overflow: auto;
 }
 .devstudio-config-skill-help {
@@ -1447,7 +1448,53 @@ export const configCss = `
   font-family: var(--ds-font-family-code, monospace);
   font-size: 10.5px;
 }
+.devstudio-config-skill-upload { height: 24px; padding: 0 10px; font-size: 11px; }
+.devstudio-config-skill-errors { margin-top: 8px; font-size: 11.5px; }
+.devstudio-config-skill-errors ul { margin: 5px 0 0; padding-left: 18px; line-height: 1.6; }
+.devstudio-config-skill-conflict,
+.devstudio-config-skill-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--dsw-alias-state-warn-primary, var(--dsw-alias-border-l3));
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-state-warn-label);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.devstudio-config-skill-conflict-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.devstudio-config-skill-confirm {
+  border-color: var(--dsw-alias-state-error-primary);
+  background: var(--dsw-alias-state-error-tertiary);
+  color: var(--dsw-alias-state-error-label);
+}
+.devstudio-config-skill-delete {
+  border-color: var(--dsw-alias-state-error-primary) !important;
+  color: var(--dsw-alias-state-error-primary) !important;
+}
+.devstudio-config-skill-delete:hover { background: var(--dsw-alias-state-error-tertiary) !important; }
+.devstudio-config-skill-delete:disabled { opacity: .45; cursor: not-allowed; }
+.devstudio-config-skill-edit { display: flex; flex-direction: column; gap: 7px; margin-top: 4px; }
+.devstudio-config-skill-editor {
+  min-height: 220px;
+  max-height: 440px;
+  padding: 9px 11px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code, monospace);
+  font-size: 11px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.devstudio-config-skill-edit-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 `
+
 
 export const templateCss = `
 .devstudio-template-btn {

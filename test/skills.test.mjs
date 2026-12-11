@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -114,12 +114,98 @@ test('catalog marks a same-name skill in the user DSH directory as the override'
     )
     const view = await catalog.list()
     assert.deepEqual(view.skills[0].active, { source: 'user-dsh', provider: 'filesystem' })
-    assert.equal(view.globalRoot, join(home, 'skills'))
+    assert.equal(view.managedRoot, join(home, 'devstudio', 'skills'))
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
     await rm(home, { recursive: true, force: true })
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('managed skills can be uploaded, validated, shadowed, edited, and deleted', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
+  const managedRoot = await mkdtemp(join(tmpdir(), 'devstudio-managed-'))
+  let invalidations = 0
+  try {
+    await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
+    const catalog = new BundledSkillCatalog(
+      { root, logger, isDisabled: () => new Set() },
+      () => ({ registerProvider: () => () => {}, list: async () => [] }),
+      { root: managedRoot, invalidate: () => { invalidations += 1 } },
+    )
+    const gamma = '---\nname: gamma-skill\ndescription: Gamma.\n---\n\n# Gamma\n'
+    const result = await catalog.upload([{ filename: 'gamma.md', content: gamma }], 'fail')
+    assert.deepEqual(result.imported, ['gamma-skill'])
+    assert.equal(await readFile(join(managedRoot, 'gamma-skill', 'SKILL.md'), 'utf8'), gamma)
+    assert.equal(invalidations, 1)
+
+    const invalid = '---\nname: Bad Name\ndescription: x\n---\n\n# Bad\n'
+    await assert.rejects(
+      catalog.upload([{ filename: 'bad.md', content: invalid }], 'fail'),
+      (error) => error.status === 422 && error.details.errors[0].reason.includes('命名规则'),
+    )
+    assert.equal(await readFile(join(managedRoot, 'gamma-skill', 'SKILL.md'), 'utf8'), gamma)
+
+    await assert.rejects(
+      catalog.upload([{ filename: 'gamma.md', content: gamma }], 'fail'),
+      (error) => error.status === 409 && error.details.conflicts[0].existing === 'managed',
+    )
+    const overwritten = await catalog.upload(
+      [{ filename: 'gamma.md', content: gamma.replace('Gamma.', 'Gamma v2.') }],
+      'overwrite',
+    )
+    assert.deepEqual(overwritten.overwritten, ['gamma-skill'])
+    const view = await catalog.list()
+    const managed = view.skills.find((skill) => skill.origin === 'managed')
+    assert.equal(managed.name, 'gamma-skill')
+    assert.equal(managed.editable, true)
+    assert.equal(managed.deletable, true)
+    assert.deepEqual(managed.active, { source: 'plugin', provider: 'devstudio-managed' })
+
+    const edited = '---\nname: gamma-skill\ndescription: Gamma edited.\n---\n\n# Edited\n'
+    await catalog.update('gamma-skill', edited)
+    assert.equal(await readFile(join(managedRoot, 'gamma-skill', 'SKILL.md'), 'utf8'), edited)
+
+    await catalog.remove('gamma-skill')
+    await assert.rejects(readFile(join(managedRoot, 'gamma-skill', 'SKILL.md'), 'utf8'))
+    await assert.rejects(
+      catalog.remove('alpha-skill'),
+      (error) => error.status === 403 && error.message.includes('只读'),
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    await rm(managedRoot, { recursive: true, force: true })
+  }
+})
+
+test('uploading a bundled name requires overwrite and reports the shadow', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
+  const managedRoot = await mkdtemp(join(tmpdir(), 'devstudio-managed-'))
+  try {
+    await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
+    const catalog = new BundledSkillCatalog(
+      { root, logger, isDisabled: () => new Set() },
+      () => ({ registerProvider: () => () => {}, list: async () => [] }),
+      { root: managedRoot, invalidate: () => {} },
+    )
+    const shadow = '---\nname: alpha-skill\ndescription: Managed alpha.\n---\n\n# Managed\n'
+    await assert.rejects(
+      catalog.upload([{ filename: 'alpha.md', content: shadow }], 'fail'),
+      (error) => error.status === 409 && error.details.conflicts[0].existing === 'bundled',
+    )
+    const result = await catalog.upload([{ filename: 'alpha.md', content: shadow }], 'overwrite')
+    assert.deepEqual(result.shadowedBundled, ['alpha-skill'])
+    const view = await catalog.list()
+    const bundled = view.skills.find((skill) => skill.origin === 'bundled')
+    const managed = view.skills.find((skill) => skill.origin === 'managed')
+    assert.equal(bundled.readonly, true)
+    assert.equal(bundled.deletable, false)
+    assert.deepEqual(bundled.active, { source: 'plugin', provider: 'devstudio-managed' })
+    assert.deepEqual(managed.active, { source: 'plugin', provider: 'devstudio-managed' })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    await rm(managedRoot, { recursive: true, force: true })
   }
 })
 
@@ -155,8 +241,8 @@ test('GET /api/skills reports enabled state and the winning catalog source', asy
     assert.equal(beta.enabled, false)
     assert.equal(beta.active, null)
     assert.match(alpha.content, /Body for alpha-skill/)
-    assert.equal(reply.body.data.root, root)
-    assert.match(reply.body.data.globalRoot, /skills$/)
+    assert.equal(reply.body.data.bundledRoot, root)
+    assert.match(reply.body.data.managedRoot, /devstudio\/skills$/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
