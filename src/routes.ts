@@ -39,6 +39,7 @@ export function registerRoutes(
           res.writeHead(reply.status, {
             'content-type': reply.raw.contentType,
             'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
           })
           res.end(reply.raw.data)
           return
@@ -172,6 +173,12 @@ export async function dispatch(
       const image = service.mockImage(segments[3])
       if (image === undefined) throw new CodingError('NOT_FOUND', 'Mock 图片不存在')
       return { status: 200, raw: image }
+    }
+
+    if (method === 'GET' && path === '/api/images/diagnose') {
+      const source = url.searchParams.get('src')
+      if (!source) throw new CodingError('INVALID_ARGUMENT', 'src 必填')
+      return ok(await service.diagnoseImage(source))
     }
 
     if (method === 'GET' && path === '/api/images') {

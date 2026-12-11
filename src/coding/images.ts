@@ -4,9 +4,31 @@ import { CodingError } from './errors.js'
 import { isCodingImageHost, isPresignedImageUrl, normalizeImageReference } from './image-url.js'
 
 export interface CodingImageTarget {
+  /** Exact absolute URL to request; existing percent-encoding is never rewritten. */
   url: string
   /** False for a pre-signed URL, which must be fetched without an Authorization header. */
   requiresAuth: boolean
+  host: string
+  protocol: string
+  port: string
+}
+
+export type ImageFailureKind =
+  | 'expired'
+  | 'not-found'
+  | 'forbidden'
+  | 'host-rejected'
+  | 'invalid'
+  | 'upstream'
+  | 'network'
+
+export interface ImageDiagnosis {
+  ok: boolean
+  kind: 'ok' | ImageFailureKind
+  message: string
+  status?: number
+  host?: string
+  expired?: boolean
 }
 
 /**
@@ -23,10 +45,17 @@ export function resolveCodingImageTarget(source: string, config: Config): Coding
 
   let url: URL
   try {
-    url = reference.absolute
-      ? new URL(reference.value)
-      : new URL(reference.value, withTrailingSlash(codingBaseUrl(config)))
-  } catch {
+    if (reference.absolute) {
+      url = new URL(reference.value)
+    } else {
+      const base = codingBaseUrl(config)
+      if (!base) {
+        throw new CodingError('INVALID_ARGUMENT', '无法确定 CODING 图床基址，请配置 coding.team 或完整 gateway')
+      }
+      url = new URL(reference.value, withTrailingSlash(base))
+    }
+  } catch (error) {
+    if (error instanceof CodingError) throw error
     throw new CodingError('INVALID_ARGUMENT', '图片地址无效')
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
@@ -35,7 +64,53 @@ export function resolveCodingImageTarget(source: string, config: Config): Coding
   if (!isAllowedCodingImageHost(url.hostname, config)) {
     throw new CodingError('FORBIDDEN', `图片域名 ${url.hostname} 不在允许列表`)
   }
-  return { url: url.toString(), requiresAuth: !isPresignedImageUrl(url.toString()) }
+
+  // Keep the original absolute string for signed URLs. `URL.toString()` can
+  // normalize escaping, and changing even one escape invalidates SigV4.
+  const original = reference.absolute ? reference.value : url.toString()
+  return {
+    url: original,
+    requiresAuth: !isPresignedImageUrl(reference.value),
+    host: url.hostname,
+    protocol: url.protocol,
+    port: url.port,
+  }
+}
+
+/**
+ * Build upstream headers. Pre-signed requests deliberately contain no
+ * Authorization header; object storage rejects a signature combined with one.
+ * Referer mimics the CODING web origin because some image gateways hotlink-check
+ * that value instead of accepting a DSH page referer.
+ */
+export function imageRequestHeaders(
+  target: CodingImageTarget,
+  config: Config,
+  token?: string,
+): Record<string, string> {
+  const referer = codingBaseUrl(config) ?? new URL(target.url).origin
+  const headers: Record<string, string> = {
+    Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+    'Accept-Encoding': 'identity',
+    Referer: withTrailingSlash(referer),
+    'User-Agent': `DevStudio/${config.version}`,
+  }
+  if (target.requiresAuth && token) {
+    headers.Authorization = config.coding.authMode === 'oauth' ? `Bearer ${token}` : `token ${token}`
+  }
+  return headers
+}
+
+export function classifyImageFailure(status: number, signed: boolean): { kind: ImageFailureKind; message: string } {
+  if (status === 401 || status === 403) {
+    return signed
+      ? { kind: 'expired', message: '图片签名已过期或无效（403）' }
+      : { kind: 'forbidden', message: '无权限访问图片（403）' }
+  }
+  if (status === 404) return { kind: 'not-found', message: '图片不存在（404）' }
+  if (status === 429) return { kind: 'upstream', message: '图片请求过于频繁（429）' }
+  if (status >= 500) return { kind: 'upstream', message: `图床返回错误（${status}）` }
+  return { kind: 'upstream', message: `上游返回错误（${status}）` }
 }
 
 export function isAllowedCodingImageHost(hostname: string, config: Config): boolean {
@@ -55,11 +130,14 @@ export function isAllowedCodingImageHost(hostname: string, config: Config): bool
 }
 
 /** Relative image paths are relative to the CODING web host, not the DSH host. */
-export function codingBaseUrl(config: Config): string {
+export function codingBaseUrl(config: Config): string | undefined {
+  if (config.coding.gateway.includes('{team}') && !config.coding.team) return undefined
   try {
-    return new URL(resolveGateway(config)).origin
+    const url = new URL(resolveGateway(config))
+    if (!url.hostname || url.hostname.startsWith('.')) return undefined
+    return url.origin
   } catch {
-    return 'https://coding.net'
+    return undefined
   }
 }
 

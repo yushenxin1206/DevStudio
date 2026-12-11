@@ -1,5 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { decodeHtmlEntities, isCodingImageHost, isPresignedImageUrl, normalizeImageReference } from '../coding/image-url.js'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  decodeHtmlEntities,
+  isCodingImageHost,
+  isSignedUrlExpired,
+  normalizeImageReference,
+} from '../coding/image-url.js'
+import { api, type ImageDiagnosis } from './api.js'
 
 /**
  * Dependency-free Markdown renderer for CODING descriptions and comments.
@@ -175,27 +181,48 @@ function htmlAttribute(tag: string, name: string): string | undefined {
   return match?.[1] ?? match?.[2] ?? match?.[3]
 }
 
+export interface ClientImageSource {
+  src: string
+  proxied: boolean
+  /** Original URL used when the proxy fails and direct loading is possible. */
+  directSrc?: string
+  expired?: boolean
+}
+
 /** Resolve a reference to something an `<img>` may load without exposing tokens. */
-export function resolveClientImageSource(input: string): { src: string; proxied: boolean } | undefined {
+export function resolveClientImageSource(input: string): ClientImageSource | undefined {
   const reference = normalizeImageReference(input)
   if (!reference) return undefined
   if (reference.scheme === 'data' || reference.scheme === 'blob') {
     return { src: reference.value, proxied: false }
   }
+
   if (reference.absolute) {
-    if (isPresignedImageUrl(reference.value)) return { src: reference.value, proxied: false }
-    const origin = typeof window === 'undefined' ? undefined : window.location.origin
+    let url: URL
     try {
-      const url = new URL(reference.value)
-      if (origin && url.origin === origin) return { src: reference.value, proxied: false }
-      // Public hosts load directly; CODING-owned hosts may need the token and
-      // therefore go through the authenticated proxy.
-      if (!isCodingImageHost(url.hostname)) return { src: reference.value, proxied: false }
+      url = new URL(reference.value)
     } catch {
       return undefined
     }
-    return { src: proxyUrl(reference.value), proxied: true }
+    const origin = typeof window === 'undefined' ? undefined : window.location.origin
+    if (origin && url.origin === origin) {
+      return { src: reference.value, proxied: false, directSrc: reference.value }
+    }
+    // Public hosts load directly. Every CODING-owned host goes through the
+    // same-origin proxy: this avoids HTTPS pages blocking an http image, adds
+    // an Authorization header only when needed, and lets us diagnose failures.
+    if (!isCodingImageHost(url.hostname)) {
+      return { src: reference.value, proxied: false, directSrc: reference.value }
+    }
+    const expired = isSignedUrlExpired(reference.value)
+    return {
+      src: proxyUrl(reference.value),
+      proxied: true,
+      directSrc: reference.value,
+      ...(expired ? { expired: true } : {}),
+    }
   }
+
   // Mock assets live on the DSH origin; real relative paths must be resolved by
   // the backend against the CODING host (and possibly with a token).
   if (reference.value.startsWith('/devstudio/')) return { src: reference.value, proxied: false }
@@ -214,14 +241,24 @@ interface ImageProps {
 
 function MarkdownImage({ source, alt, title }: ImageProps) {
   const target = useMemo(() => resolveClientImageSource(source), [source])
-  const [failed, setFailed] = useState(!target)
+  const [attempt, setAttempt] = useState<'primary' | 'direct' | 'failed'>(
+    target?.expired ? 'failed' : 'primary',
+  )
+  const [activeSrc, setActiveSrc] = useState<string | undefined>(target?.src)
   const [loaded, setLoaded] = useState(false)
   const [open, setOpen] = useState(false)
+  const [diagnosis, setDiagnosis] = useState<ImageDiagnosis | undefined>(() =>
+    target?.expired ? expiredDiagnosis() : undefined,
+  )
+  const diagnosed = useRef<string | undefined>(undefined)
 
   useEffect(() => {
-    setFailed(!target)
+    setAttempt(target?.expired ? 'failed' : 'primary')
+    setActiveSrc(target?.src)
     setLoaded(false)
     setOpen(false)
+    setDiagnosis(target?.expired ? expiredDiagnosis() : undefined)
+    diagnosed.current = undefined
   }, [target])
 
   useEffect(() => {
@@ -233,13 +270,66 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [open])
 
-  if (!target || failed) {
+  const handleError = () => {
+    // If the proxy path fails, try the original URL once. This covers images
+    // that depend on the browser's CODING login cookie and hosts that reject
+    // our server-side Referer. Do not fall back from https to http.
+    if (attempt === 'primary' && target?.directSrc && canUseDirect(target.directSrc)) {
+      setAttempt('direct')
+      setActiveSrc(target.directSrc)
+      setLoaded(false)
+      return
+    }
+    if (attempt === 'failed') return
+    setAttempt('failed')
+
+    if (!target?.proxied) {
+      setDiagnosis({ ok: false, kind: 'unknown', message: '图片加载失败' })
+      console.warn('[devstudio] 图片加载失败', { host: hostOf(source), reason: 'unknown' })
+      return
+    }
+    if (diagnosed.current === source) return
+    diagnosed.current = source
+    void api
+      .diagnoseImage(source)
+      .then(({ data: result }) => {
+        setDiagnosis(result)
+        console.warn('[devstudio] 图片加载失败', {
+          host: result.host ?? hostOf(source),
+          reason: result.kind,
+          status: result.status,
+        })
+      })
+      .catch((error: unknown) => {
+        setDiagnosis({ ok: false, kind: 'network', message: '图片加载失败（诊断不可用）' })
+        console.warn('[devstudio] 图片诊断不可用', {
+          host: hostOf(source),
+          error: String((error as Error)?.message ?? error),
+        })
+      })
+  }
+
+  if (!target || !activeSrc || attempt === 'failed') {
+    const reason = diagnosis?.kind ?? 'unknown'
+    const message =
+      diagnosis?.message ?? (target?.expired ? '图片签名已过期，请刷新事项后重试' : '图片加载失败')
     return (
-      <span className="ds-md-image-error" role="img" aria-label={`${alt || '图片'}加载失败`}>
+      <span
+        className="ds-md-image-error"
+        data-reason={reason}
+        role="img"
+        aria-label={`${alt || '图片'}加载失败：${message}`}
+      >
         <span className="ds-md-image-error-icon" aria-hidden="true">
           !
         </span>
-        <span className="ds-md-image-error-text">图片加载失败</span>
+        <span className="ds-md-image-error-text">{message}</span>
+        {diagnosis?.status ? <span className="ds-md-image-error-code">HTTP {diagnosis.status}</span> : null}
+        {diagnosis?.host ? (
+          <span className="ds-md-image-error-host" title={diagnosis.host}>
+            {diagnosis.host}
+          </span>
+        ) : null}
         {alt ? <span className="ds-md-image-error-alt">{alt}</span> : null}
       </span>
     )
@@ -249,7 +339,7 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
     <>
       <span className={`ds-md-image${loaded ? ' is-loaded' : ''}`}>
         <img
-          src={target.src}
+          src={activeSrc}
           alt={alt || '图片'}
           title={title}
           loading="lazy"
@@ -259,7 +349,7 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
           tabIndex={0}
           aria-label={`放大预览：${alt || '图片'}`}
           onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
+          onError={handleError}
           onClick={() => setOpen(true)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ') {
@@ -290,7 +380,7 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
             ×
           </button>
           <img
-            src={target.src}
+            src={activeSrc}
             alt={alt || '图片'}
             title={title}
             onClick={(event) => event.stopPropagation()}
@@ -299,4 +389,36 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
       ) : null}
     </>
   )
+}
+
+function expiredDiagnosis(): ImageDiagnosis {
+  return {
+    ok: false,
+    kind: 'expired',
+    status: 403,
+    expired: true,
+    message: '图片签名已过期，请刷新事项后重试',
+  }
+}
+
+function canUseDirect(source: string): boolean {
+  if (typeof window === 'undefined') return true
+  try {
+    const url = new URL(source, window.location.href)
+    return !(window.location.protocol === 'https:' && url.protocol === 'http:')
+  } catch {
+    return false
+  }
+}
+
+function hostOf(source: string): string {
+  try {
+    const reference = normalizeImageReference(source)
+    if (!reference) return 'invalid'
+    if (!reference.absolute) return reference.value
+    const url = new URL(reference.value)
+    return url.host || url.protocol
+  } catch {
+    return 'invalid'
+  }
 }

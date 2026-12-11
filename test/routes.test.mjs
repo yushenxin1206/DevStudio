@@ -26,6 +26,12 @@ function makeService(overrides = {}) {
     mockImage: (name) =>
       name === 'diagram.svg' ? { contentType: 'image/svg+xml', data: '<svg/>' } : undefined,
     fetchImage: async () => ({ contentType: 'image/png', data: Buffer.from([1, 2, 3]) }),
+    diagnoseImage: async () => ({
+      ok: false,
+      kind: 'not-found',
+      status: 404,
+      message: '图片不存在（404）',
+    }),
     credentialStatus: async (ref) => ({ ref, configured: true, writable: true }),
     setCredential: async (ref, value, username) => ({
       ref,
@@ -123,6 +129,31 @@ test('image proxy requires src and returns raw bytes', async () => {
   const missing = await dispatch({}, makeService(), {}, config, logger, makeReq('/devstudio/api/images'))
   assert.equal(missing.status, 400)
   assert.equal(missing.body.error.code, 'INVALID_ARGUMENT')
+})
+
+test('image diagnosis returns a reason instead of a broken image', async () => {
+  const reply = await dispatch(
+    {},
+    makeService(),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/images/diagnose?src=https%3A%2F%2Fcdn.coding.net%2Fa.png'),
+  )
+  assert.equal(reply.status, 200)
+  assert.equal(reply.body.data.kind, 'not-found')
+  assert.equal(reply.body.data.status, 404)
+  assert.match(reply.body.data.message, /404/)
+
+  const missing = await dispatch(
+    {},
+    makeService(),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/images/diagnose'),
+  )
+  assert.equal(missing.status, 400)
 })
 
 test('session route returns the issue binding', async () => {

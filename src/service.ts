@@ -7,7 +7,15 @@ import { readEnvelope, readResponse } from './coding/envelope.js'
 import { MockCodingClient } from './coding/mock.js'
 import { TtlCache, type CacheResult } from './coding/cache.js'
 import { CodingError, isCodingError } from './coding/errors.js'
-import { resolveCodingImageTarget } from './coding/images.js'
+import {
+  classifyImageFailure,
+  imageRequestHeaders,
+  isAllowedCodingImageHost,
+  resolveCodingImageTarget,
+  type CodingImageTarget,
+  type ImageDiagnosis,
+} from './coding/images.js'
+import { isSignedUrlExpired } from './coding/image-url.js'
 import {
   normalizeAttachmentUrlFrom,
   normalizeComments,
@@ -355,38 +363,133 @@ export class CodingService {
    */
   async fetchImage(source: string): Promise<{ contentType: string; data: Buffer }> {
     const target = resolveCodingImageTarget(source, this.config)
+    if (isSignedUrlExpired(target.url)) {
+      throw new CodingError('AUTH_EXPIRED', '图片签名已过期，请刷新事项后重试')
+    }
+    const result = await this.requestImage(target, true)
+    return { contentType: result.contentType, data: result.data }
+  }
+
+  /**
+   * Re-check a failed image so the UI can distinguish an expired signature, a
+   * host outside the allowlist, and an upstream 4xx instead of showing a
+   * generic broken-image state.
+   */
+  async diagnoseImage(source: string): Promise<ImageDiagnosis> {
+    let target: CodingImageTarget
+    try {
+      target = resolveCodingImageTarget(source, this.config)
+    } catch (error) {
+      if (error instanceof CodingError) {
+        return {
+          ok: false,
+          kind: error.code === 'FORBIDDEN' ? 'host-rejected' : 'invalid',
+          message: error.message,
+        }
+      }
+      return { ok: false, kind: 'invalid', message: '图片地址无效' }
+    }
+
+    const host = target.host
+    if (isSignedUrlExpired(target.url)) {
+      return {
+        ok: false,
+        kind: 'expired',
+        status: 403,
+        host,
+        expired: true,
+        message: '图片签名已过期，请刷新事项后重试',
+      }
+    }
+
+    try {
+      const response = await this.requestImage(target, false)
+      const status = response.response.status
+      await response.response.body?.cancel().catch(() => undefined)
+      if (response.response.ok) {
+        return { ok: true, kind: 'ok', status, host, message: '图片可访问' }
+      }
+      const classified = classifyImageFailure(status, !target.requiresAuth)
+      return {
+        ok: false,
+        ...classified,
+        status,
+        host,
+        ...(classified.kind === 'expired' ? { expired: true } : {}),
+      }
+    } catch (error) {
+      if (error instanceof CodingError) {
+        const kind =
+          error.code === 'FORBIDDEN'
+            ? 'host-rejected'
+            : error.code === 'AUTH_REQUIRED' || error.code === 'AUTH_EXPIRED'
+              ? 'forbidden'
+              : 'network'
+        return { ok: false, kind, message: error.message, host }
+      }
+      return { ok: false, kind: 'network', message: '图片网络请求失败', host }
+    }
+  }
+
+  /**
+   * Shared upstream request. `readBody=false` is the diagnosis probe: it still
+   * validates redirects and the response status but cancels the body.
+   */
+  private async requestImage(
+    target: CodingImageTarget,
+    readBody: boolean,
+  ): Promise<{ contentType: string; data: Buffer; response: Response }> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.config.coding.timeoutMs)
     try {
-      const headers: Record<string, string> = { Accept: 'image/*' }
+      let token: string | undefined
       if (target.requiresAuth) {
-        const token = await this.resolveToken()
+        token = await this.resolveToken()
         if (!token) throw new CodingError('AUTH_REQUIRED', '未配置 CODING 令牌')
-        headers.Authorization =
-          this.config.coding.authMode === 'oauth' ? `Bearer ${token}` : `token ${token}`
       }
       const response = await fetch(target.url, {
         method: 'GET',
-        headers,
+        headers: imageRequestHeaders(target, this.config, token),
         redirect: 'follow',
         signal: controller.signal,
       })
+      if (response.redirected) {
+        const finalHost = new URL(response.url).hostname
+        if (!isAllowedCodingImageHost(finalHost, this.config)) {
+          await response.body?.cancel().catch(() => undefined)
+          throw new CodingError('FORBIDDEN', `图片重定向到不允许的域名 ${finalHost}`)
+        }
+      }
+      if (!readBody) {
+        return { contentType: '', data: Buffer.alloc(0), response }
+      }
       if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined)
+        if (response.status === 401 || response.status === 403) {
+          throw new CodingError(
+            target.requiresAuth ? 'FORBIDDEN' : 'AUTH_EXPIRED',
+            `图片请求失败 (${response.status})`,
+          )
+        }
+        if (response.status === 404) throw new CodingError('NOT_FOUND', '图片不存在 (404)')
+        if (response.status === 429) throw new CodingError('RATE_LIMITED', '图片请求过于频繁 (429)', 1)
         throw new CodingError('UPSTREAM_ERROR', `图片请求失败 (${response.status})`)
       }
       const contentType = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
       if (!contentType.startsWith('image/')) {
+        await response.body?.cancel().catch(() => undefined)
         throw new CodingError('UPSTREAM_ERROR', '上游返回的不是图片')
       }
       const length = Number(response.headers.get('content-length') ?? 0)
       if (Number.isFinite(length) && length > MAX_IMAGE_BYTES) {
+        await response.body?.cancel().catch(() => undefined)
         throw new CodingError('UPSTREAM_ERROR', '图片超过大小限制')
       }
       const data = Buffer.from(await response.arrayBuffer())
       if (data.length > MAX_IMAGE_BYTES) {
         throw new CodingError('UPSTREAM_ERROR', '图片超过大小限制')
       }
-      return { contentType, data }
+      return { contentType, data, response }
     } catch (error) {
       if (error instanceof CodingError) throw error
       if ((error as Error)?.name === 'AbortError') {

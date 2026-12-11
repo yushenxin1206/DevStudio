@@ -124,8 +124,21 @@ export {
 } from './skills.js'
 export { MockCodingClient, mockAttachmentContent } from './coding/mock.js'
 export { CodingClient } from './coding/client.js'
-export { normalizeImageReference, isPresignedImageUrl, isCodingImageHost, decodeHtmlEntities } from './coding/image-url.js'
-export { resolveCodingImageTarget, isAllowedCodingImageHost, codingBaseUrl } from './coding/images.js'
+export {
+  normalizeImageReference,
+  isPresignedImageUrl,
+  isCodingImageHost,
+  getSignedUrlExpiry,
+  isSignedUrlExpired,
+  decodeHtmlEntities,
+} from './coding/image-url.js'
+export {
+  resolveCodingImageTarget,
+  imageRequestHeaders,
+  classifyImageFailure,
+  isAllowedCodingImageHost,
+  codingBaseUrl,
+} from './coding/images.js'
 export { getBinding, getBindingBySession, putBinding } from './runs/bindings.js'
 export { FileKV } from './kv.js'
 export { ensureIssueSession, renderIssueContext, resolveWorkspaceRoot, SessionRuntime } from './runs/launcher.js'

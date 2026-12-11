@@ -67,6 +67,15 @@ export interface SkillUploadResult {
   warnings: string[]
 }
 
+export interface ImageDiagnosis {
+  ok: boolean
+  kind: 'ok' | 'expired' | 'not-found' | 'forbidden' | 'host-rejected' | 'invalid' | 'upstream' | 'network' | 'unknown'
+  message: string
+  status?: number
+  host?: string
+  expired?: boolean
+}
+
 export class ApiError extends Error {
   readonly code: string
   readonly status: number
@@ -188,6 +197,9 @@ export const api = {
     request<{ url: string }>(
       `/api/projects/${encodeURIComponent(project)}/issues/${code}/attachments/${encodeURIComponent(fileId)}/url`,
     ),
+  /** Explain why an image proxy request failed (expired signature, host, 404). */
+  diagnoseImage: (source: string) =>
+    request<ImageDiagnosis>(`/api/images/diagnose?src=${encodeURIComponent(source)}`),
   /** Create or reuse the single conversation bound to an issue. */
   openSession: (project: string, issueCode: number) =>
     request<SessionView>('/api/sessions', {

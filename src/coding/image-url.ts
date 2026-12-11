@@ -49,6 +49,27 @@ export function isPresignedImageUrl(url: string): boolean {
   return /(?:^|[?&])(?:signature|expires)=/.test(decoded)
 }
 
+/**
+ * Read `X-Amz-Date` + `X-Amz-Expires` even when they live inside a
+ * percent-encoded thumbor path. Returns epoch milliseconds, or undefined when
+ * the URL has no complete expiry information.
+ */
+export function getSignedUrlExpiry(url: string): number | undefined {
+  const decoded = safeDecode(url)
+  const date = /[?&]X-Amz-Date=([^&]+)/i.exec(decoded)?.[1]
+  const expires = /[?&]X-Amz-Expires=(\d+)/i.exec(decoded)?.[1]
+  if (!date || !expires) return undefined
+  const start = parseAmzDate(date)
+  if (start === undefined) return undefined
+  return start + Number(expires) * 1000
+}
+
+/** True when a signed URL carries a complete, already-past expiry. */
+export function isSignedUrlExpired(url: string, now = Date.now()): boolean {
+  const expiry = getSignedUrlExpiry(url)
+  return expiry !== undefined && expiry <= now
+}
+
 export function decodeHtmlEntities(value: string): string {
   return value
     .replace(/&lt;/g, '<')
@@ -84,4 +105,17 @@ function safeDecode(value: string): string {
   } catch {
     return value
   }
+}
+
+function parseAmzDate(value: string): number | undefined {
+  const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(value)
+  if (!match) return undefined
+  return Date.UTC(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+    Number(match[6]),
+  )
 }

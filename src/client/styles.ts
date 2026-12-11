@@ -749,7 +749,24 @@ export const workspaceCss = `
   font-weight: 700;
 }
 .ds-md-image-error-text { color: var(--ds-muted); }
+.ds-md-image-error-code,
+.ds-md-image-error-host {
+  padding: 1px 5px;
+  border-radius: var(--ds-radius-xs);
+  background: var(--ds-surface-3);
+  color: var(--ds-faint);
+  font-family: var(--ds-mono);
+  font-size: 10px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ds-md-image-error-alt { color: var(--ds-faint); overflow-wrap: anywhere; }
+.ds-md-image-error[data-reason="expired"] .ds-md-image-error-icon {
+  background: var(--ds-amber-soft, var(--ds-red-soft));
+  color: var(--ds-amber, var(--ds-red));
+}
 .ds-md-lightbox {
   position: fixed;
   inset: 0;
