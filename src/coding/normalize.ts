@@ -76,7 +76,8 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
     statusType: str(record.IssueStatusType),
     priority: priorityLabel(priorityCode),
     priorityCode,
-    assigneeId: codeText(record.AssigneeId) ?? codeText(assignee.Id) ?? codeText(firstAssignee.Id),
+    assigneeId:
+      userId(assignee.Id) ?? userId(firstAssignee.Id) ?? userId(record.AssigneeId),
     assigneeName:
       str(assignee.Name) ?? str(firstAssignee.Name) ?? str(record.AssigneeName),
     iterationCode: codeText(iteration.Code) ?? codeText(record.IterationCode),
@@ -250,6 +251,16 @@ function num(value: unknown): number | undefined {
 function codeText(value: unknown): string | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value)
   return str(value)
+}
+
+/**
+ * Assignee identity used by the `ASSIGNEE` condition. The contract wants a
+ * user id; `AssigneeId` is only a fallback because some payloads omit it or
+ * send 0 while the user object still carries the real id.
+ */
+function userId(value: unknown): string | undefined {
+  const text = codeText(value)
+  return text && text !== '0' ? text : undefined
 }
 
 function bool(value: unknown): boolean {

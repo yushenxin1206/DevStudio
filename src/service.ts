@@ -665,7 +665,24 @@ export function buildConditions(
   if (query.statusTypes?.length) conditions.push({ Key: 'STATUS_TYPE', Value: query.statusTypes.join(',') })
   if (query.priorities?.length) conditions.push({ Key: 'PRIORITY', Value: query.priorities.join(',') })
   const assignees = query.assignees ?? []
-  const assigneeIds = assignees.filter((value) => value !== 'UNSPECIFIC')
+  // `ASSIGNEE` takes comma-separated user ids. Names, member-scoped ids from
+  // other contexts, or an empty value would make CODING ignore the condition
+  // and return every assignee, so reject them instead of sending them.
+  const assigneeIds = [
+    ...new Set(
+      assignees
+        .filter((value) => value !== 'UNSPECIFIC')
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ),
+  ]
+  const invalidAssignee = assigneeIds.find((value) => !/^[1-9]\d*$/.test(value))
+  if (invalidAssignee !== undefined) {
+    throw new CodingError(
+      'INVALID_ARGUMENT',
+      `负责人筛选值必须是用户 ID，收到 ${invalidAssignee}；未指派请使用 UNSPECIFIC`,
+    )
+  }
   if (assigneeIds.length) conditions.push({ Key: 'ASSIGNEE', Value: assigneeIds.join(',') })
   else if (assignees.includes('UNSPECIFIC')) conditions.push({ Key: 'ASSIGNEE', ConstValue: 'UNSPECIFIC' })
   if (query.keyword) conditions.push({ Key: 'KEYWORD', Value: query.keyword })

@@ -767,7 +767,7 @@ export class MockCodingClient implements CodingApi {
     }
     const iteration = valueOf('ITERATION')
     const status = valueOf('STATUS')
-    const assignee = conditions.get('ASSIGNEE')
+    const assigneeFilter = readAssigneeCondition(conditions.get('ASSIGNEE'))
     const priority = valueOf('PRIORITY')
     const keyword = valueOf('KEYWORD').toLowerCase()
     const issueTypes = valueOf('ISSUE_TYPE')
@@ -787,13 +787,11 @@ export class MockCodingClient implements CodingApi {
       if (statusTypes.length > 0 && !statusTypes.includes(String(issue.IssueStatusType))) return false
       if (iteration && String(issue.Iteration.Code) !== iteration) return false
       if (status && !matchesMultiValue(status, issue.IssueStatusId)) return false
-      if (assignee) {
-        if (String(assignee.ConstValue ?? '') === 'UNSPECIFIC') {
-          if ((issue.Assignee?.Id ?? 0) !== 0) return false
-        } else {
-          const ids = assignee.Value === undefined ? '' : String(assignee.Value)
-          if (ids && !matchesMultiValue(ids, issue.Assignee?.Id ?? 0)) return false
-        }
+      if (assigneeFilter) {
+        const current = issue.Assignee?.Id ?? 0
+        if (assigneeFilter.unspecified) {
+          if (current !== 0) return false
+        } else if (!assigneeFilter.ids.includes(String(current))) return false
       }
       if (priority && !matchesMultiValue(priority, issue.Priority)) return false
       if (keyword && !`${issue.Code} ${issue.Name}`.toLowerCase().includes(keyword)) return false
@@ -970,4 +968,40 @@ function matchesMultiValue(condition: string, value: unknown): boolean {
   return wanted.some((item) =>
     item === 'UNSPECIFIC' ? actual === '0' || actual === '' : item === actual,
   )
+}
+
+/**
+ * Mirror the documented `ASSIGNEE` contract: `Value` is a comma-separated list
+ * of user ids and `ConstValue` is only `UNSPECIFIC`. The mock used to stringify
+ * anything, which hid malformed filters (names, arrays, empty values) that the
+ * real gateway answers by ignoring the condition.
+ */
+function readAssigneeCondition(
+  condition: Record<string, unknown> | undefined,
+): { ids: string[]; unspecified: boolean } | undefined {
+  if (!condition) return undefined
+  const { ConstValue, Value } = condition
+  if (ConstValue !== undefined && ConstValue !== null && ConstValue !== '') {
+    if (ConstValue !== 'UNSPECIFIC') {
+      throw mockError('InvalidParameter', 'ASSIGNEE 的 ConstValue 只支持 UNSPECIFIC')
+    }
+    if (Value !== undefined && Value !== null) {
+      throw mockError('InvalidParameter', 'ASSIGNEE 的 Value 与 ConstValue 不能同时使用')
+    }
+    return { ids: [], unspecified: true }
+  }
+  if (Value === undefined || Value === null) return undefined
+  if (typeof Value !== 'string') {
+    throw mockError('InvalidParameter', 'ASSIGNEE 的 Value 必须是逗号分隔的用户 ID 字符串')
+  }
+  const ids = Value.split(',').map((item) => item.trim()).filter(Boolean)
+  if (ids.length === 0) {
+    throw mockError('InvalidParameter', 'ASSIGNEE 的 Value 不能为空；未指派请使用 UNSPECIFIC')
+  }
+  for (const id of ids) {
+    if (!/^[1-9]\d*$/.test(id)) {
+      throw mockError('InvalidParameter', `ASSIGNEE 的值必须是用户 ID，收到 ${id}`)
+    }
+  }
+  return { ids, unspecified: false }
 }

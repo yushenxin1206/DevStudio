@@ -266,8 +266,34 @@ test('mock issue list filters assignee and priority server-side', async () => {
   )
   assert.deepEqual(byPriority.map((issue) => issue.code), [101])
 
-  const unassigned = normalizeIssues(await query([{ Key: 'ASSIGNEE', Value: 'UNSPECIFIC' }]))
+  const unassigned = normalizeIssues(await query([{ Key: 'ASSIGNEE', ConstValue: 'UNSPECIFIC' }]))
   assert.deepEqual(unassigned.map((issue) => issue.code), [])
+})
+
+test('mock rejects ASSIGNEE conditions that the real gateway would ignore', async () => {
+  const client = new MockCodingClient()
+  const query = (conditions) =>
+    client.call('DescribeIssueList', {
+      ProjectName: 'devstudio-demo',
+      IssueType: 'ALL',
+      Conditions: conditions,
+      SortKey: 'UPDATED_AT',
+      SortValue: 'DESC',
+      Offset: 0,
+      Limit: 50,
+    })
+
+  await assert.rejects(
+    () => query([{ Key: 'ASSIGNEE', Value: [1] }]),
+    /Value 必须是逗号分隔的用户 ID 字符串/,
+  )
+  await assert.rejects(() => query([{ Key: 'ASSIGNEE', Value: '周宁' }]), /必须是用户 ID/)
+  await assert.rejects(() => query([{ Key: 'ASSIGNEE', Value: '' }]), /不能为空/)
+  await assert.rejects(
+    () => query([{ Key: 'ASSIGNEE', Value: '1', ConstValue: 'UNSPECIFIC' }]),
+    /不能同时使用/,
+  )
+  await assert.rejects(() => query([{ Key: 'ASSIGNEE', ConstValue: 'ANY' }]), /只支持 UNSPECIFIC/)
 })
 
 test('mock issue list filters status by IssueStatusId, not by name', async () => {

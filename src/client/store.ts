@@ -754,7 +754,8 @@ function mergeOptions(previous: FilterOption[], next: FilterOption[]): FilterOpt
 function assigneeOptionsFrom(issues: IssueSummary[]): FilterOption[] {
   const map = new Map<string, string>()
   for (const issue of issues) {
-    if (!issue.assigneeId || issue.assigneeId === '0') continue
+    // Only concrete user ids are valid `ASSIGNEE` values; skip 0/names.
+    if (!issue.assigneeId || !/^[1-9]\d*$/.test(issue.assigneeId)) continue
     map.set(issue.assigneeId, issue.assigneeName || `用户 #${issue.assigneeId}`)
   }
   return [...map.entries()].map(([value, label]) => ({ value, label }))
@@ -901,7 +902,9 @@ function restoreFilters(): Partial<ViewState> {
         keyword: typeof filters.keyword === 'string' ? filters.keyword : '',
         types: stringArray(filters.types),
         statusIds: stringArray(filters.statusIds),
-        assignees: stringArray(filters.assignees),
+        assignees: stringArray(filters.assignees).filter(
+          (value) => value === 'UNSPECIFIC' || /^[1-9]\d*$/.test(value),
+        ),
         priorities: stringArray(filters.priorities),
       },
       statusOptions: optionsArray(parsed.statusOptions),

@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   CodingClient,
   MockCodingClient,
+  buildConditions,
   normalizeComments,
   normalizeCurrentUser,
   normalizeIssueDetail,
@@ -12,6 +13,23 @@ import {
   normalizeProjects,
   normalizeRelations,
 } from '../lib/index.js'
+
+test('buildConditions sends ASSIGNEE as comma-separated user ids', () => {
+  const assignee = (query) => buildConditions(query).find((item) => item.Key === 'ASSIGNEE')
+
+  assert.deepEqual(assignee({ assignees: ['12', '7', '12'] }), { Key: 'ASSIGNEE', Value: '12,7' })
+  assert.deepEqual(assignee({ assignees: ['UNSPECIFIC'] }), {
+    Key: 'ASSIGNEE',
+    ConstValue: 'UNSPECIFIC',
+  })
+  assert.deepEqual(assignee({ assignees: ['UNSPECIFIC', '12'] }), { Key: 'ASSIGNEE', Value: '12' })
+  assert.equal(assignee({}), undefined)
+})
+
+test('buildConditions rejects ASSIGNEE values that are not user ids', () => {
+  assert.throws(() => buildConditions({ assignees: ['周宁'] }), /负责人筛选值必须是用户 ID/)
+  assert.throws(() => buildConditions({ assignees: ['0'] }), /负责人筛选值必须是用户 ID/)
+})
 
 test('mock and live clients share the same request/response contract', async () => {
   const mock = new MockCodingClient()
