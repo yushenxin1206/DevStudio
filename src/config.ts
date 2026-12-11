@@ -22,6 +22,10 @@ export interface CodingConfig {
   actionWhitelist: string[]
   /** Maximum characters in the generic tool's returned JSON string. */
   maxResultChars: number
+  /** Only this git host may be cloned/fetched by the read-only git tool. */
+  gitHost: string
+  /** Local directory (absolute, or relative to workspace.root) holding clones. */
+  gitRoot: string
 }
 
 export interface CacheConfig {
@@ -67,6 +71,8 @@ export const Config = z.object({
     timeoutMs: z.number().step(1).min(1000).max(120_000).default(15_000).volatile(),
     actionWhitelist: z.array(z.string()).default([...DEFAULT_ACTION_WHITELIST]).volatile(),
     maxResultChars: z.number().step(1).min(1_000).max(10_000_000).default(100_000).volatile(),
+    gitHost: z.string().default('e.coding.udp.cntaiping.com').volatile(),
+    gitRoot: z.string().default('.devstudio/git').volatile(),
   }).default({}),
   cache: z.object({
     projectsTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(600_000).volatile(),
@@ -104,6 +110,8 @@ export function normalizeConfig(raw: unknown): Config {
       timeoutMs: intOr(coding.timeoutMs, 15_000),
       actionWhitelist: normalizeActionWhitelist(readValue(coding.actionWhitelist)),
       maxResultChars: intOr(coding.maxResultChars, 100_000),
+      gitHost: stringOr(coding.gitHost, 'e.coding.udp.cntaiping.com'),
+      gitRoot: stringOr(coding.gitRoot, '.devstudio/git'),
     },
     cache: {
       projectsTtlMs: intOr(cache.projectsTtlMs, 600_000),

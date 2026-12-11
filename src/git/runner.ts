@@ -1,0 +1,327 @@
+import { spawn } from 'node:child_process'
+import { mkdir, stat } from 'node:fs/promises'
+import { isAbsolute, join, resolve, sep } from 'node:path'
+import { CodingError } from '../coding/errors.js'
+
+/** Read-only git operations exposed to the agent. Push and remote writes are absent by design. */
+export type GitAction =
+  | 'clone'
+  | 'fetch'
+  | 'pull'
+  | 'ls-remote'
+  | 'status'
+  | 'log'
+  | 'branch'
+  | 'checkout'
+  | 'switch'
+
+const ACTIONS = new Set<string>([
+  'clone',
+  'fetch',
+  'pull',
+  'ls-remote',
+  'status',
+  'log',
+  'branch',
+  'checkout',
+  'switch',
+])
+
+const NETWORK_ACTIONS = new Set<GitAction>(['clone', 'fetch', 'pull', 'ls-remote'])
+const BRANCH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+export interface GitCredential {
+  username?: string
+  token?: string
+}
+
+export interface GitRunInput {
+  action: GitAction | string
+  repo: string
+  branch?: string
+  ref?: string
+  depth?: number
+  limit?: number
+}
+
+export interface GitRunResult {
+  action: GitAction
+  repo: string
+  directory?: string
+  exitCode: number
+  stdout: string
+  stderr: string
+}
+
+export interface GitRunnerOptions {
+  /** Absolute directory that contains every clone. */
+  root: string
+  /** Only this http(s) host may receive credentials. */
+  host: string
+  credential: () => Promise<GitCredential>
+  timeoutMs?: number
+  maxOutputChars?: number
+}
+
+/**
+ * Runs git without a shell. Credentials travel in the child environment as an
+ * http Authorization config pair, never in argv, the remote URL, or git config
+ * files. Operations on the same repository are serialized to avoid index locks.
+ */
+export class GitRunner {
+  private readonly root: string
+  private readonly queues = new Map<string, Promise<unknown>>()
+
+  constructor(private readonly options: GitRunnerOptions) {
+    this.root = resolve(options.root)
+  }
+
+  async run(input: GitRunInput): Promise<GitRunResult> {
+    const action = String(input.action ?? '') as GitAction
+    if (!ACTIONS.has(action)) {
+      throw new CodingError('INVALID_ARGUMENT', `不支持的 git 操作 ${action || '(缺失)'}`)
+    }
+    const target = await this.resolveTarget(action, String(input.repo ?? ''))
+    const key = target.directory ?? target.url ?? target.repo
+    return this.serialize(key, () => this.execute(action, target, input))
+  }
+
+  private serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(key) ?? Promise.resolve()
+    const next = previous.catch(() => undefined).then(task)
+    this.queues.set(key, next)
+    void next.finally(() => {
+      if (this.queues.get(key) === next) this.queues.delete(key)
+    }).catch(() => undefined)
+    return next
+  }
+
+  private async resolveTarget(
+    action: GitAction,
+    repo: string,
+  ): Promise<{ repo: string; url?: string; directory?: string }> {
+    if (!repo.trim()) throw new CodingError('INVALID_ARGUMENT', 'repo 必填')
+    if (action === 'clone' || action === 'ls-remote') {
+      const url = parseRemote(repo.trim(), this.options.host)
+      const name = repoName(url)
+      if (action === 'ls-remote') return { repo: name, url }
+      const directory = this.joinInside(name)
+      await mkdir(this.root, { recursive: true })
+      const exists = await stat(directory).then(() => true).catch(() => false)
+      if (exists) throw new CodingError('INVALID_ARGUMENT', `目录 ${name} 已存在；请使用 fetch 或 pull`)
+      return { repo: name, url, directory }
+    }
+    const name = repo.trim()
+    if (!NAME_PATTERN.test(name) || name === '.' || name === '..') {
+      throw new CodingError('INVALID_ARGUMENT', 'repo 必须是 Git 根目录下的单级仓库名')
+    }
+    const directory = this.joinInside(name)
+    const exists = await stat(directory).then((info) => info.isDirectory()).catch(() => false)
+    if (!exists) throw new CodingError('INVALID_ARGUMENT', `仓库 ${name} 尚未 clone`)
+    return { repo: name, directory }
+  }
+
+  private joinInside(name: string): string {
+    const directory = resolve(join(this.root, name))
+    if (directory !== this.root && !directory.startsWith(this.root.endsWith(sep) ? this.root : this.root + sep)) {
+      throw new CodingError('INVALID_ARGUMENT', '仓库路径越界')
+    }
+    if (isAbsolute(name) || name.includes('/') || name.includes('\\')) {
+      throw new CodingError('INVALID_ARGUMENT', '仓库名不能包含路径分隔符')
+    }
+    return directory
+  }
+
+  private async execute(
+    action: GitAction,
+    target: { repo: string; url?: string; directory?: string },
+    input: GitRunInput,
+  ): Promise<GitRunResult> {
+    const branch = input.branch === undefined ? undefined : validateBranch(input.branch)
+    const ref = input.ref === undefined ? undefined : validateBranch(input.ref)
+    const depth = input.depth === undefined ? undefined : clampInt(input.depth, 1, 100, 'depth')
+    const limit = input.limit === undefined ? 20 : clampInt(input.limit, 1, 200, 'limit')
+
+    const args = buildArgs(action, target.url, branch, ref, depth, limit)
+    const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+    const secrets: string[] = []
+    if (NETWORK_ACTIONS.has(action)) {
+      const credential = await this.options.credential()
+      if (!credential.username || !credential.token) {
+        throw new CodingError('AUTH_REQUIRED', 'Git 需要「令牌用户名」和「访问令牌」')
+      }
+      const basic = Buffer.from(`${credential.username}:${credential.token}`).toString('base64')
+      // Git reads these as config without writing any file or exposing argv.
+      env.GIT_CONFIG_COUNT = '2'
+      env.GIT_CONFIG_KEY_0 = 'credential.helper'
+      env.GIT_CONFIG_VALUE_0 = ''
+      env.GIT_CONFIG_KEY_1 = 'http.extraHeader'
+      env.GIT_CONFIG_VALUE_1 = `Authorization: Basic ${basic}`
+      secrets.push(credential.token, basic, `${credential.username}:${credential.token}`)
+    }
+
+    const cwd = action === 'clone' || action === 'ls-remote' ? this.root : target.directory!
+    const result = await runProcess('git', args, {
+      cwd,
+      env,
+      timeoutMs: this.options.timeoutMs ?? 120_000,
+      maxOutputChars: this.options.maxOutputChars ?? 100_000,
+    })
+    return {
+      action,
+      repo: target.repo,
+      ...(target.directory ? { directory: target.directory } : {}),
+      exitCode: result.exitCode,
+      stdout: redact(result.stdout, secrets),
+      stderr: redact(result.stderr, secrets),
+    }
+  }
+}
+
+function parseRemote(repo: string, host: string): string {
+  let url: URL
+  try {
+    url = new URL(repo)
+  } catch {
+    throw new CodingError('INVALID_ARGUMENT', 'repo 必须是完整的 http(s) 仓库地址')
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new CodingError('INVALID_ARGUMENT', '仅支持 http/https 仓库地址')
+  }
+  if (url.username || url.password) {
+    throw new CodingError('INVALID_ARGUMENT', '仓库地址不能包含用户名或令牌')
+  }
+  if (url.host.toLowerCase() !== host.trim().toLowerCase()) {
+    throw new CodingError('INVALID_ARGUMENT', `仓库主机必须是配置的 Git 主机 ${host}`)
+  }
+  return url.toString()
+}
+
+function repoName(url: string): string {
+  const path = new URL(url).pathname.replace(/\/+$/, '')
+  const last = path.split('/').pop() ?? ''
+  const name = last.replace(/\.git$/i, '')
+  if (!NAME_PATTERN.test(name)) {
+    throw new CodingError('INVALID_ARGUMENT', '无法从仓库地址推断合法目录名')
+  }
+  return name
+}
+
+function validateBranch(value: string): string {
+  const branch = value.trim()
+  if (!BRANCH_PATTERN.test(branch) || branch.includes('..') || branch.startsWith('-')) {
+    throw new CodingError('INVALID_ARGUMENT', `分支名无效：${value}`)
+  }
+  return branch
+}
+
+function clampInt(value: number, min: number, max: number, field: string): number {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new CodingError('INVALID_ARGUMENT', `${field} 必须是 ${min}-${max} 的整数`)
+  }
+  return value
+}
+
+function buildArgs(
+  action: GitAction,
+  url: string | undefined,
+  branch: string | undefined,
+  ref: string | undefined,
+  depth: number | undefined,
+  limit: number,
+): string[] {
+  switch (action) {
+    case 'clone':
+      return ['clone', '--quiet', ...(depth ? ['--depth', String(depth)] : []), url!, repoNameOrEmpty(url!)]
+    case 'ls-remote':
+      return ['ls-remote', url!, ...(branch ? [branch] : [])]
+    case 'fetch':
+      return ['fetch', '--prune', 'origin', ...(branch ? [branch] : [])]
+    case 'pull':
+      return ['pull', '--ff-only', ...(branch ? ['origin', branch] : [])]
+    case 'status':
+      return ['status', '--porcelain=v1', '--branch']
+    case 'log':
+      return ['log', `-n${limit}`, '--date=short', '--pretty=format:%h %ad %s', ...(ref ? [ref] : [])]
+    case 'branch':
+      return ['branch', '--list']
+    case 'checkout':
+      if (!branch) throw new CodingError('INVALID_ARGUMENT', 'checkout 需要 branch')
+      return ['checkout', branch]
+    case 'switch':
+      if (!branch) throw new CodingError('INVALID_ARGUMENT', 'switch 需要 branch')
+      return ['switch', branch]
+  }
+}
+
+function repoNameOrEmpty(url: string): string {
+  return repoName(url)
+}
+
+/** Token, base64 header, and URL userinfo are removed from every result. */
+export function redactGitOutput(text: string, secrets: string[] = []): string {
+  let output = text
+  for (const secret of secrets) {
+    if (secret.length >= 4) output = output.split(secret).join('***')
+  }
+  return output.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1***@')
+}
+
+function redact(text: string, secrets: string[]): string {
+  return redactGitOutput(text, secrets)
+}
+
+function runProcess(
+  command: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; maxOutputChars: number },
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(command, args, { cwd: options.cwd, env: options.env, shell: false })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill('SIGKILL')
+      resolvePromise({
+        exitCode: 124,
+        stdout: truncate(stdout, options.maxOutputChars),
+        stderr: `${stderr}\n[已超时] git ${args[0]} 超过 ${options.timeoutMs}ms`.trim(),
+      })
+    }, options.timeoutMs)
+    child.stdout.on('data', (chunk) => {
+      stdout = appendCapped(stdout, chunk, options.maxOutputChars)
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr = appendCapped(stderr, chunk, options.maxOutputChars)
+    })
+    child.on('error', (error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      reject(new CodingError('UPSTREAM_ERROR', `无法执行 git：${error.message}`))
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolvePromise({
+        exitCode: code ?? 1,
+        stdout: truncate(stdout, options.maxOutputChars),
+        stderr: truncate(stderr, options.maxOutputChars),
+      })
+    })
+  })
+}
+
+function appendCapped(current: string, chunk: Buffer, max: number): string {
+  if (current.length >= max) return current
+  return current + chunk.toString('utf8').slice(0, max - current.length)
+}
+
+function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}\n[已截断]` : text
+}

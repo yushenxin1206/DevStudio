@@ -6,6 +6,7 @@ import { SessionRuntime } from './runs/launcher.js'
 import { registerOpenApiApproval } from './tools/openapi-approval.js'
 import { registerOpenApiAudit } from './tools/openapi-audit.js'
 import { registerOpenApiTool } from './tools/openapi.js'
+import { registerGitTool } from './tools/git.js'
 import {
   BundledSkillCatalog,
   MANAGED_SKILL_PROVIDER,
@@ -84,6 +85,7 @@ export function apply(ctx: any, rawConfig: unknown): void {
 
   registerRoutes(ctx, service, runtime, config, logger, skillCatalog)
   registerOpenApiTool(ctx, service)
+  registerGitTool(ctx, service, config)
   registerOpenApiApproval(ctx, service)
   registerOpenApiAudit(ctx)
   registerWriteCacheInvalidation(ctx, service)
@@ -108,6 +110,7 @@ function sameNames(left: ReadonlySet<string>, right: ReadonlySet<string>): boole
 export { DEFAULT_ACTION_WHITELIST, normalizeActionWhitelist } from './actions.js'
 export { Config, normalizeConfig, resolveGateway } from './config.js'
 export { encodeCredential, parseCredentialValue } from './service.js'
+export { GitRunner, redactGitOutput } from './git/runner.js'
 export {
   BUNDLED_SKILL_RANK,
   BundledSkillCatalog,

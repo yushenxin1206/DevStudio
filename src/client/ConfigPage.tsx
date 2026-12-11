@@ -58,6 +58,8 @@ const DEFAULTS = {
     timeoutMs: 15_000,
     actionWhitelist: DEFAULT_ACTION_WHITELIST.join('\n'),
     maxResultChars: 100_000,
+    gitHost: 'e.coding.udp.cntaiping.com',
+    gitRoot: '.devstudio/git',
   },
   cache: {
     projectsTtlMs: 600_000,
@@ -108,6 +110,20 @@ const FIELDS: FieldDef[] = [
     kind: 'text',
     placeholder: 'CODING_ACCESS_TOKEN',
     hint: '这里只填 DSH 凭据名称，不保存令牌值。',
+  },
+  {
+    path: ['coding', 'gitHost'],
+    label: 'Git 主机',
+    kind: 'text',
+    placeholder: 'e.coding.udp.cntaiping.com',
+    hint: 'coding_git 只对该主机注入凭据；其它主机一律拒绝。',
+  },
+  {
+    path: ['coding', 'gitRoot'],
+    label: 'Git 目录',
+    kind: 'text',
+    placeholder: '.devstudio/git',
+    hint: 'clone 的本地根目录；相对路径基于 workspace.root。',
   },
   {
     path: ['coding', 'pageSize'],
@@ -182,9 +198,15 @@ const FIELDS: FieldDef[] = [
 ]
 
 const CONNECTION_FIELDS = FIELDS.filter((field) =>
-  ['coding.mode', 'coding.team', 'coding.gateway', 'coding.authMode', 'coding.tokenRef'].includes(
-    field.path.join('.'),
-  ),
+  [
+    'coding.mode',
+    'coding.team',
+    'coding.gateway',
+    'coding.authMode',
+    'coding.tokenRef',
+    'coding.gitHost',
+    'coding.gitRoot',
+  ].includes(field.path.join('.')),
 )
 const REQUEST_FIELDS = FIELDS.filter((field) =>
   ['coding.pageSize', 'coding.maxPages', 'coding.timeoutMs'].includes(field.path.join('.')),

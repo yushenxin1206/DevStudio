@@ -57,6 +57,7 @@ DevStudio 卡片。
    - **网关地址**：通常保持 `https://{team}.coding.net/open-api`；私有部署填完整 API 根地址
    - **鉴权方式**：Token
    - **凭据引用**：保留 `CODING_ACCESS_TOKEN`，或改成你们约定的名称
+   - **Git 主机 / Git 目录**：`coding_git` 的凭据注入主机与本地 clone 根目录
    - **令牌用户名**：CODING 登录用户名，与访问令牌成对保存；真实模式必填，Mock 模式可留空
    - **访问令牌**：粘贴 CODING 访问令牌
    - **Action 白名单 / 返回字符上限**：一般保持默认；白名单默认包含 12 个 Action
@@ -112,6 +113,9 @@ DevStudio 卡片。
 - **用户 ID**：项目列表使用 `DescribeUserProjects`，所需的数字用户 ID 由插件调用
   `DescribeCodingCurrentUser` 自动获取并按连接缓存，无需配置；该调用失败时项目列表
   直接报「获取当前用户失败」和上游错误。
+- **Git 能力**：`coding_git` 仅提供读操作（clone/fetch/pull/ls-remote/status/log/
+  branch/checkout/switch），不支持 push 或写远端；仓库必须位于配置的 Git 目录内，
+  凭据只对配置的 Git 主机注入，不会写入 remote URL 或 `.git/config`。
 - **返回数据**：工具返回 CODING 原始 `Response` 的 JSON 字符串，不做字段归一化；
   超过 `coding.maxResultChars`（默认 100000）会截断并标记 `truncated`，需要完整数据
   时用 PageSize / Limit 分页或缩小查询范围。

@@ -288,6 +288,13 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.doesNotMatch(tool.description, /DescribeUserProjects|CreateIssueComment/)
     assert.doesNotMatch(tool.description, /默认白名单|常用参数|100000/)
     assert.match(tool.description, /已截断|truncated/)
+    const gitTool = tools.get('coding_git')
+    assert.ok(gitTool, 'read-only git tool registered')
+    assert.match(gitTool.description, /push.*未提供|不支持 push/)
+    await assert.rejects(
+      () => gitTool.execute({ action: 'push', repo: 'demo' }, { agent: { id: 'x' } }),
+      /取值无效|不支持 push/,
+    )
     const exec = { agent: { id: sessionId, session: { id: sessionId } } }
     await assert.rejects(
       () => tool.execute({ Action: 'DeleteProject', params: '{}' }, exec),

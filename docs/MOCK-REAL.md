@@ -17,6 +17,8 @@
 | `pageSize` | `50` | 否 | 迭代、事项列表的分页大小 |
 | `maxPages` | `10` | 否 | 列表最多翻页数 |
 | `timeoutMs` | `15000` | 否 | 单次网关请求超时，单位毫秒 |
+| `gitHost` | `e.coding.udp.cntaiping.com` | 否 | `coding_git` 只对该主机注入凭据，其它主机一律拒绝 |
+| `gitRoot` | `.devstudio/git` | 否 | `coding_git` 的 clone 根目录；相对路径基于 `workspace.root` |
 
 ### `cache`
 
@@ -202,6 +204,9 @@ Mock 和真实客户端都使用文档中的 `Response.Error.Code`：
   JSON 字符串，解析成对象后原样透传给 CODING，不改名、不补齐；解析失败或结果不是
   对象时直接报参数错误。缺少业务参数时按上游错误返回，由模型根据注入的项目名称、
   事项类型和事项 ID 自行组装。
+- Git：另注册只读工具 `coding_git`，支持 clone/fetch/pull/ls-remote/status/log/
+  branch/checkout/switch；不支持 push 或任何写远端操作。它只在 `gitHost` 匹配时
+  由服务端注入用户名和令牌，地址与输出都不含凭据，且所有仓库必须位于 `gitRoot` 下。
 - Action 白名单：配置项 `coding.actionWhitelist`，默认是第 5 节的 12 个 Action。
   可在插件配置页逐行编辑；不在白名单中的 Action 会在发请求前直接拒绝。
 - 返回值：统一为 `{ action, data, truncated? }`；`data` 是 CODING 原始 `Response`
