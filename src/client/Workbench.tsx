@@ -194,6 +194,7 @@ export function Workbench({ openSession }: WorkbenchProps) {
             relations={state.relations}
             relationsLoading={state.loading.relations}
             relationsError={state.errors.relations}
+            relationsUnsupported={state.relationsUnsupported}
             trail={state.trail}
             trailIndex={state.trailIndex}
             loading={state.loading.detail}

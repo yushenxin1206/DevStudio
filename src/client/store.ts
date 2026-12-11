@@ -43,10 +43,18 @@ export const EMPTY_FILTERS: IssueFilters = {
   priorities: [],
 }
 
+export type ApiErrorKind =
+  | 'permission'
+  | 'network'
+  | 'not_found'
+  | 'rate_limit'
+  | 'upstream'
+
 export interface ApiErrorView {
   scope: Scope
   code: string
   message: string
+  kind: ApiErrorKind
 }
 
 export interface ViewState {
@@ -68,6 +76,8 @@ export interface ViewState {
   detail?: IssueDetail
   comments: Comment[]
   relations: IssueRelation[]
+  /** True when the issue type has no readable relation source in CODING. */
+  relationsUnsupported: boolean
   /** Detail navigation stack; the active node is `trail[trailIndex]`. */
   trail: TrailNode[]
   trailIndex: number
@@ -98,6 +108,7 @@ const initial: ViewState = {
   showCompletedIssues: false,
   comments: [],
   relations: [],
+  relationsUnsupported: false,
   trail: [],
   trailIndex: 0,
   loading: {},
@@ -144,11 +155,34 @@ function setLoading(scope: Scope, value: boolean): void {
 }
 
 function setError(scope: Scope, error: unknown): void {
-  const view =
-    error instanceof ApiError
-      ? { scope, code: error.code, message: error.message }
-      : { scope, code: 'UPSTREAM_ERROR', message: String((error as Error)?.message ?? error) }
-  set({ errors: { ...state.errors, [scope]: view } })
+  const code = error instanceof ApiError ? error.code : 'UPSTREAM_ERROR'
+  const message =
+    error instanceof ApiError ? error.message : String((error as Error)?.message ?? error)
+  set({
+    errors: {
+      ...state.errors,
+      [scope]: { scope, code, message, kind: errorKind(code) },
+    },
+  })
+}
+
+/** Group upstream failures so the UI can tell "not supported" apart from network/auth. */
+function errorKind(code: string): ApiErrorKind {
+  switch (code) {
+    case 'FORBIDDEN':
+    case 'AUTH_REQUIRED':
+    case 'AUTH_EXPIRED':
+      return 'permission'
+    case 'NOT_FOUND':
+      return 'not_found'
+    case 'RATE_LIMITED':
+      return 'rate_limit'
+    case 'NETWORK_OFFLINE':
+    case 'DSH_UNAVAILABLE':
+      return 'network'
+    default:
+      return 'upstream'
+  }
 }
 
 function clearError(scope: Scope): void {
@@ -312,37 +346,49 @@ export async function loadIssues(
 
 export async function loadDetail(project: string, code: number): Promise<void> {
   const seq = ++detailSeq
-  const relationSeq = ++relationsSeq
+  relationsSeq += 1
   setLoading('detail', true)
-  setLoading('relations', true)
+  setLoading('relations', false)
   clearError('detail')
   clearError('relations')
   try {
-    // Relations fail independently: the detail stays readable and the section
-    // reports its own error instead of being shown as "0 items".
-    const relationTask = api.relations(project, code).then(
-      (result) => ({ ok: true as const, result }),
-      (error: unknown) => ({ ok: false as const, error }),
-    )
-    const [detail, comments, relationOutcome] = await Promise.all([
+    const [detail, comments] = await Promise.all([
       api.issue(project, code),
       api.comments(project, code).catch(() => undefined),
-      relationTask,
     ])
     if (seq !== detailSeq) return
+    // CODING only exposes a requirement-side read API, so only requirements
+    // are allowed to issue the relation request.
+    const relationsSupported = detail.data.type === 'REQUIREMENT'
     set({
       detail: detail.data,
       comments: comments?.data ?? [],
-      relations: relationOutcome.ok ? relationOutcome.result.data : [],
+      relations: [],
+      relationsUnsupported: !relationsSupported,
     })
     setMeta('detail', detail.meta)
-    if (!relationOutcome.ok) setError('relations', relationOutcome.error)
     syncTrailWithDetail(code, detail.data)
+    if (relationsSupported) await loadRelationsFor(project, code, seq)
   } catch (error) {
     if (seq === detailSeq) setError('detail', error)
   } finally {
     if (seq === detailSeq) setLoading('detail', false)
-    if (relationSeq === relationsSeq) setLoading('relations', false)
+  }
+}
+
+/** Load the requirement-side relation list; callers must verify the issue type. */
+async function loadRelationsFor(project: string, code: number, detailSeqAtStart: number): Promise<void> {
+  const seq = ++relationsSeq
+  setLoading('relations', true)
+  clearError('relations')
+  try {
+    const result = await api.relations(project, code)
+    if (seq !== relationsSeq || detailSeqAtStart !== detailSeq) return
+    set({ relations: result.data, relationsUnsupported: false })
+  } catch (error) {
+    if (seq === relationsSeq && detailSeqAtStart === detailSeq) setError('relations', error)
+  } finally {
+    if (seq === relationsSeq) setLoading('relations', false)
   }
 }
 
@@ -350,13 +396,18 @@ export async function loadDetail(project: string, code: number): Promise<void> {
 export async function retryRelations(): Promise<void> {
   const node = activeTrailNode()
   if (!node || !state.project) return
+  if (state.detail?.type !== 'REQUIREMENT') {
+    set({ relations: [], relationsUnsupported: true })
+    clearError('relations')
+    return
+  }
   const seq = ++relationsSeq
   setLoading('relations', true)
   clearError('relations')
   try {
     const result = await api.relations(state.project, node.code, true)
     if (seq !== relationsSeq || activeTrailNode()?.code !== node.code) return
-    set({ relations: result.data })
+    set({ relations: result.data, relationsUnsupported: false })
   } catch (error) {
     if (seq === relationsSeq) setError('relations', error)
   } finally {

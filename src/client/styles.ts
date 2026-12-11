@@ -1007,6 +1007,19 @@ export const workspaceCss = `
 }
 .ds-rel-empty strong { color: var(--ds-ink-2); font-size: 11.5px; font-weight: 600; }
 .ds-rel-empty p { margin: 0; max-width: 260px; color: var(--ds-faint); font-size: 10.5px; line-height: 1.55; }
+.ds-rel-empty.is-info { align-items: flex-start; text-align: left; border-style: solid; }
+.ds-rel-empty.is-info p { max-width: none; }
+.ds-rel-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--ds-surface-3);
+  color: var(--ds-muted);
+  font-size: 9px;
+  font-weight: 600;
+}
 .ds-rel-error {
   display: flex;
   flex-direction: column;

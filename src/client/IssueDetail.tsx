@@ -17,6 +17,7 @@ export function IssueDetail(props: {
   relations: IssueRelation[]
   relationsLoading?: boolean
   relationsError?: ApiErrorView
+  relationsUnsupported?: boolean
   trail: TrailNode[]
   trailIndex: number
   loading?: boolean
@@ -274,7 +275,11 @@ export function IssueDetail(props: {
           <div className="ds-section-head">
             <h3>关联事项</h3>
             <span className="ds-section-count">
-              {props.relationsLoading ? '…' : props.relationsError ? '—' : total}
+              {props.relationsLoading
+                ? '…'
+                : props.relationsError || props.relationsUnsupported
+                  ? '—'
+                  : total}
             </span>
           </div>
 
@@ -282,11 +287,23 @@ export function IssueDetail(props: {
             <div className="ds-rel-state">关联事项加载中…</div>
           ) : props.relationsError ? (
             <div className="ds-rel-error">
-              <strong>关联事项加载失败</strong>
+              <strong>{relationErrorTitle(props.relationsError.kind)}</strong>
               <p>{props.relationsError.message}</p>
               <button type="button" className="ds-rel-retry" onClick={props.onRetryRelations}>
                 重试
               </button>
+            </div>
+          ) : props.relationsUnsupported ? (
+            <div className="ds-rel-empty is-info">
+              <span className="ds-rel-tag">说明</span>
+              <strong>
+                {detail.type === 'DEFECT' ? '缺陷侧关联暂不支持' : '该事项类型暂不支持关联事项'}
+              </strong>
+              <p>
+                {detail.type === 'DEFECT'
+                  ? 'CODING 只提供需求侧的关联查询；缺陷所属需求暂无法在这里读取，因此不再请求接口。'
+                  : 'CODING 的关联接口以需求编号为查询条件，当前事项类型没有可读取的关联来源。'}
+              </p>
             </div>
           ) : total === 0 ? (
             <div className="ds-rel-empty">
@@ -476,6 +493,22 @@ function visibleTrailIndexes(length: number, index: number): number[] {
   if (length <= 4) return Array.from({ length }, (_, position) => position)
   const keep = new Set([0, length - 2, length - 1, index])
   return [...keep].sort((left, right) => left - right)
+}
+
+/** Distinguish permission/network/upstream failures from "not supported". */
+function relationErrorTitle(kind: ApiErrorView['kind']): string {
+  switch (kind) {
+    case 'permission':
+      return '无权限查看关联事项'
+    case 'network':
+      return '网络异常，关联事项加载失败'
+    case 'not_found':
+      return '关联事项不存在或无权访问'
+    case 'rate_limit':
+      return '关联请求过于频繁'
+    default:
+      return '关联接口返回异常'
+  }
 }
 
 function groupRelations(relations: IssueRelation[]): Array<{ type: string; items: IssueRelation[] }> {
