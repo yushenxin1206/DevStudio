@@ -329,12 +329,13 @@ export function IssueList(props: {
                 <span className="ds-issue-body">
                   <span className="ds-issue-title">{issue.title}</span>
                   <span className="ds-issue-meta">
+                    {/* Fixed order: type → status → priority. */}
+                    <span className={`ds-type-label ${issue.type.toLowerCase()}`}>
+                      {typeLabel(issue.type)}
+                    </span>
                     <span className={`ds-pill ${statusTone(issue.statusType, issue.statusName)}`}>
                       <span className="ds-dot" />
                       {issue.statusName || '未知状态'}
-                    </span>
-                    <span className={`ds-type-label ${issue.type.toLowerCase()}`}>
-                      {typeLabel(issue.type)}
                     </span>
                     {priority ? (
                       <span
