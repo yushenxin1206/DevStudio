@@ -21,6 +21,7 @@ import {
   selectProject,
   subscribe,
   toggleColumn,
+  toggleCompletedIterations,
   updateIssueFilter,
 } from './store.js'
 import { workspaceCss } from './styles.js'
@@ -133,11 +134,13 @@ export function Workbench({ openSession }: WorkbenchProps) {
               iteration={state.iteration}
               loadingProjects={state.loading.projects}
               loadingIterations={state.loading.iterations}
+              showCompletedIterations={state.showCompletedIterations}
               error={state.errors.projects ?? state.errors.iterations}
               health={state.health}
               controlsId={SCOPE_PANE_ID}
               onSelectProject={(name) => void selectProject(name)}
               onSelectIteration={(code) => void selectIteration(code)}
+              onToggleCompleted={toggleCompletedIterations}
               onCollapse={() => toggleColumn('scope')}
             />
           )}

@@ -240,6 +240,26 @@ export const workspaceCss = `
   font-weight: 650;
   letter-spacing: .1em;
 }
+.ds-scope-label-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 4px;
+}
+.ds-scope-label-row .ds-scope-label { padding-right: 0; }
+.ds-scope-toggle {
+  border: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ds-accent);
+  font-size: 10.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.ds-scope-toggle:hover { background: var(--ds-accent-soft); }
+.ds-scope-toggle:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 1px; }
 .ds-project-row {
   width: 100%;
   display: flex;

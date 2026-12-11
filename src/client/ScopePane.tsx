@@ -16,14 +16,20 @@ export function ScopePane(props: {
   iteration?: string
   loadingProjects?: boolean
   loadingIterations?: boolean
+  showCompletedIterations: boolean
   error?: ApiErrorView
   health?: ViewState['health']
   controlsId?: string
   onSelectProject: (name: string) => void
   onSelectIteration: (code: string) => void
+  onToggleCompleted: () => void
   onCollapse?: () => void
 }) {
   const error = props.error
+  // The selected iteration stays visible even when it is finished.
+  const visibleIterations = props.showCompletedIterations
+    ? props.iterations
+    : props.iterations.filter((item) => item.status !== 'COMPLETED' || item.code === props.iteration)
   return (
     <div className="ds-pane-inner">
       <div className="ds-pane-head">
@@ -69,16 +75,24 @@ export function ScopePane(props: {
           })
         )}
 
-        <div className="ds-scope-label" style={{ marginTop: 10 }}>
-          迭代
+        <div className="ds-scope-label-row">
+          <div className="ds-scope-label">迭代</div>
+          <button
+            type="button"
+            className="ds-scope-toggle"
+            aria-pressed={props.showCompletedIterations}
+            onClick={props.onToggleCompleted}
+          >
+            {props.showCompletedIterations ? '仅看未结束' : '查看全部'}
+          </button>
         </div>
-        {props.iterations.length === 0 ? (
+        {visibleIterations.length === 0 ? (
           <div className="ds-scope-label" style={{ letterSpacing: 0, fontWeight: 400 }}>
             {props.loadingIterations ? '加载中…' : '暂无迭代'}
           </div>
         ) : (
           <div className="ds-iteration-list">
-            {props.iterations.map((iteration) => {
+            {visibleIterations.map((iteration) => {
               const active = iteration.code === props.iteration
               return (
                 <button

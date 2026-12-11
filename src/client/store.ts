@@ -58,6 +58,8 @@ export interface ViewState {
   issues: IssueSummary[]
   statusOptions: FilterOption[]
   assigneeOptions: FilterOption[]
+  /** Whether the iteration list includes finished iterations. */
+  showCompletedIterations: boolean
   issueCode?: number
   detail?: IssueDetail
   comments: Comment[]
@@ -76,6 +78,7 @@ export interface ViewState {
 const SELECTION_KEY = 'devstudio.selection.v1'
 const LAYOUT_KEY = 'devstudio.layout.v2'
 const FILTERS_KEY = 'devstudio.filters.v1'
+const ITERATION_FILTER_KEY = 'devstudio.iteration-filter.v1'
 const TRAIL_KEY = 'devstudio.trail.v1'
 
 const initial: ViewState = {
@@ -86,6 +89,7 @@ const initial: ViewState = {
   issues: [],
   statusOptions: [],
   assigneeOptions: [],
+  showCompletedIterations: false,
   comments: [],
   relations: [],
   trail: [],
@@ -101,6 +105,7 @@ let state: ViewState = {
   ...restoreSelection(),
   ...restoreLayout(),
   ...restoreFilters(),
+  ...restoreIterationFilter(),
   ...restoreTrail(),
 }
 const listeners = new Set<() => void>()
@@ -394,6 +399,17 @@ export async function selectIteration(iteration: string | undefined): Promise<vo
   persistTrail()
   if (resetPath) notify('已重置浏览路径')
   if (state.project) await loadIssues(state.project, iteration, false)
+}
+
+/** Show or hide finished iterations; the choice survives a page refresh. */
+export function toggleCompletedIterations(): void {
+  const showCompletedIterations = !state.showCompletedIterations
+  set({ showCompletedIterations })
+  try {
+    localStorage.setItem(ITERATION_FILTER_KEY, showCompletedIterations ? 'all' : 'active')
+  } catch {
+    // storage may be unavailable
+  }
 }
 
 export async function selectIssue(code: number): Promise<void> {
@@ -816,6 +832,14 @@ function restoreFilters(): Partial<ViewState> {
       statusOptions: optionsArray(parsed.statusOptions),
       assigneeOptions: optionsArray(parsed.assigneeOptions),
     }
+  } catch {
+    return {}
+  }
+}
+
+function restoreIterationFilter(): Partial<ViewState> {
+  try {
+    return { showCompletedIterations: localStorage.getItem(ITERATION_FILTER_KEY) === 'all' }
   } catch {
     return {}
   }
