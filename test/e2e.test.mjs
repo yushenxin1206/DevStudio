@@ -15,15 +15,20 @@ const logger = {
   error() {},
 }
 
-function fakeAgents(created, injected) {
+function fakeAgents(created, injected, service) {
   const live = new Map()
   const make = (sessionId) => ({
     id: sessionId,
     session: { id: sessionId },
+    ctx: { get: (name) => service(name) },
     followup() {},
     steer() {},
     inject(message) {
-      injected.push({ sessionId, text: message.content.map((part) => part.text).join('\n') })
+      injected.push({
+        sessionId,
+        text: message.content.map((part) => part.text).join('\n'),
+        source: message.source,
+      })
     },
   })
   return {
@@ -85,11 +90,14 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
   let approvalRequest
   let volatile
   let preset = 'workspace-write'
+  const promptSections = []
+  let promptService = { section: (section) => promptSections.push(section) }
   const listeners = new Map()
 
   const ctx = {
     get: (name) => {
       if (name === 'logger') return logger
+      if (name === 'systemPrompt') return promptService
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-model' }) }
       if (name === 'permissionPresets') return { current: () => preset }
       if (name === 'approval') {
@@ -121,7 +129,7 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
         tools.set(definition.name, definition)
       },
     },
-    agents: fakeAgents(created, injected),
+    agents: fakeAgents(created, injected, (name) => ctx.get(name)),
     webServer: {
       register: (registered) => {
         route = registered
@@ -213,7 +221,8 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.match(detail.json.data.description, /!\[架构示意图\]/)
     assert.match(comments.json.data[0].content, /!\[评论截图\]/)
 
-    // Open conversation: context contains only project, type and id.
+    // Open conversation: facts only, registered as an agent-scoped prompt
+    // section so nothing appears in the transcript and no turn is woken.
     const opened = await invoke(route, '/devstudio/api/sessions', 'POST', {
       project: 'devstudio-demo',
       issueCode: 101,
@@ -221,15 +230,19 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.equal(opened.status, 200)
     assert.equal(opened.json.data.created, true)
     assert.equal(created.length, 1)
-    assert.equal(injected.length, 1)
-    assert.match(injected[0].text, /项目名称：devstudio-demo/)
-    assert.match(injected[0].text, /事项类型：REQUIREMENT/)
-    assert.match(injected[0].text, /事项 ID：101/)
-    assert.doesNotMatch(injected[0].text, /一键打开常驻对话/)
-    assert.doesNotMatch(injected[0].text, /验收标准/)
+    assert.equal(injected.length, 0)
+    const issueSections = () => promptSections.filter((section) => section.name === 'devstudio.issue-context')
+    assert.equal(issueSections().length, 1)
+    assert.match(issueSections()[0].text, /项目名称：devstudio-demo/)
+    assert.match(issueSections()[0].text, /事项类型：REQUIREMENT/)
+    assert.match(issueSections()[0].text, /事项 ID：101/)
+    assert.match(issueSections()[0].text, /以下为当前上下文/)
+    assert.doesNotMatch(issueSections()[0].text, /请使用|请查询|coding_open_api/)
+    assert.doesNotMatch(issueSections()[0].text, /一键打开常驻对话/)
+    assert.doesNotMatch(issueSections()[0].text, /验收标准/)
     const sessionId = opened.json.data.sessionId
 
-    // One issue, one persistent conversation.
+    // One issue, one persistent conversation: reopening registers nothing new.
     const reopened = await invoke(route, '/devstudio/api/sessions', 'POST', {
       project: 'devstudio-demo',
       issueCode: 101,
@@ -237,7 +250,18 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.equal(reopened.json.data.sessionId, sessionId)
     assert.equal(reopened.json.data.created, false)
     assert.equal(created.length, 1)
-    assert.equal(injected.length, 1)
+    assert.equal(injected.length, 0)
+    assert.equal(issueSections().length, 1)
+
+    // A resumed agent re-registers the same facts: prompt sections are per process.
+    const createdListeners = listeners.get('agent/created') ?? []
+    assert.equal(createdListeners.length, 1)
+    await createdListeners[0]({
+      agent: { session: { id: sessionId }, ctx: { get: (name) => ctx.get(name) } },
+      source: 'resume',
+    })
+    assert.equal(issueSections().length, 2)
+    assert.match(issueSections()[1].text, /事项 ID：101/)
 
     const session = await invoke(route, `/devstudio/api/sessions/${sessionId}`)
     assert.equal(session.json.data.sessionId, sessionId)
@@ -245,6 +269,22 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.equal(session.json.data.issueCode, 101)
     assert.equal('lastStage' in session.json.data, false)
     assert.equal('artifacts' in session.json.data, false)
+
+    // Host without a prompt registry: degrade to a plugin-attributed context
+    // message, never a message the user could mistake for their own prompt.
+    promptService = undefined
+    const fallback = await invoke(route, '/devstudio/api/sessions', 'POST', {
+      project: 'devstudio-demo',
+      issueCode: 102,
+    })
+    assert.equal(fallback.status, 200)
+    assert.equal(injected.length, 1)
+    assert.equal(injected[0].source.kind, 'devstudio')
+    assert.equal(injected[0].source.form, 'snapshot')
+    assert.equal(injected[0].source.sections[0].text, injected[0].text)
+    assert.match(injected[0].text, /事项 ID：102/)
+    assert.doesNotMatch(injected[0].text, /请使用|请查询|coding_open_api/)
+    promptService = { section: (section) => promptSections.push(section) }
 
     // Approval: Describe actions never ask; writes follow the host preset.
     const nextCalls = []

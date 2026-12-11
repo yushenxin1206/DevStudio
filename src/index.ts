@@ -2,7 +2,7 @@ import { normalizeConfig } from './config.js'
 import { createLogger } from './logging.js'
 import { CodingService, registerWriteCacheInvalidation } from './service.js'
 import { registerRoutes } from './routes.js'
-import { SessionRuntime } from './runs/launcher.js'
+import { registerIssueContextOnAgentCreate, SessionRuntime } from './runs/launcher.js'
 import { registerOpenApiApproval } from './tools/openapi-approval.js'
 import { registerOpenApiAudit } from './tools/openapi-audit.js'
 import { registerOpenApiTool } from './tools/openapi.js'
@@ -108,6 +108,7 @@ export function apply(ctx: any, rawConfig: unknown): void {
   registerOpenApiAudit(ctx)
   registerWriteCacheInvalidation(ctx, service)
   registerSystemPrompt(ctx)
+  registerIssueContextOnAgentCreate(ctx, service, logger)
 
   logger.info(`plugin loaded v${config.version} (gateway=${redactGateway(config.coding.gateway)})`)
 }
@@ -213,7 +214,15 @@ export {
 } from './coding/images.js'
 export { getBinding, getBindingBySession, putBinding } from './runs/bindings.js'
 export { FileKV } from './kv.js'
-export { ensureIssueSession, renderIssueContext, resolveWorkspaceRoot, SessionRuntime } from './runs/launcher.js'
+export {
+  ensureIssueSession,
+  makeContextMessage,
+  registerIssueContextOnAgentCreate,
+  registerIssuePrompt,
+  renderIssueContext,
+  resolveWorkspaceRoot,
+  SessionRuntime,
+} from './runs/launcher.js'
 export { normalizeComments, normalizeCurrentUser, normalizeIssueDetail, normalizeIssues, normalizeIssueStatuses, normalizeIterations, normalizeProjects, normalizeRelations } from './coding/normalize.js'
 export { formatIterationLabel } from './client/presentation.js'
 export { readEnvelope, readResponse, envelope } from './coding/envelope.js'

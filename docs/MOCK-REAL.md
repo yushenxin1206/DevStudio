@@ -200,8 +200,12 @@ Mock 和真实客户端都使用文档中的 `Response.Error.Code`：
   才 `ctx.agents.create()` 并保存绑定。同一事项重复打开永远复用同一个 session。
 - 工作区：创建后调用 `ctx.workspaceRegistry.create(root).attachSession(sessionId)`，
   让原生 Chat 能看到并打开该会话；未提供的宿主（如单测）会跳过这一步。
-- 上下文：创建后只 `agent.inject()` 一条包含「项目名称」「事项类型」和「事项 ID」
-  的消息，不写上下文文件，也不注入标题、描述、评论或关联。
+- 上下文：创建 Agent 后按会话注册一条系统提示段落（`agent.ctx` 作用域，
+  `devstudio.issue-context`），只含「项目名称」「事项类型」和「事项 ID」。它不进入
+  对话记录、不唤醒回合，也不写标题、描述、评论或关联；文本只陈述事实，不要求模型
+  立即查询。宿主没有 `systemPrompt` 服务时退化为一则来源为
+  `{ kind: 'devstudio', form: 'snapshot', sections }` 的上下文消息，Web 端按上下文
+  条目渲染，不会显示成用户发言。会话被恢复/清理/压缩时通过 `agent/created` 重新注册。
 - 工具：只注册一个 `coding_open_api`，入参是 `{ Action, params }`。`params` 是
   JSON 字符串，解析成对象后原样透传给 CODING，不改名、不补齐；解析失败或结果不是
   对象时直接报参数错误。缺少业务参数时按上游错误返回，由模型根据注入的项目名称、

@@ -3,17 +3,26 @@ import type { Config } from '../config.js'
 import type { IssueBinding, IssueDetail } from '../domain.js'
 import { CodingError } from '../coding/errors.js'
 import { resolveRoot } from '../paths.js'
-import type { AgentHandle, Context, UserMessage } from '../types.js'
-import { bindingKey, getBinding, putBinding, sessionBindingKey } from './bindings.js'
+import type { Agent, AgentHandle, Context, PromptRegistryLike, UserMessage } from '../types.js'
+import { bindingKey, getBinding, getBindingBySession, putBinding, sessionBindingKey } from './bindings.js'
 import type { CodingService } from '../service.js'
 
-/** Locally constructed user message (no runtime `@deepseek-ai/*` import). */
-export function makeUserMessage(text: string): UserMessage {
+/**
+ * Model-facing context for an opened issue, attributed to this plugin instead
+ * of the human. DSH accepts any producer-declared `source.kind` on a user-role
+ * message, and the web client renders such a message as a context row; only
+ * `{ kind: 'user' }` is presented as the person's own prompt.
+ */
+export function makeContextMessage(text: string): UserMessage {
   return Object.freeze({
     id: randomUUID(),
     role: 'user',
     content: [{ type: 'text', text }],
-    source: { kind: 'user' },
+    source: {
+      kind: 'devstudio',
+      form: 'snapshot',
+      sections: [{ name: 'devstudio', text }],
+    },
   }) as UserMessage
 }
 
@@ -43,18 +52,58 @@ export function resolveWorkspaceRoot(config: Config, project: string): string {
 }
 
 /**
- * Context injected when a conversation is opened. Deliberately carries only the
- * project, issue type and id; the agent assembles CODING Action parameters from
- * this context and calls `coding_open_api`.
+ * Context for an opened issue. Facts only — project, type and id. The issue
+ * panel already shows the details, so nothing here asks the model to fetch
+ * anything; it calls `coding_open_api` only when a task needs them.
  */
 export function renderIssueContext(input: { project: string; code: number; type: string }): string {
   return [
+    '以下为当前上下文：DevStudio 已打开的事项。',
     `项目名称：${input.project}`,
     `事项类型：${input.type}`,
     `事项 ID：${input.code}`,
-    '',
-    '请使用 coding_open_api 工具查询该事项的详情、评论与关联，Action 与参数按 CODING OpenAPI 传。',
   ].join('\n')
+}
+
+export const ISSUE_CONTEXT_SECTION = 'devstudio.issue-context'
+
+/**
+ * Register the facts as a system-prompt section scoped to one agent, so they
+ * reach the model without appearing in the transcript or waking a turn.
+ * @returns false when the deployment exposes no system-prompt registry.
+ */
+export function registerIssuePrompt(agent: Agent, text: string): boolean {
+  const prompt = agent.ctx?.get<PromptRegistryLike>('systemPrompt')
+  if (!prompt?.section) return false
+  prompt.section({ name: ISSUE_CONTEXT_SECTION, order: 905, text })
+  return true
+}
+
+/**
+ * Re-register the facts whenever the host materializes a bound session in a new
+ * agent (resume, clear, compaction): prompt sections are process-local, and a
+ * freshly created agent has no binding yet, so that path registers directly.
+ */
+export function registerIssueContextOnAgentCreate(
+  ctx: Context,
+  service: CodingService,
+  logger?: { warn(...args: unknown[]): void },
+): void {
+  ctx.on?.('agent/created', async (payload: { agent?: Agent }) => {
+    try {
+      const agent = payload?.agent
+      const sessionId = agent?.session?.id
+      if (agent === undefined || typeof sessionId !== 'string' || sessionId === '') return
+      const binding = await getBindingBySession(service.kvStore, sessionId)
+      if (!binding) return
+      registerIssuePrompt(
+        agent,
+        renderIssueContext({ project: binding.project, code: binding.issueCode, type: binding.issueType }),
+      )
+    } catch (error) {
+      logger?.warn('issue context registration failed', { error: String((error as Error)?.message ?? error) })
+    }
+  })
 }
 
 /**
@@ -131,14 +180,15 @@ export async function ensureIssueSession(
   try {
     await attachToWorkspace(ctx, workspaceRoot, sessionId, true)
     await putBinding(service.kvStore, binding)
-    handle.agent.inject(
-      makeUserMessage(renderIssueContext({ project: input.project, code: detail.code, type: detail.type })),
-    )
+    const facts = renderIssueContext({ project: input.project, code: detail.code, type: detail.type })
+    // Preferred: a per-agent prompt section, invisible to the transcript. Only a
+    // host without a prompt registry falls back to a sourced context message.
+    if (!registerIssuePrompt(handle.agent, facts)) handle.agent.inject(makeContextMessage(facts))
   } catch (error) {
     await service.kvStore.delete(bindingKey(config.coding.team, input.project, input.issueCode))
     await service.kvStore.delete(sessionBindingKey(sessionId))
     await handle.dispose().catch(() => undefined)
-    throw new CodingError('DSH_UNAVAILABLE', `Agent 会话已创建但注入事项上下文失败：${errorMessage(error)}`)
+    throw new CodingError('DSH_UNAVAILABLE', `Agent 会话已创建但写入事项上下文失败：${errorMessage(error)}`)
   }
 
   return {

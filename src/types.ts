@@ -13,19 +13,46 @@ export interface ContentBlock {
   text: string
 }
 
+/** One named contribution inside an injected context snapshot. */
+export interface ContextSection {
+  readonly name: string
+  readonly text: string
+}
+
+/**
+ * Producer-owned attribution for injected context. DSH keeps `kind` for "who
+ * produced this" and `form` for "what kind of thing it is"; the web client
+ * renders any non-`user` source as a context row instead of a user bubble.
+ */
+export interface InjectedContextSource {
+  readonly kind: 'devstudio'
+  readonly form: 'snapshot'
+  readonly sections: readonly ContextSection[]
+}
+
 export interface UserMessage {
   id: string
   role: 'user'
   content: ContentBlock[]
-  source: { kind: 'user' }
+  source: { kind: 'user' } | InjectedContextSource
+}
+
+/**
+ * Host system-prompt registry seam. A registration made through an agent's
+ * scoped context applies to that agent only and never reaches the transcript.
+ */
+export interface PromptRegistryLike {
+  section(section: { name: string; order: number; text: string }): unknown
 }
 
 export interface Agent {
   id: string
-  session?: unknown
+  session?: { id?: string }
   followup(message: UserMessage): void
   steer(message: UserMessage): void
   inject(message: UserMessage): void
+  /** Agent-scoped context; services read here are bound to that scope. */
+  ctx?: { get<T = unknown>(name: string): T | undefined }
 }
 
 /** Host permission preset (`read-only`, `workspace-write`, `danger-full-access`, `auto`, `custom`). */
