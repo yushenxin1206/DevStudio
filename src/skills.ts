@@ -1,6 +1,7 @@
-import { mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
 import type { Logger } from './logging.js'
@@ -42,9 +43,14 @@ export const MANAGED_SKILL_RANK = 500
 export const MANAGED_SKILL_PROVIDER = 'devstudio-managed'
 export const MANAGED_SKILL_SOURCE = 'plugin'
 
+export const SKILL_LIMITS = {
+  maxFiles: 200,
+  maxFileBytes: 2 * 1024 * 1024,
+  maxTotalBytes: 8 * 1024 * 1024,
+}
+
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const DEFAULT_PROVIDER_NAME = 'devstudio-bundled'
-const MAX_UPLOAD_FILES = 20
 
 export interface ParsedSkill {
   name: string
@@ -63,6 +69,12 @@ export interface BundledSkill extends ParsedSkill {
   document: string
 }
 
+export interface SkillFileEntry {
+  /** Path relative to the skill directory. */
+  path: string
+  size: number
+}
+
 export type SkillOrigin = 'bundled' | 'managed'
 
 export interface SkillFileView extends BundledSkill {
@@ -76,6 +88,8 @@ export interface SkillFileView extends BundledSkill {
   enabled: boolean
   /** Winning catalog entry for this name, when the merged registry has one. */
   active: { source: string; provider: string } | null
+  /** Additional files beside SKILL.md, sorted by path. */
+  files: SkillFileEntry[]
 }
 
 export interface SkillCatalogView {
@@ -101,8 +115,10 @@ export interface BundledSkillRegistration {
 }
 
 export interface SkillUploadFile {
-  filename: string
+  /** Path inside the bundle, using forward slashes. */
+  path: string
   content: string
+  encoding?: 'utf8' | 'base64'
 }
 
 export interface SkillConflict {
@@ -115,6 +131,7 @@ export interface SkillUploadOutcome {
   overwritten: string[]
   skipped: string[]
   shadowedBundled: string[]
+  warnings: string[]
 }
 
 export type SkillUploadPolicy = 'fail' | 'overwrite' | 'skip'
@@ -253,6 +270,39 @@ export async function readBundledSkills(root: string, logger?: Logger): Promise<
   return skills
 }
 
+/** List files beside SKILL.md without following symlinks. */
+export async function listSkillFiles(skill: BundledSkill): Promise<SkillFileEntry[]> {
+  if (basename(skill.path) !== 'SKILL.md') return []
+  const files: SkillFileEntry[] = []
+  async function walk(directory: string, prefix: string): Promise<void> {
+    let entries
+    try {
+      entries = await readdir(directory, { withFileTypes: true, encoding: 'utf8' })
+    } catch {
+      return
+    }
+    for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+      const absolute = join(directory, entry.name)
+      const relative = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`
+      if (entry.isSymbolicLink()) continue
+      if (entry.isDirectory()) {
+        await walk(absolute, relative)
+        continue
+      }
+      if (!entry.isFile() || relative === 'SKILL.md') continue
+      try {
+        const info = await lstat(absolute)
+        if (!info.isFile()) continue
+        files.push({ path: relative, size: info.size })
+      } catch {
+        // Ignore files that disappear while scanning.
+      }
+    }
+  }
+  await walk(skill.directory, '')
+  return files
+}
+
 function toCandidate(skill: BundledSkill, options: BundledSkillOptions, providerName: string): SkillCandidateLike {
   return {
     name: skill.name,
@@ -336,6 +386,12 @@ export function registerSkillProvider(
 
 export const registerBundledSkills = registerSkillProvider
 
+interface BundlePlan {
+  name: string
+  files: Array<{ path: string; data: Buffer }>
+  warnings: string[]
+}
+
 /**
  * Read model-facing state of the merged catalog and manage plugin-owned files.
  * Bundled files are read-only; uploads live in a separate managed directory and
@@ -355,10 +411,10 @@ export class BundledSkillCatalog {
     ])
     const disabled = this.options.isDisabled()
     const active = await this.activeByName(bundled, managed)
-    const skills: SkillFileView[] = [
+    const skills: SkillFileView[] = await Promise.all([
       ...bundled.map((skill) => this.view(skill, 'bundled', disabled, active)),
       ...managed.map((skill) => this.view(skill, 'managed', disabled, active)),
-    ]
+    ])
     skills.sort((left, right) => {
       const byName = left.name.localeCompare(right.name)
       if (byName !== 0) return byName
@@ -371,58 +427,35 @@ export class BundledSkillCatalog {
     }
   }
 
+  /** Upload one skill folder (files keep their relative paths). */
   async upload(files: SkillUploadFile[], policy: SkillUploadPolicy = 'fail'): Promise<SkillUploadOutcome> {
     const managedStore = this.requireManaged()
     const normalizedPolicy: SkillUploadPolicy = policy === 'overwrite' || policy === 'skip' ? policy : 'fail'
     if (!Array.isArray(files) || files.length === 0) {
-      throw new SkillOperationError(422, 'SKILL_INVALID', '至少选择一个 .md 文件')
+      throw new SkillOperationError(422, 'SKILL_INVALID', '请选择一个包含 SKILL.md 的 skill 文件夹')
     }
-    if (files.length > MAX_UPLOAD_FILES) {
-      throw new SkillOperationError(422, 'SKILL_INVALID', `一次最多上传 ${MAX_UPLOAD_FILES} 个文件`)
-    }
-
-    const parsed: Array<{ file: SkillUploadFile; skill: ParsedSkill }> = []
-    const errors: Array<{ filename: string; reason: string }> = []
-    const batchNames = new Set<string>()
-    for (const file of files) {
-      const filename = typeof file?.filename === 'string' ? file.filename : '未命名文件'
-      if (!filename.toLowerCase().endsWith('.md')) {
-        errors.push({ filename, reason: '仅支持 .md 文件' })
-        continue
-      }
-      if (typeof file.content !== 'string') {
-        errors.push({ filename, reason: '无法读取文件内容' })
-        continue
-      }
-      const result = parseSkillDocumentDetailed(file.content)
-      if (!result.ok) {
-        errors.push({ filename, reason: result.reason })
-        continue
-      }
-      if (batchNames.has(result.skill.name)) {
-        errors.push({ filename, reason: `本次上传包含重复的 name "${result.skill.name}"` })
-        continue
-      }
-      batchNames.add(result.skill.name)
-      parsed.push({ file, skill: result.skill })
-    }
-    if (errors.length > 0) {
-      throw new SkillOperationError(422, 'SKILL_INVALID', '文件未通过校验，没有写入任何文件', { errors })
+    const label = bundleLabel(files)
+    let plan: BundlePlan
+    try {
+      plan = parseSkillBundle(files, label)
+    } catch (error) {
+      const reason = String((error as Error)?.message ?? error)
+      throw new SkillOperationError(422, 'SKILL_INVALID', reason, {
+        errors: [{ filename: label, reason }],
+      })
     }
 
     const [bundled, managed] = await Promise.all([
       readBundledSkills(this.options.root, this.options.logger),
       readBundledSkills(managedStore.root, this.options.logger),
     ])
-    const bundledNames = new Set(bundled.map((skill) => skill.name))
-    const managedNames = new Set(managed.map((skill) => skill.name))
-    const conflicts: SkillConflict[] = []
-    for (const { skill } of parsed) {
-      if (managedNames.has(skill.name)) conflicts.push({ name: skill.name, existing: 'managed' })
-      else if (bundledNames.has(skill.name)) conflicts.push({ name: skill.name, existing: 'bundled' })
-    }
-    if (conflicts.length > 0 && normalizedPolicy === 'fail') {
-      throw new SkillOperationError(409, 'SKILL_CONFLICT', '存在同名 skill', { conflicts })
+    const conflict: SkillConflict | undefined = managed.some((skill) => skill.name === plan.name)
+      ? { name: plan.name, existing: 'managed' }
+      : bundled.some((skill) => skill.name === plan.name)
+        ? { name: plan.name, existing: 'bundled' }
+        : undefined
+    if (conflict !== undefined && normalizedPolicy === 'fail') {
+      throw new SkillOperationError(409, 'SKILL_CONFLICT', '存在同名 skill', { conflicts: [conflict] })
     }
 
     const outcome: SkillUploadOutcome = {
@@ -430,20 +463,18 @@ export class BundledSkillCatalog {
       overwritten: [],
       skipped: [],
       shadowedBundled: [],
+      warnings: [],
     }
-    for (const entry of parsed) {
-      const { skill, file } = entry
-      const conflict = conflicts.find((item) => item.name === skill.name)
-      if (conflict !== undefined && normalizedPolicy === 'skip') {
-        outcome.skipped.push(skill.name)
-        continue
-      }
-      await writeSkillDocument(managedStore.root, skill.name, file.content)
-      outcome.imported.push(skill.name)
-      if (conflict?.existing === 'managed') outcome.overwritten.push(skill.name)
-      if (conflict?.existing === 'bundled') outcome.shadowedBundled.push(skill.name)
+    if (conflict !== undefined && normalizedPolicy === 'skip') {
+      outcome.skipped.push(plan.name)
+      return outcome
     }
-    if (outcome.imported.length > 0) managedStore.invalidate()
+    await writeBundle(managedStore.root, plan)
+    outcome.imported.push(plan.name)
+    outcome.warnings.push(...plan.warnings)
+    if (conflict?.existing === 'managed') outcome.overwritten.push(plan.name)
+    if (conflict?.existing === 'bundled') outcome.shadowedBundled.push(plan.name)
+    managedStore.invalidate()
     return outcome
   }
 
@@ -459,14 +490,17 @@ export class BundledSkillCatalog {
       throw new SkillOperationError(422, 'SKILL_RENAME_NOT_ALLOWED', '编辑时不能修改 skill 的 name')
     }
     const managed = await readBundledSkills(managedStore.root, this.options.logger)
-    if (!managed.some((skill) => skill.name === name)) {
+    const target = managed.find((skill) => skill.name === name)
+    if (target === undefined) {
       const bundled = await readBundledSkills(this.options.root, this.options.logger)
       if (bundled.some((skill) => skill.name === name)) {
         throw new SkillOperationError(403, 'SKILL_READONLY', '插件内置 skill 只读，不能编辑')
       }
       throw new SkillOperationError(404, 'NOT_FOUND', `skill "${name}" 不存在`)
     }
-    const path = await writeSkillDocument(managedStore.root, name, document)
+    const path = target.path
+    await assertManagedTarget(managedStore.root, path)
+    await writeFile(path, document, 'utf8')
     managedStore.invalidate()
     return { name, path }
   }
@@ -482,21 +516,28 @@ export class BundledSkillCatalog {
       }
       throw new SkillOperationError(404, 'NOT_FOUND', `skill "${name}" 不存在`)
     }
-    if (target.directory === managedStore.root) {
-      await unlink(target.path)
+    await assertManagedTarget(managedStore.root, target.path)
+    const resolvedRoot = resolveManagedRoot(managedStore.root)
+    const resolvedDirectory = resolve(target.directory)
+    if (resolvedDirectory !== resolvedRoot) {
+      // Only delete the direct `<managedRoot>/<name>` folder for this skill.
+      if (dirname(resolvedDirectory) !== resolvedRoot || basename(resolvedDirectory) !== name) {
+        throw new SkillOperationError(403, 'SKILL_FORBIDDEN', '删除目标与 skill 名不匹配')
+      }
+      await rm(resolvedDirectory, { recursive: true, force: true })
     } else {
-      await rm(target.directory, { recursive: true, force: true })
+      await unlink(target.path)
     }
     managedStore.invalidate()
     return { name, path: target.path }
   }
 
-  private view(
+  private async view(
     skill: BundledSkill,
     origin: SkillOrigin,
     disabled: ReadonlySet<string>,
     active: Map<string, { source: string; provider: string }>,
-  ): SkillFileView {
+  ): Promise<SkillFileView> {
     const enabled = !disabled.has(skill.name)
     const readonly = origin === 'bundled'
     return {
@@ -508,6 +549,7 @@ export class BundledSkillCatalog {
       deletable: !readonly,
       enabled,
       active: enabled ? active.get(skill.name) ?? null : null,
+      files: await listSkillFiles(skill),
     }
   }
 
@@ -534,8 +576,6 @@ export class BundledSkillCatalog {
     try {
       const summaries: SkillSummaryLike[] = await registry.list({})
       for (const skill of summaries) {
-        // Our own providers are already represented above; anything else is
-        // an externally configured root and should win over the packaged copy.
         if (skill.source !== 'bundled' && skill.source !== MANAGED_SKILL_SOURCE) {
           active.set(skill.name, { source: skill.source, provider: skill.provider })
         }
@@ -554,12 +594,132 @@ export class BundledSkillCatalog {
   }
 }
 
-async function writeSkillDocument(root: string, name: string, document: string): Promise<string> {
-  const directory = join(root, name)
-  await mkdir(directory, { recursive: true })
-  const path = join(directory, 'SKILL.md')
-  const temporary = join(directory, `.SKILL.md.${process.pid}.${Date.now()}.tmp`)
-  await writeFile(temporary, document, 'utf8')
-  await rename(temporary, path)
-  return path
+function bundleLabel(files: SkillUploadFile[]): string {
+  if (files.length === 1) return files[0]?.path ?? '未命名'
+  return files[0]?.path.split('/')[0] ?? '未命名'
+}
+
+/** Normalize a bundle-relative path and reject traversal or absolute paths. */
+export function assertSafeRelativePath(raw: string): string {
+  const value = raw.replace(/\\/gu, '/').replace(/^\.\//u, '')
+  if (value.length === 0) throw new Error('文件路径不能为空')
+  if (value.startsWith('/') || /^[A-Za-z]:/u.test(value)) {
+    throw new Error(`不允许绝对路径 "${raw}"`)
+  }
+  const segments = value.split('/')
+  if (segments.some((segment) => segment.length === 0 || segment === '.' || segment === '..')) {
+    throw new Error(`路径 "${raw}" 包含非法片段（不允许 . 或 ..）`)
+  }
+  return segments.join('/')
+}
+
+function parseSkillBundle(files: SkillUploadFile[], label: string): BundlePlan {
+  if (!Array.isArray(files) || files.length === 0) {
+    throw new Error('目录为空')
+  }
+  if (files.length > SKILL_LIMITS.maxFiles) {
+    throw new Error(`文件数量超过限制（最多 ${SKILL_LIMITS.maxFiles} 个）`)
+  }
+  const decoded: Array<{ path: string; data: Buffer }> = []
+  let total = 0
+  for (const file of files) {
+    const path = assertSafeRelativePath(typeof file.path === 'string' ? file.path : '')
+    if (typeof file.content !== 'string') throw new Error(`无法读取文件 "${path}"`)
+    const data = file.encoding === 'base64'
+      ? Buffer.from(file.content, 'base64')
+      : Buffer.from(file.content, 'utf8')
+    if (data.length > SKILL_LIMITS.maxFileBytes) {
+      throw new Error(`文件 "${path}" 超过单文件上限 ${formatBytes(SKILL_LIMITS.maxFileBytes)}`)
+    }
+    total += data.length
+    if (total > SKILL_LIMITS.maxTotalBytes) {
+      throw new Error(`解压后总大小超过 ${formatBytes(SKILL_LIMITS.maxTotalBytes)}`)
+    }
+    if (decoded.some((item) => item.path === path)) {
+      throw new Error(`目录中存在重复路径 "${path}"`)
+    }
+    decoded.push({ path, data })
+  }
+
+  let skillFile = decoded.find((file) => file.path === 'SKILL.md')
+  if (skillFile === undefined) {
+    const nested = decoded.filter((file) => file.path.endsWith('/SKILL.md'))
+    if (nested.length > 1) throw new Error('包内包含多个 SKILL.md，无法确定 skill 根目录')
+    skillFile = nested[0]
+  }
+  if (skillFile === undefined) {
+    throw new Error(`${label} 中缺少 SKILL.md`)
+  }
+  const skillDirectory = skillFile.path === 'SKILL.md'
+    ? ''
+    : skillFile.path.slice(0, -'/SKILL.md'.length)
+  const relativeFiles = decoded.map((file) => {
+    if (skillDirectory.length === 0) {
+      return { ...file, relative: file.path }
+    }
+    const prefix = `${skillDirectory}/`
+    if (!file.path.startsWith(prefix)) {
+      throw new Error(`文件 "${file.path}" 不在 SKILL.md 所在目录 "${skillDirectory}" 内`)
+    }
+    return { ...file, relative: file.path.slice(prefix.length) }
+  })
+  const skillRelative = relativeFiles.find((file) => file.relative === 'SKILL.md')
+  if (skillRelative === undefined) throw new Error('缺少 SKILL.md')
+  let document: string
+  try {
+    document = skillRelative.data.toString('utf8')
+  } catch {
+    throw new Error('SKILL.md 不是有效的 UTF-8 文本')
+  }
+  const parsed = parseSkillDocumentDetailed(document)
+  if (!parsed.ok) throw new Error(parsed.reason)
+  const warnings: string[] = []
+  if (skillDirectory.length > 0 && basename(skillDirectory) !== parsed.skill.name) {
+    warnings.push(`目录名 "${basename(skillDirectory)}" 与 frontmatter name "${parsed.skill.name}" 不一致，已按 name 落盘`)
+  }
+  return {
+    name: parsed.skill.name,
+    warnings,
+    files: relativeFiles.map((file) => ({ path: file.relative, data: file.data })),
+  }
+}
+
+function resolveManagedRoot(root: string): string {
+  return resolve(root)
+}
+
+async function assertManagedTarget(root: string, target: string): Promise<void> {
+  const resolvedRoot = resolveManagedRoot(root)
+  const resolvedTarget = resolve(target)
+  if (resolvedTarget !== resolvedRoot && !resolvedTarget.startsWith(`${resolvedRoot}${sep}`)) {
+    throw new SkillOperationError(403, 'SKILL_FORBIDDEN', '删除目标不在插件托管目录内')
+  }
+}
+
+async function writeBundle(root: string, plan: BundlePlan): Promise<void> {
+  await mkdir(root, { recursive: true })
+  const destination = join(root, plan.name)
+  const temporary = join(root, `.tmp-${randomUUID()}`)
+  try {
+    await mkdir(temporary, { recursive: true })
+    for (const file of plan.files) {
+      const target = join(temporary, file.path)
+      const targetDirectory = dirname(target)
+      if (targetDirectory !== temporary) {
+        await mkdir(targetDirectory, { recursive: true })
+      }
+      await writeFile(target, file.data)
+    }
+    await rm(destination, { recursive: true, force: true })
+    await rename(temporary, destination)
+  } catch (error) {
+    await rm(temporary, { recursive: true, force: true }).catch(() => {})
+    throw error
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
 }

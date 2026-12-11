@@ -1380,6 +1380,33 @@ export const configCss = `
 .devstudio-config-skill-source { color: var(--dsw-alias-label-tertiary); font-size: 10.5px; }
 .devstudio-config-skill-desc { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .devstudio-config-skill-when { color: var(--dsw-alias-label-tertiary); font-size: 11px; }
+.devstudio-config-skill-files {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+.devstudio-config-skill-files summary { cursor: pointer; color: var(--dsw-alias-label-secondary); }
+.devstudio-config-skill-files ul {
+  margin: 5px 0 0;
+  padding: 7px 9px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  list-style: none;
+  max-height: 180px;
+  overflow: auto;
+}
+.devstudio-config-skill-files li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+}
+.devstudio-config-skill-files code {
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--ds-font-family-code, monospace);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
 .devstudio-config-skill-meta {
   color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary));
   font-family: var(--ds-font-family-code, monospace);

@@ -16,6 +16,11 @@ export interface IssueSessionView {
   updatedAt: number
 }
 
+export interface SkillFileEntry {
+  path: string
+  size: number
+}
+
 export interface SkillFileView {
   name: string
   description: string
@@ -33,6 +38,7 @@ export interface SkillFileView {
   deletable: boolean
   enabled: boolean
   active: { source: string; provider: string } | null
+  files: SkillFileEntry[]
 }
 
 export interface SkillCatalogView {
@@ -42,8 +48,10 @@ export interface SkillCatalogView {
 }
 
 export interface SkillUploadFile {
-  filename: string
+  /** Path inside the selected folder, preserving relative directories. */
+  path: string
   content: string
+  encoding?: 'utf8' | 'base64'
 }
 
 export interface SkillConflict {
@@ -56,6 +64,7 @@ export interface SkillUploadResult {
   overwritten: string[]
   skipped: string[]
   shadowedBundled: string[]
+  warnings: string[]
 }
 
 export class ApiError extends Error {

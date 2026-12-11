@@ -654,6 +654,22 @@ function sourceLabel(source: string): string {
   return source
 }
 
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  const chunk = 0x8000
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk))
+  }
+  return btoa(binary)
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
+
 function SkillsSection({
   form,
   snapshot,
@@ -693,6 +709,11 @@ function SkillsSection({
     } catch {
       setCatalog({ status: 'error' })
     }
+  }, [])
+
+  useEffect(() => {
+    fileInputRef.current?.setAttribute('webkitdirectory', '')
+    fileInputRef.current?.setAttribute('directory', '')
   }, [])
 
   useEffect(() => {
@@ -743,7 +764,8 @@ function SkillsSection({
       if (result.data.overwritten.length > 0) parts.push(`覆盖 ${result.data.overwritten.length} 个`)
       if (result.data.shadowedBundled.length > 0) parts.push(`遮蔽内置 ${result.data.shadowedBundled.length} 个`)
       if (result.data.skipped.length > 0) parts.push(`跳过同名 ${result.data.skipped.length} 个`)
-      onNotice({ kind: 'ok', text: `${parts.join('，')}。` })
+      const warnings = result.data.warnings.length > 0 ? ` ${result.data.warnings.join('；')}` : ''
+      onNotice({ kind: 'ok', text: `${parts.join('，')}。${warnings}` })
       await load()
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
@@ -772,7 +794,11 @@ function SkillsSection({
     event.currentTarget.value = ''
     if (picked.length === 0) return
     const files = await Promise.all(
-      picked.map(async (file) => ({ filename: file.name, content: await file.text() })),
+      picked.map(async (file) => ({
+        path: file.webkitRelativePath || file.name,
+        content: arrayBufferToBase64(await file.arrayBuffer()),
+        encoding: 'base64' as const,
+      })),
     )
     await sendUpload(files, 'fail')
   }
@@ -831,7 +857,6 @@ function SkillsSection({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".md,text/markdown"
           multiple
           style={{ display: 'none' }}
           onChange={(event) => void pickFiles(event)}
@@ -842,7 +867,7 @@ function SkillsSection({
           disabled={uploading || pending !== null}
           onClick={() => fileInputRef.current?.click()}
         >
-          {uploading ? '导入中…' : '上传 skill'}
+          {uploading ? '导入中…' : '上传文件夹'}
         </button>
         <button
           type="button"
@@ -857,8 +882,8 @@ function SkillsSection({
         内置 skill（如有）随插件分发且只读；上传的 skill 由插件托管，可编辑或删除。启停会立即写入配置并持久化。
       </p>
       <p className="devstudio-config-hint">
-        支持一次选择多个 .md：frontmatter 必须包含 <code>name</code>（小写字母、数字、连字符）和非空
-        <code>description</code>；校验不通过不会写入任何文件。
+        上传时选择整个 skill 文件夹，文件夹内必须包含 <code>SKILL.md</code>；其余脚本、模板和参考资料会按原目录结构保留。
+        frontmatter 必填 <code>name</code>（小写字母、数字、连字符）和非空 <code>description</code>，校验不通过不会写入任何文件。
       </p>
 
       {catalog.status === 'loading' ? (
@@ -870,7 +895,7 @@ function SkillsSection({
       {catalog.status === 'ready' && skills.length === 0 ? (
         <div className="devstudio-config-skill-empty">
           <div className="devstudio-config-skill-empty-title">还没有 skill</div>
-          <div>插件当前未内置 skill。点击「上传 skill」选择 .md 文件即可导入并加入模型目录。</div>
+          <div>插件当前未内置 skill。点击「上传文件夹」选择一个包含 SKILL.md 的 skill 文件夹。</div>
         </div>
       ) : null}
 
@@ -891,7 +916,7 @@ function SkillsSection({
         <div className="devstudio-config-skill-conflict">
           <div>
             以下 skill 已存在：<strong>{conflict.items.map((item) => item.name).join('、')}</strong>。
-            覆盖会替换托管文件；同名内置 skill 会被托管版本遮蔽，但仍保持只读。
+            覆盖会整目录替换托管文件，旧文件不会残留；同名内置 skill 会被托管版本遮蔽，但仍保持只读。
           </div>
           <div className="devstudio-config-skill-conflict-actions">
             <button type="button" className="devstudio-config-save" disabled={uploading} onClick={() => void sendUpload(conflict.files, 'overwrite')}>
@@ -946,6 +971,21 @@ function SkillsSection({
                 <div className="devstudio-config-skill-when">何时使用：{skill.whenToUse}</div>
               ) : null}
               <div className="devstudio-config-skill-meta">{skill.path}</div>
+              {skill.files.length > 0 ? (
+                <details className="devstudio-config-skill-files">
+                  <summary>附带文件 {skill.files.length} 个</summary>
+                  <ul>
+                    {skill.files.map((file) => (
+                      <li key={file.path}>
+                        <code>{file.path}</code>
+                        <span>{formatFileSize(file.size)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : (
+                <div className="devstudio-config-skill-when">仅 SKILL.md，无附带文件</div>
+              )}
               <div className="devstudio-config-skill-actions">
                 <button
                   type="button"

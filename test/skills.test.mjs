@@ -123,7 +123,7 @@ test('catalog marks a same-name skill in the user DSH directory as the override'
   }
 })
 
-test('managed skills can be uploaded, validated, shadowed, edited, and deleted', async () => {
+test('managed skills upload as folders, preserve files, replace atomically, and delete', async () => {
   const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
   const managedRoot = await mkdtemp(join(tmpdir(), 'devstudio-managed-'))
   let invalidations = 0
@@ -135,33 +135,73 @@ test('managed skills can be uploaded, validated, shadowed, edited, and deleted',
       { root: managedRoot, invalidate: () => { invalidations += 1 } },
     )
     const gamma = '---\nname: gamma-skill\ndescription: Gamma.\n---\n\n# Gamma\n'
-    const result = await catalog.upload([{ filename: 'gamma.md', content: gamma }], 'fail')
+    const folder = [
+      { path: 'gamma-folder/SKILL.md', content: gamma },
+      { path: 'gamma-folder/scripts/run.sh', content: '#!/bin/sh\necho gamma\n' },
+      { path: 'gamma-folder/templates/example.md', content: '# Template\n' },
+    ]
+    const result = await catalog.upload(folder, 'fail')
     assert.deepEqual(result.imported, ['gamma-skill'])
+    assert.match(result.warnings[0], /gamma-folder.*gamma-skill/)
     assert.equal(await readFile(join(managedRoot, 'gamma-skill', 'SKILL.md'), 'utf8'), gamma)
+    assert.equal(
+      await readFile(join(managedRoot, 'gamma-skill', 'scripts', 'run.sh'), 'utf8'),
+      '#!/bin/sh\necho gamma\n',
+    )
     assert.equal(invalidations, 1)
 
-    const invalid = '---\nname: Bad Name\ndescription: x\n---\n\n# Bad\n'
-    await assert.rejects(
-      catalog.upload([{ filename: 'bad.md', content: invalid }], 'fail'),
-      (error) => error.status === 422 && error.details.errors[0].reason.includes('命名规则'),
-    )
-    assert.equal(await readFile(join(managedRoot, 'gamma-skill', 'SKILL.md'), 'utf8'), gamma)
-
-    await assert.rejects(
-      catalog.upload([{ filename: 'gamma.md', content: gamma }], 'fail'),
-      (error) => error.status === 409 && error.details.conflicts[0].existing === 'managed',
-    )
-    const overwritten = await catalog.upload(
-      [{ filename: 'gamma.md', content: gamma.replace('Gamma.', 'Gamma v2.') }],
-      'overwrite',
-    )
-    assert.deepEqual(overwritten.overwritten, ['gamma-skill'])
     const view = await catalog.list()
     const managed = view.skills.find((skill) => skill.origin === 'managed')
     assert.equal(managed.name, 'gamma-skill')
     assert.equal(managed.editable, true)
     assert.equal(managed.deletable, true)
     assert.deepEqual(managed.active, { source: 'plugin', provider: 'devstudio-managed' })
+    assert.deepEqual(managed.files.map((file) => file.path), ['scripts/run.sh', 'templates/example.md'])
+
+    const noSkill = [{ path: 'empty-folder/readme.md', content: '# no skill\n' }]
+    await assert.rejects(
+      catalog.upload(noSkill, 'fail'),
+      (error) => error.status === 422 && error.details.errors[0].reason.includes('缺少 SKILL.md'),
+    )
+
+    const traversal = [
+      { path: 'bad-folder/SKILL.md', content: gamma },
+      { path: 'bad-folder/../evil.txt', content: 'nope' },
+    ]
+    await assert.rejects(
+      catalog.upload(traversal, 'fail'),
+      (error) => error.status === 422 && error.details.errors[0].reason.includes('非法片段'),
+    )
+    const absolute = [
+      { path: 'bad-folder/SKILL.md', content: gamma },
+      { path: '/etc/passwd', content: 'nope' },
+    ]
+    await assert.rejects(
+      catalog.upload(absolute, 'fail'),
+      (error) => error.status === 422 && error.details.errors[0].reason.includes('绝对路径'),
+    )
+
+    const invalid = [
+      { path: 'bad-folder/SKILL.md', content: '---\nname: Bad Name\ndescription: x\n---\n\n# Bad\n' },
+    ]
+    await assert.rejects(
+      catalog.upload(invalid, 'fail'),
+      (error) => error.status === 422 && error.details.errors[0].reason.includes('命名规则'),
+    )
+    assert.equal(await readFile(join(managedRoot, 'gamma-skill', 'SKILL.md'), 'utf8'), gamma)
+
+    await assert.rejects(
+      catalog.upload(folder, 'fail'),
+      (error) => error.status === 409 && error.details.conflicts[0].existing === 'managed',
+    )
+
+    const replacement = [
+      { path: 'gamma-folder/SKILL.md', content: gamma.replace('Gamma.', 'Gamma v2.') },
+    ]
+    const overwritten = await catalog.upload(replacement, 'overwrite')
+    assert.deepEqual(overwritten.overwritten, ['gamma-skill'])
+    await assert.rejects(readFile(join(managedRoot, 'gamma-skill', 'scripts', 'run.sh'), 'utf8'))
+    await assert.rejects(readFile(join(managedRoot, 'gamma-skill', 'templates', 'example.md'), 'utf8'))
 
     const edited = '---\nname: gamma-skill\ndescription: Gamma edited.\n---\n\n# Edited\n'
     await catalog.update('gamma-skill', edited)
@@ -189,13 +229,17 @@ test('uploading a bundled name requires overwrite and reports the shadow', async
       () => ({ registerProvider: () => () => {}, list: async () => [] }),
       { root: managedRoot, invalidate: () => {} },
     )
-    const shadow = '---\nname: alpha-skill\ndescription: Managed alpha.\n---\n\n# Managed\n'
+    const shadow = [
+      { path: 'wrapper/SKILL.md', content: '---\nname: alpha-skill\ndescription: Managed alpha.\n---\n\n# Managed\n' },
+      { path: 'wrapper/assets/config.json', content: '{"ok":true}\n' },
+    ]
     await assert.rejects(
-      catalog.upload([{ filename: 'alpha.md', content: shadow }], 'fail'),
+      catalog.upload(shadow, 'fail'),
       (error) => error.status === 409 && error.details.conflicts[0].existing === 'bundled',
     )
-    const result = await catalog.upload([{ filename: 'alpha.md', content: shadow }], 'overwrite')
+    const result = await catalog.upload(shadow, 'overwrite')
     assert.deepEqual(result.shadowedBundled, ['alpha-skill'])
+    assert.equal(await readFile(join(managedRoot, 'alpha-skill', 'assets', 'config.json'), 'utf8'), '{"ok":true}\n')
     const view = await catalog.list()
     const bundled = view.skills.find((skill) => skill.origin === 'bundled')
     const managed = view.skills.find((skill) => skill.origin === 'managed')

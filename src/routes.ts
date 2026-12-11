@@ -11,6 +11,7 @@ import type { BundledSkillCatalog, SkillUploadFile, SkillUploadPolicy } from './
 import type { Context } from './types.js'
 
 const MAX_BODY_BYTES = 1_048_576
+const MAX_SKILL_UPLOAD_BYTES = 12 * 1024 * 1024
 
 interface Reply {
   status: number
@@ -96,15 +97,16 @@ export async function dispatch(
 
     if (method === 'POST' && path === '/api/skills/upload') {
       if (skills === undefined) throw new CodingError('NOT_FOUND', '技能目录不可用')
-      const body = await readJson(req)
+      const body = await readJson(req, MAX_SKILL_UPLOAD_BYTES)
       if (!Array.isArray(body.files) || body.files.length === 0) {
         throw new CodingError('INVALID_ARGUMENT', 'files 必填')
       }
       const files: SkillUploadFile[] = body.files.map((file) => {
         const record = (file ?? {}) as Record<string, unknown>
         return {
-          filename: typeof record.filename === 'string' ? record.filename : '',
+          path: typeof record.path === 'string' ? record.path : '',
           content: typeof record.content === 'string' ? record.content : '',
+          encoding: record.encoding === 'base64' ? 'base64' : 'utf8',
         }
       })
       const policy: SkillUploadPolicy =
@@ -303,13 +305,13 @@ function requireString(value: unknown, field: string): string {
   return value
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     size += buffer.length
-    if (size > MAX_BODY_BYTES) throw new CodingError('INVALID_ARGUMENT', '请求体过大')
+    if (size > maxBytes) throw new CodingError('INVALID_ARGUMENT', '请求体过大')
     chunks.push(buffer)
   }
   if (!size) return {}
