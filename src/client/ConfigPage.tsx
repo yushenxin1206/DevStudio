@@ -206,11 +206,12 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [tokenDraft, setTokenDraft] = useState('')
+  const [usernameDraft, setUsernameDraft] = useState('')
   const [tokenBusy, setTokenBusy] = useState(false)
   const [keepOldToken, setKeepOldToken] = useState(true)
   const [credential, setCredential] = useState<
     | { status: 'loading' }
-    | { status: 'ready'; configured: boolean; writable: boolean; source?: string }
+    | { status: 'ready'; configured: boolean; writable: boolean; source?: string; username?: string }
     | { status: 'error' }
     | null
   >(null)
@@ -234,11 +235,13 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
     return api
       .credentialStatus(ref.trim())
       .then((result) => {
+        setUsernameDraft(result.data.username ?? '')
         setCredential({
           status: 'ready',
           configured: result.data.configured,
           writable: result.data.writable,
           ...(result.data.source ? { source: result.data.source } : {}),
+          ...(result.data.username ? { username: result.data.username } : {}),
         })
       })
       .catch(() => setCredential({ status: 'error' }))
@@ -256,11 +259,13 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
         .credentialStatus(currentTokenRef.trim())
         .then((result) => {
           if (!cancelled) {
+            setUsernameDraft(result.data.username ?? '')
             setCredential({
               status: 'ready',
               configured: result.data.configured,
               writable: result.data.writable,
               ...(result.data.source ? { source: result.data.source } : {}),
+              ...(result.data.username ? { username: result.data.username } : {}),
             })
           }
         })
@@ -334,8 +339,15 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
 
   const save = async () => {
     const hasTokenChange = tokenDraft.trim().length > 0
+    const savedUsername = credential?.status === 'ready' ? credential.username ?? '' : ''
+    const hasUsernameChange = usernameDraft.trim() !== savedUsername
     const clearOldRef = renamingTokenRef && !keepOldToken
-    if (disabled || (!dirty && !hasTokenChange && !clearOldRef)) return
+    if (disabled || (!dirty && !hasTokenChange && !hasUsernameChange && !clearOldRef)) return
+    const nextMode = String(getPath(draft, ['coding', 'mode']) ?? 'mock')
+    if (nextMode === 'real' && !usernameDraft.trim()) {
+      setNotice({ kind: 'error', text: '真实模式下令牌用户名必填；Mock 模式可留空。' })
+      return
+    }
     const nextErrors = validateDraft(draft)
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors)
@@ -356,13 +368,12 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
         ops.push({ op: 'set', path: field.path, value: next })
       }
     }
-    if (ops.length === 0 && !hasTokenChange && !clearOldRef) {
+    if (ops.length === 0 && !hasTokenChange && !hasUsernameChange && !clearOldRef) {
       setDirty(false)
       setNotice({ kind: 'ok', text: '没有需要保存的修改。' })
       return
     }
 
-    const nextMode = String(getPath(draft, ['coding', 'mode']) ?? 'mock')
     const nextRef = currentTokenRef.trim()
     const oldRef = savedTokenRef.trim()
     let configSaved = false
@@ -380,9 +391,10 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
         setResetKeys(new Set())
       }
 
-      if (hasTokenChange) {
-        await api.setCredential(nextRef, tokenDraft)
+      if (hasTokenChange || hasUsernameChange) {
+        const result = await api.setCredential(nextRef, tokenDraft, usernameDraft.trim())
         setTokenDraft('')
+        setUsernameDraft(result.data.username ?? usernameDraft.trim())
         await refreshCredential(nextRef)
       }
       if (clearOldRef && oldRef) {
@@ -391,14 +403,17 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
           setNotice({ kind: 'error', text: `原引用 ${oldRef} 仍由环境变量提供，无法从本地凭据库清除。` })
         }
       }
-      if (renamingTokenRef && !hasTokenChange) {
+      if (renamingTokenRef && !hasTokenChange && !hasUsernameChange) {
         await refreshCredential(nextRef)
         setNotice({
           kind: 'error',
-          text: `凭据引用已改为 ${nextRef}，但已有令牌不会回显；请为新引用输入访问令牌。`,
+          text: `凭据引用已改为 ${nextRef}，但已有令牌不会回显；请为新引用输入访问令牌和用户名。`,
         })
       } else {
-        setNotice({ kind: 'ok', text: configSaved ? '已保存。' : '令牌已保存。' })
+        setNotice({
+          kind: 'ok',
+          text: configSaved ? '已保存。' : hasTokenChange ? '令牌已保存。' : '令牌用户名已保存。',
+        })
       }
 
       window.setTimeout(() => {
@@ -434,8 +449,10 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
         configured: result.data.configured,
         writable: result.data.writable,
         ...(result.data.source ? { source: result.data.source } : {}),
+        ...(result.data.username ? { username: result.data.username } : {}),
       })
       setTokenDraft('')
+      setUsernameDraft('')
       setNotice(
         result.data.configured
           ? { kind: 'error', text: '本地凭据库已清除，但该名称仍由环境变量提供。' }
@@ -513,6 +530,26 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
         {key === 'coding.tokenRef' ? (
           <div className="devstudio-config-token">
             <CredentialLine credential={credential} />
+            <label className="devstudio-config-label" htmlFor="devstudio-config-coding-username">
+              令牌用户名
+            </label>
+            <input
+              id="devstudio-config-coding-username"
+              className="devstudio-config-input"
+              type="text"
+              autoComplete="username"
+              spellCheck={false}
+              value={usernameDraft}
+              placeholder="CODING 登录用户名"
+              disabled={disabled || tokenBusy}
+              onChange={(event) => {
+                setUsernameDraft(event.target.value)
+                setNotice(null)
+              }}
+            />
+            <div className="devstudio-config-hint">
+              与访问令牌一起保存在同一凭据引用下；用户名会回显，令牌不会。真实模式必填，Mock 模式可留空。
+            </div>
             <label className="devstudio-config-label" htmlFor="devstudio-config-coding-token">
               访问令牌
             </label>

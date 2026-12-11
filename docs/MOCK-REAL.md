@@ -69,8 +69,9 @@ Profile 的 `cordis.patch.yml`。
 4. 项目列表需要用户 ID：插件会用当前令牌调用 `DescribeCodingCurrentUser` 取
    `User.Id` 并按连接缓存，无需手工配置；该调用失败时项目列表直接返回
    「获取当前用户失败」和上游错误。
-4. 在 **插件 → 已安装插件 → DevStudio → 连接** 的「访问令牌」中填写
-   `coding.tokenRef` 对应的令牌（默认 `CODING_ACCESS_TOKEN`）。保存时令牌写入
+4. 在 **插件 → 已安装插件 → DevStudio → 连接** 填写「令牌用户名」和「访问令牌」，
+   用户名与令牌保存在同一个 `coding.tokenRef` 凭据引用下。用户名不是机密，保存后会
+   回显；令牌只写不回显。真实模式用户名必填，Mock 模式可留空。保存时令牌写入
    `$DSH_HOME/.credentials.yaml`，不写入 `cordis.patch.yml`。手改配置文件时仍只改
    `tokenRef` 名称；如需直接维护凭据文件，可编辑其 `refs:` 段，但不推荐手改。
    需要读项目、迭代、事项、评论、关联；如果使用写工具，还需要评论、改状态、关联

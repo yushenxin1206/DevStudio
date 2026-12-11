@@ -107,6 +107,7 @@ function sameNames(left: ReadonlySet<string>, right: ReadonlySet<string>): boole
 // Testable seams (also handy for other plugins that want the same adapters).
 export { DEFAULT_ACTION_WHITELIST, normalizeActionWhitelist } from './actions.js'
 export { Config, normalizeConfig, resolveGateway } from './config.js'
+export { encodeCredential, parseCredentialValue } from './service.js'
 export {
   BUNDLED_SKILL_RANK,
   BundledSkillCatalog,

@@ -139,8 +139,9 @@ export async function dispatch(
     if (method === 'POST' && path === '/api/credentials') {
       const body = await readJson(req)
       const ref = requireString(body.ref, 'ref')
-      const value = requireString(body.value, 'value')
-      return ok(await service.setCredential(ref, value))
+      const value = typeof body.value === 'string' ? body.value : ''
+      const username = typeof body.username === 'string' ? body.username : undefined
+      return ok(await service.setCredential(ref, value, username))
     }
 
     if (method === 'POST' && path === '/api/credentials/clear') {

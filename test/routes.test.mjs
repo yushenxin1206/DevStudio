@@ -27,7 +27,13 @@ function makeService(overrides = {}) {
       name === 'diagram.svg' ? { contentType: 'image/svg+xml', data: '<svg/>' } : undefined,
     fetchImage: async () => ({ contentType: 'image/png', data: Buffer.from([1, 2, 3]) }),
     credentialStatus: async (ref) => ({ ref, configured: true, writable: true }),
-    setCredential: async (ref) => ({ ref, configured: true, writable: true, source: 'file' }),
+    setCredential: async (ref, value, username) => ({
+      ref,
+      configured: true,
+      writable: true,
+      source: 'file',
+      ...(username ? { username } : {}),
+    }),
     clearCredential: async (ref) => ({ ref, configured: false, writable: true }),
     kvStore: { get: async () => undefined, set: async () => undefined, delete: async () => undefined },
     ...overrides,
@@ -190,6 +196,22 @@ test('credential write routes never return the token value', async () => {
   assert.equal(saved.status, 200)
   assert.equal(saved.body.data.configured, true)
   assert.equal('value' in saved.body.data, false)
+
+  const usernameOnly = await dispatch(
+    {},
+    makeService(),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/credentials', 'POST', {
+      ref: 'CODING_ACCESS_TOKEN',
+      value: '',
+      username: 'alice',
+    }),
+  )
+  assert.equal(usernameOnly.status, 200)
+  assert.equal(usernameOnly.body.data.username, 'alice')
+  assert.equal('value' in usernameOnly.body.data, false)
 
   const cleared = await dispatch(
     {},

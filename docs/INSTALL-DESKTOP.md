@@ -57,6 +57,7 @@ DevStudio 卡片。
    - **网关地址**：通常保持 `https://{team}.coding.net/open-api`；私有部署填完整 API 根地址
    - **鉴权方式**：Token
    - **凭据引用**：保留 `CODING_ACCESS_TOKEN`，或改成你们约定的名称
+   - **令牌用户名**：CODING 登录用户名，与访问令牌成对保存；真实模式必填，Mock 模式可留空
    - **访问令牌**：粘贴 CODING 访问令牌
    - **Action 白名单 / 返回字符上限**：一般保持默认；白名单默认包含 12 个 Action
 3. 点 **保存**。令牌只写入凭据库，不会写入 `cordis.patch.yml`，也不会回显。

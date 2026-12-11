@@ -118,16 +118,16 @@ export const api = {
       configError?: string
     }>('/api/health'),
   credentialStatus: (ref: string) =>
-    request<{ ref: string; configured: boolean; writable: boolean; source?: string }>(
+    request<{ ref: string; configured: boolean; writable: boolean; source?: string; username?: string }>(
       `/api/credentials/status?ref=${encodeURIComponent(ref)}`,
     ),
-  setCredential: (ref: string, value: string) =>
-    request<{ ref: string; configured: boolean; writable: boolean; source?: string }>('/api/credentials', {
+  setCredential: (ref: string, value: string, username?: string) =>
+    request<{ ref: string; configured: boolean; writable: boolean; source?: string; username?: string }>('/api/credentials', {
       method: 'POST',
-      body: JSON.stringify({ ref, value }),
+      body: JSON.stringify({ ref, value, ...(username !== undefined ? { username } : {}) }),
     }),
   clearCredential: (ref: string) =>
-    request<{ ref: string; configured: boolean; writable: boolean; source?: string }>('/api/credentials/clear', {
+    request<{ ref: string; configured: boolean; writable: boolean; source?: string; username?: string }>('/api/credentials/clear', {
       method: 'POST',
       body: JSON.stringify({ ref }),
     }),

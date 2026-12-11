@@ -171,6 +171,7 @@ export class CodingService {
     configured: boolean
     writable: boolean
     source?: string
+    username?: string
   }> {
     const credentials = this.credentials()
     if (!credentials) return { ref, configured: false, writable: false }
@@ -178,31 +179,48 @@ export class CodingService {
       const info = (await credentials.describe(ref as never)) as
         | { configured?: boolean; writable?: boolean; source?: string }
         | undefined
+      const parsed = await this.readCredential(ref)
       return {
         ref,
         configured: Boolean(info?.configured),
         writable: Boolean(info?.writable),
         ...(info?.source ? { source: info.source } : {}),
+        ...(parsed.username ? { username: parsed.username } : {}),
       }
     } catch {
       return { ref, configured: false, writable: false }
     }
   }
 
-  /** Write a token to the provider-managed credential store; never to plugin config. */
-  async setCredential(ref: string, value: string): Promise<{ ref: string; configured: boolean; writable: boolean; source?: string }> {
+  /** Store the token and its non-secret username under one credential ref. */
+  async setCredential(
+    ref: string,
+    value: string,
+    username?: string,
+  ): Promise<{ ref: string; configured: boolean; writable: boolean; source?: string; username?: string }> {
     assertCredentialRef(ref)
-    if (value.trim() === '') throw new CodingError('INVALID_ARGUMENT', '令牌不能为空')
     const credentials = this.credentials()
     if (!credentials) throw new CodingError('DSH_UNAVAILABLE', '凭据服务不可用')
     const info = (await credentials.describe(ref as never)) as { writable?: boolean } | undefined
     if (info?.writable === false) throw new CodingError('FORBIDDEN', '当前凭据来源不可写')
+    const existing = await this.readCredential(ref)
+    const token = value.trim() || existing.token || ''
+    const nextUsername = (username ?? existing.username ?? '').trim()
+    if (!token) throw new CodingError('INVALID_ARGUMENT', '令牌不能为空')
+    if (this.config.coding.mode === 'real' && !nextUsername) {
+      throw new CodingError('INVALID_ARGUMENT', '令牌用户名不能为空')
+    }
     try {
-      await credentials.set(ref as never, value)
+      await credentials.set(ref as never, encodeCredential(nextUsername, token))
     } catch (error) {
       throw new CodingError('UPSTREAM_ERROR', String((error as Error)?.message ?? error))
     }
     return this.credentialStatus(ref)
+  }
+
+  /** Username + token for the git credential helper; never exposed to tools. */
+  async gitCredential(): Promise<{ username?: string; token?: string }> {
+    return this.readCredential(this.config.coding.tokenRef)
   }
 
   /** Remove a stored token from the provider-managed credential store. */
@@ -394,14 +412,24 @@ export class CodingService {
   }
 
   private async resolveToken(): Promise<string | undefined> {
+    const { token } = await this.readCredential(this.config.coding.tokenRef)
+    return token || undefined
+  }
+
+  /** Credentials are a JSON envelope; legacy refs may still hold a raw token. */
+  private async readCredential(ref: string): Promise<{ username?: string; token?: string }> {
     const credentials = this.credentials()
-    if (!credentials) return undefined
-    const resolved = (await credentials.resolve(this.config.coding.tokenRef as never)) as
-      | { value?: string }
-      | string
-      | undefined
-    if (typeof resolved === 'string') return resolved || undefined
-    return resolved?.value || undefined
+    if (!credentials) return {}
+    try {
+      const resolved = (await credentials.resolve(ref as never)) as
+        | { value?: string }
+        | string
+        | undefined
+      const raw = typeof resolved === 'string' ? resolved : resolved?.value
+      return raw ? parseCredentialValue(raw) : {}
+    } catch {
+      return {}
+    }
   }
 
   private async call<T>(action: string, body: Record<string, unknown> = {}): Promise<T> {
@@ -545,6 +573,29 @@ function assertCredentialRef(ref: string): void {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(ref)) {
     throw new CodingError('INVALID_ARGUMENT', '凭据名称必须是 POSIX 标识符')
   }
+}
+
+/** `{version:1,username,token}`; a bare string is a legacy token-only value. */
+export function parseCredentialValue(raw: string): { username?: string; token?: string } {
+  const text = raw.trim()
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text) as { username?: unknown; token?: unknown }
+      if (typeof parsed.token === 'string') {
+        return {
+          ...(typeof parsed.username === 'string' && parsed.username ? { username: parsed.username } : {}),
+          token: parsed.token,
+        }
+      }
+    } catch {
+      // Fall through to the legacy raw token.
+    }
+  }
+  return text ? { token: text } : {}
+}
+
+export function encodeCredential(username: string, token: string): string {
+  return JSON.stringify({ version: 1, username, token })
 }
 
 function createCodingClient(
