@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   Config,
   MockCodingClient,
+  assigneeOptionsFrom,
   normalizeActionWhitelist,
   normalizeComments,
   normalizeConfig,
@@ -49,6 +50,8 @@ const ISSUE_LIST_KEYS = [
   'IssueStatusType',
   'Priority',
   'AssigneeId',
+  'Assignee',
+  'Assignees',
   'StartDate',
   'DueDate',
   'WorkingHours',
@@ -268,6 +271,62 @@ test('mock issue list filters assignee and priority server-side', async () => {
 
   const unassigned = normalizeIssues(await query([{ Key: 'ASSIGNEE', ConstValue: 'UNSPECIFIC' }]))
   assert.deepEqual(unassigned.map((issue) => issue.code), [])
+})
+
+test('mock issue list mirrors the real assignee shape', async () => {
+  const client = new MockCodingClient()
+  const list = await client.call('DescribeIssueList', {
+    ProjectName: 'devstudio-demo',
+    IssueType: 'ALL',
+    Conditions: [{ Key: 'ITERATION', Value: '2601' }],
+    SortKey: 'CREATED_AT',
+    SortValue: 'DESC',
+    Offset: 0,
+    Limit: 50,
+  })
+  for (const item of list.Response.IssueList) {
+    assert.equal(item.Assignee, null)
+    assert.ok(Array.isArray(item.Assignees), 'list rows carry the Assignees roster')
+  }
+
+  const issues = normalizeIssues(list)
+  const multi = issues.find((issue) => issue.code === 102)
+  assert.deepEqual(multi.assigneeIds, ['2', '7'])
+  assert.equal(multi.assigneeName, '周宁')
+  assert.deepEqual(multi.assignees, [
+    { id: '2', name: '周宁' },
+    { id: '7', name: '王欢' },
+  ])
+
+  // Primary handler 6 is not in `Assignees`, so both views use the id fallback.
+  const fallback = issues.find((issue) => issue.code === 103)
+  assert.deepEqual(fallback.assigneeIds, ['6', '1', '7'])
+  assert.equal(fallback.assigneeName, '用户 #6')
+  const detail = normalizeIssueDetail(
+    await client.call('DescribeIssue', { ProjectName: 'devstudio-demo', IssueCode: 103 }),
+  )
+  assert.equal(detail.assigneeName, '用户 #6')
+
+  // The ASSIGNEE condition matches any roster member, not only the primary.
+  const byMember = normalizeIssues(
+    await client.call('DescribeIssueList', {
+      ProjectName: 'devstudio-demo',
+      IssueType: 'ALL',
+      Conditions: [{ Key: 'ITERATION', Value: '2601' }, { Key: 'ASSIGNEE', Value: '7' }],
+      SortKey: 'CREATED_AT',
+      SortValue: 'DESC',
+      Offset: 0,
+      Limit: 50,
+    }),
+  )
+  assert.deepEqual(byMember.map((issue) => issue.code).sort(), [102, 103])
+
+  const labels = new Map(assigneeOptionsFrom(issues).map((option) => [option.value, option.label]))
+  assert.equal(labels.get('1'), '林可')
+  assert.equal(labels.get('2'), '周宁')
+  assert.equal(labels.get('6'), '用户 #6')
+  assert.equal(labels.get('7'), '王欢')
+  assert.equal(labels.size, 4)
 })
 
 test('mock rejects ASSIGNEE conditions that the real gateway would ignore', async () => {

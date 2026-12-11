@@ -98,6 +98,8 @@ const USERS: Record<number, Json> = {
   3: user(3, '陈默'),
   4: user(4, '赵毅'),
   5: user(5, '吴桐'),
+  6: user(6, '史红亮'),
+  7: user(7, '王欢'),
 }
 
 const UNASSIGNED = user(0, '')
@@ -237,7 +239,12 @@ interface IssueInput {
   statusName: string
   statusType: 'TODO' | 'PROCESSING' | 'COMPLETED'
   priority: '' | '0' | '1' | '2' | '3'
+  /** Primary handler id (`AssigneeId` in the list payload). */
   assigneeId: number
+  /** Member ids carried by `Assignees`; defaults to `[assigneeId]`. */
+  assigneeIds?: number[]
+  /** Mirror the real list payload where `Assignee` is null but ids are present. */
+  nullAssignee?: boolean
   iterationCode: number
   iterationName: string
   iterationStatus: string
@@ -295,6 +302,9 @@ function makeIssue(input: IssueInput): Json {
   const project = projectByName(input.project)
   const assignee = USERS[input.assigneeId] ?? UNASSIGNED
   const iteration = iterationSimple(input.iterationCode, input.iterationName, input.iterationStatus, input.iterationCode)
+  const members = (input.assigneeIds ?? [input.assigneeId])
+    .map((id) => USERS[id])
+    .filter((member): member is Json => member !== undefined)
   return {
     ProjectName: input.project,
     Issue: {
@@ -309,7 +319,8 @@ function makeIssue(input: IssueInput): Json {
       IssueStatusName: input.statusName,
       IssueStatusType: input.statusType,
       Priority: input.priority,
-      Assignee: assignee,
+      AssigneeId: input.assigneeId || 0,
+      Assignee: input.nullAssignee ? null : assignee,
       StartDate: input.start ?? 0,
       DueDate: input.due ?? 0,
       WorkingHours: input.workingHours ?? 0,
@@ -335,7 +346,7 @@ function makeIssue(input: IssueInput): Json {
       IssueTypeDetail: issueTypeDetail(input.type),
       IssueTypeId: issueTypeDetail(input.type).Id,
       Project: project,
-      Assignees: input.assigneeId ? [assignee] : [],
+      Assignees: members,
     },
     Files: input.files ?? [],
     Comments: input.comments ?? [],
@@ -443,6 +454,8 @@ const ISSUES: Json[] = [
     statusType: 'PROCESSING',
     priority: '1',
     assigneeId: 2,
+    // Real payloads can carry several handlers; `AssigneeId` stays the primary.
+    assigneeIds: [2, 7],
     iterationCode: 2601,
     iterationName: '2026 年 12 月迭代',
     iterationStatus: 'PROCESSING',
@@ -465,7 +478,11 @@ const ISSUES: Json[] = [
     statusName: '未开始',
     statusType: 'TODO',
     priority: '0',
-    assigneeId: 3,
+    // Primary handler missing from `Assignees`, and `Assignee` is null even in
+    // the detail payload: both views must fall back to `用户 #6`.
+    assigneeId: 6,
+    assigneeIds: [1, 7],
+    nullAssignee: true,
     iterationCode: 2601,
     iterationName: '2026 年 12 月迭代',
     iterationStatus: 'PROCESSING',
@@ -627,9 +644,10 @@ function issueSummary(item: Json): Json {
     IssueStatusName: issue.IssueStatusName,
     IssueStatusType: issue.IssueStatusType,
     Priority: issue.Priority,
-    AssigneeId: issue.Assignee?.Id ?? 0,
-    Assignee: issue.Assignee,
-    AssigneeName: issue.Assignee?.Name ?? '',
+    // Real `DescribeIssueList` rows carry only the scalar id here; the member
+    // names come from `Assignees` below.
+    AssigneeId: issue.AssigneeId ?? issue.Assignee?.Id ?? 0,
+    Assignee: null,
     StartDate: issue.StartDate,
     DueDate: issue.DueDate,
     WorkingHours: issue.WorkingHours,
@@ -788,10 +806,16 @@ export class MockCodingClient implements CodingApi {
       if (iteration && String(issue.Iteration.Code) !== iteration) return false
       if (status && !matchesMultiValue(status, issue.IssueStatusId)) return false
       if (assigneeFilter) {
-        const current = issue.Assignee?.Id ?? 0
+        const ids = new Set<string>()
+        const primary = issue.AssigneeId ?? issue.Assignee?.Id ?? 0
+        if (primary) ids.add(String(primary))
+        for (const member of asArray(issue.Assignees)) {
+          const id = asRecord(member).Id
+          if (id) ids.add(String(id))
+        }
         if (assigneeFilter.unspecified) {
-          if (current !== 0) return false
-        } else if (!assigneeFilter.ids.includes(String(current))) return false
+          if (ids.size > 0) return false
+        } else if (!assigneeFilter.ids.some((id) => ids.has(id))) return false
       }
       if (priority && !matchesMultiValue(priority, issue.Priority)) return false
       if (keyword && !`${issue.Code} ${issue.Name}`.toLowerCase().includes(keyword)) return false

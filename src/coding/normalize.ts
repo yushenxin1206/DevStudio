@@ -70,6 +70,8 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
   const code = num(record.Code ?? record.IssueCode ?? record.code)
   if (code === undefined) return undefined
   const iteration = asRecord(record.Iteration)
+  // `Assignee` is null in `DescribeIssueList`; only `AssigneeId` (scalar) and
+  // `Assignees` (full member objects) are populated there.
   const assignee = asRecord(record.Assignee)
   const assigneeEntries = asArray(record.Assignees).map((item) => {
     const member = asRecord(item)
@@ -77,16 +79,18 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
     return { id: userId(member.Id) ?? userId(item), name: str(member.Name) }
   })
   const priorityCode = str(record.Priority)
-  // `AssigneeId` is the documented assignee user id; the user object is a
-  // fallback for payloads that omit the scalar. All ids feed the filter options
-  // so multi-assignee issues can be filtered by any of their assignees.
+  // `Assignees` is the roster (id + name). `AssigneeId` only marks the primary
+  // handler; it becomes an extra option only when that id is missing from the
+  // roster, in which case the UI labels it `用户 #id`.
+  const primaryId =
+    userId(record.AssigneeId) ??
+    userId(assignee.Id) ??
+    assigneeEntries[0]?.id
   const assigneeIds = [
     ...new Set(
-      [
-        userId(record.AssigneeId),
-        userId(assignee.Id),
-        ...assigneeEntries.map((entry) => entry.id),
-      ].filter((value): value is string => value !== undefined),
+      [primaryId, ...assigneeEntries.map((entry) => entry.id)].filter(
+        (value): value is string => value !== undefined,
+      ),
     ),
   ]
   // Names must be read from the user object that owns the id: `assigneeName`
@@ -101,6 +105,14 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
     const name = assigneeNames.get(id)
     return name ? { id, name } : { id }
   })
+  // The list and the detail panel both render `assigneeName`, so a nameless
+  // primary falls back to the same `用户 #id` text the filter option uses.
+  const assigneeName =
+    (primaryId ? assigneeNames.get(primaryId) : undefined) ??
+    // An `Assignee` object without an id cannot be attributed to another member.
+    (userId(assignee.Id) === undefined ? str(assignee.Name) : undefined) ??
+    str(record.AssigneeName) ??
+    (primaryId ? `用户 #${primaryId}` : undefined)
   return {
     code,
     type: normalizeIssueType(record.Type ?? record.IssueType) as Exclude<IssueType, 'ALL'>,
@@ -111,8 +123,7 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
     priority: priorityLabel(priorityCode),
     priorityCode,
     ...(assigneeIds.length > 0 ? { assigneeId: assigneeIds[0], assigneeIds, assignees } : {}),
-    assigneeName:
-      str(assignee.Name) ?? str(assigneeEntries[0]?.name) ?? str(record.AssigneeName),
+    assigneeName,
     iterationCode: codeText(iteration.Code) ?? codeText(record.IterationCode),
     updatedAt: num(record.UpdatedAt),
   }

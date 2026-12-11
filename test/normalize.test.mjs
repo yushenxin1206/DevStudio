@@ -47,7 +47,8 @@ test('normalizeIssues maps summary fields and iteration code', () => {
   assert.equal(issues[1].type, 'DEFECT')
   assert.equal(issues[1].iterationCode, '8')
   assert.equal(issues[0].assigneeId, '7')
-  assert.equal(issues[0].assigneeName, undefined)
+  // A scalar id without any member name still explains who the handler is.
+  assert.equal(issues[0].assigneeName, '用户 #7')
 })
 
 test('normalizeIssues prefers AssigneeId and collects every assignee user id', () => {
@@ -116,6 +117,55 @@ test('normalizeIssues canonicalises user ids and drops unassigned sentinels', ()
   assert.equal(issues[2].assigneeId, undefined)
 })
 
+test('normalizeIssues reads the real list shape: Assignee null plus Assignees roster', () => {
+  const issues = normalizeIssues({
+    Response: {
+      IssueList: [
+        {
+          Code: 1,
+          AssigneeId: 50465,
+          Assignee: null,
+          Assignees: [{ Id: 50465, Name: '史红亮' }, { Id: 50846, Name: '王欢' }],
+        },
+        {
+          // Primary is the second member; its name must not come from the first.
+          Code: 2,
+          AssigneeId: 50846,
+          Assignee: null,
+          Assignees: [{ Id: 50465, Name: '史红亮' }, { Id: 50846, Name: '王欢' }],
+        },
+        {
+          // Primary id is missing from the roster: only then is it an extra option.
+          Code: 3,
+          AssigneeId: 999,
+          Assignee: null,
+          Assignees: [{ Id: 50465, Name: '史红亮' }],
+        },
+        {
+          // Empty names never create a named entry or a second option.
+          Code: 4,
+          Assignee: null,
+          Assignees: [{ Id: 50465, Name: '' }, { Id: 50465, Name: '' }],
+        },
+      ],
+    },
+  })
+  assert.equal(issues[0].assigneeId, '50465')
+  assert.deepEqual(issues[0].assigneeIds, ['50465', '50846'])
+  assert.equal(issues[0].assigneeName, '史红亮')
+  assert.deepEqual(issues[0].assignees, [
+    { id: '50465', name: '史红亮' },
+    { id: '50846', name: '王欢' },
+  ])
+  assert.equal(issues[1].assigneeName, '王欢')
+  assert.deepEqual(issues[2].assigneeIds, ['999', '50465'])
+  assert.deepEqual(issues[2].assignees, [{ id: '999' }, { id: '50465', name: '史红亮' }])
+  assert.equal(issues[2].assigneeName, '用户 #999')
+  assert.deepEqual(issues[3].assigneeIds, ['50465'])
+  assert.deepEqual(issues[3].assignees, [{ id: '50465' }])
+  assert.equal(issues[3].assigneeName, '用户 #50465')
+})
+
 test('assignee options label each member with its own name exactly once', () => {
   const options = assigneeOptionsFrom([
     {
@@ -132,6 +182,65 @@ test('assignee options label each member with its own name exactly once', () => 
   assert.equal(labels.get('9'), '张三')
   assert.equal(labels.get('31'), '李四')
   assert.equal(labels.get('41'), '用户 #41')
+})
+
+test('assignee options use the Assignees roster from real list rows', () => {
+  const options = assigneeOptionsFrom(
+    normalizeIssues({
+      Response: {
+        IssueList: [
+          {
+            Code: 1,
+            AssigneeId: 50465,
+            Assignee: null,
+            Assignees: [{ Id: 50465, Name: '史红亮' }, { Id: 50846, Name: '王欢' }],
+            UpdatedAt: 20,
+          },
+          {
+            Code: 2,
+            AssigneeId: 50846,
+            Assignee: null,
+            Assignees: [{ Id: 50846, Name: '王欢' }],
+            UpdatedAt: 10,
+          },
+          {
+            Code: 3,
+            AssigneeId: 999,
+            Assignee: null,
+            Assignees: [{ Id: 50465, Name: '史红亮' }],
+            UpdatedAt: 10,
+          },
+        ],
+      },
+    }),
+  )
+  const labels = new Map(options.map((option) => [option.value, option.label]))
+  assert.equal(options.length, 3)
+  assert.equal(labels.get('50465'), '史红亮')
+  assert.equal(labels.get('50846'), '王欢')
+  // The primary id missing from the roster is the documented `用户 #id` fallback.
+  assert.equal(labels.get('999'), '用户 #999')
+})
+
+test('assignee options prefer a real name over the unnamed fallback', () => {
+  const named = {
+    code: 1,
+    type: 'REQUIREMENT',
+    title: 'a',
+    assigneeIds: ['9'],
+    assignees: [{ id: '9', name: '张三' }],
+    updatedAt: 1,
+  }
+  const unnamed = {
+    code: 2,
+    type: 'REQUIREMENT',
+    title: 'b',
+    assigneeIds: ['9'],
+    assignees: [{ id: '9' }],
+    updatedAt: 200,
+  }
+  assert.deepEqual(assigneeOptionsFrom([named, unnamed]), [{ value: '9', label: '张三' }])
+  assert.deepEqual(assigneeOptionsFrom([unnamed, named]), [{ value: '9', label: '张三' }])
 })
 
 test('assignee options keep the newest name for one id, whatever the issue order', () => {
