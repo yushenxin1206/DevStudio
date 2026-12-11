@@ -62,7 +62,7 @@ export const Config = z.object({
   version: z.string().default('0.1.3'),
   coding: z.object({
     mode: z.union(['mock', 'real'] as const).default('mock').volatile(),
-    gateway: z.string().min(1).default('https://{team}.coding.net/open-api').volatile(),
+    gateway: z.string().min(1).default('http://tpl.coding.udp.cntaiping.com/open-api').volatile(),
     team: z.string().default('').volatile(),
     authMode: z.union(['token', 'oauth'] as const).default('token').volatile(),
     tokenRef: z.string().min(1).default('CODING_ACCESS_TOKEN').volatile(),
@@ -101,7 +101,7 @@ export function normalizeConfig(raw: unknown): Config {
     version: stringOr(input.version, '0.1.3'),
     coding: {
       mode: readValue(coding.mode) === 'real' ? 'real' : 'mock',
-      gateway: stringOr(coding.gateway, 'https://{team}.coding.net/open-api'),
+      gateway: stringOr(coding.gateway, 'http://tpl.coding.udp.cntaiping.com/open-api'),
       team: stringOr(coding.team, ''),
       authMode: readValue(coding.authMode) === 'oauth' ? 'oauth' : 'token',
       tokenRef: stringOr(coding.tokenRef, 'CODING_ACCESS_TOKEN'),

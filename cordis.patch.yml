@@ -6,7 +6,7 @@
           # mock: 使用 document.yaml 结构的 Mock 数据；real: 走真实 CODING 网关
           mode: 'mock'
           # 公有云按 {team} 拼接；私有部署可改为完整 API 根，如 https://coding.example.com/open-api
-          gateway: 'https://{team}.coding.net/open-api'
+          gateway: 'http://tpl.coding.udp.cntaiping.com/open-api'
           team: ''
           authMode: 'token'
           tokenRef: 'CODING_ACCESS_TOKEN'

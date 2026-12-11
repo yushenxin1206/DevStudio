@@ -49,7 +49,7 @@ interface FieldDef {
 const DEFAULTS = {
   coding: {
     mode: 'mock',
-    gateway: 'https://{team}.coding.net/open-api',
+    gateway: 'http://tpl.coding.udp.cntaiping.com/open-api',
     team: '',
     authMode: 'token',
     tokenRef: 'CODING_ACCESS_TOKEN',
@@ -92,8 +92,8 @@ const FIELDS: FieldDef[] = [
     path: ['coding', 'gateway'],
     label: '网关地址',
     kind: 'text',
-    placeholder: 'https://{team}.coding.net/open-api',
-    hint: '私有部署或自定义域名填完整 API 根地址，例如 https://coding.example.com/open-api。',
+    placeholder: 'http://tpl.coding.udp.cntaiping.com/open-api',
+    hint: '默认指向公司内部网关；如走公有云可填 https://{team}.coding.net/open-api 并配置团队。',
   },
   {
     path: ['coding', 'authMode'],

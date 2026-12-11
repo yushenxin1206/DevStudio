@@ -10,7 +10,7 @@
 | 字段 | 默认值 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `mode` | `mock` | 否 | `mock` 使用 `document.yaml` 结构的 Mock 响应；切真实数据填 `real` |
-| `gateway` | `https://{team}.coding.net/open-api` | 否 | 真实 CODING 网关基址，等价于 `baseUrl`。支持 `{team}` 占位符；私有部署或自定义域名填完整 API 根地址，例如 `https://coding.example.com/open-api`；末尾 `/` 会自动去掉 |
+| `gateway` | `http://tpl.coding.udp.cntaiping.com/open-api` | 否 | 真实 CODING 网关基址，等价于 `baseUrl`。默认指向公司内部网关；走公有云时填 `https://{team}.coding.net/open-api` 并配置 `team`；末尾 `/` 会自动去掉 |
 | `team` | `''` | 公有云必填 | 公有云用于替换 `gateway` 中的 `{team}`；私有网关不含占位符时可留空 |
 | `authMode` | `token` | 否 | `token` 使用 `Authorization: token <令牌>`；`oauth` 使用 `Authorization: Bearer <令牌>` |
 | `tokenRef` | `CODING_ACCESS_TOKEN` | 否 | DSH 凭据名称，不是令牌本身；真实模式按该名称解析令牌 |
@@ -47,9 +47,11 @@
 
 ### 网关地址覆盖
 
-- 公有云保持默认 `https://{team}.coding.net/open-api`，只填 `coding.team` 即可。
-- 私有部署或自定义域名直接把 `coding.gateway` 改成完整 API 根地址，例如
-  `https://coding.example.com/open-api`。此时 `{team}` 不会被替换，`coding.team`
+- 默认网关是公司内部地址 `http://tpl.coding.udp.cntaiping.com/open-api`，通常不需要改。
+- 走公有云时把 `coding.gateway` 改成 `https://{team}.coding.net/open-api`，并填写
+  `coding.team`；`{team}` 会被自动替换。
+- 其它私有部署或自定义域名直接把 `coding.gateway` 改成完整 API 根地址，例如
+  `https://coding.example.com/open-api`。基址不含 `{team}` 时，`coding.team`
   可以留空。
 - `CodingClient` 会先请求该基址；当基址以 `/open-api` 结尾时，还会自动尝试
   `.../open-api/<Action>` 和 `.../open-api?action=<Action>` 两种兼容路径。
@@ -91,7 +93,7 @@ Profile 的 `cordis.patch.yml`。
     coding:
       mode: real
       team: your-coding-team
-      gateway: https://{team}.coding.net/open-api
+      gateway: http://tpl.coding.udp.cntaiping.com/open-api
       authMode: token
       tokenRef: CODING_ACCESS_TOKEN
 ```

@@ -54,7 +54,7 @@ DevStudio 卡片。
 2. 在详情页的 **连接 / 运行模式** 配置区填写：
    - **运行模式**：切换为 **真实 CODING**
    - **团队**：公司 CODING 团队标识（公开云会替换网关里的 `{team}`）
-   - **网关地址**：通常保持 `https://{team}.coding.net/open-api`；私有部署填完整 API 根地址
+   - **网关地址**：默认 `http://tpl.coding.udp.cntaiping.com/open-api`，通常保持默认；走公有云再改成 `https://{team}.coding.net/open-api`
    - **鉴权方式**：Token
    - **凭据引用**：保留 `CODING_ACCESS_TOKEN`，或改成你们约定的名称
    - **Git 主机 / Git 目录**：`coding_git` 的凭据注入主机与本地 clone 根目录

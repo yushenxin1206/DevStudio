@@ -124,6 +124,7 @@ function assertKeys(record, keys, label) {
 
 test('config has one data-source switch and no demo agent mode', () => {
   assert.equal(normalizeConfig({}).coding.mode, 'mock')
+  assert.equal(normalizeConfig({}).coding.gateway, 'http://tpl.coding.udp.cntaiping.com/open-api')
   assert.equal(normalizeConfig({ coding: { mode: 'real' } }).coding.mode, 'real')
   assert.equal('agent' in normalizeConfig({ agent: { mode: 'mock' } }), false)
 })
