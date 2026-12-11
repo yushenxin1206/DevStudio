@@ -18,7 +18,7 @@
 | `maxPages` | `10` | 否 | 列表最多翻页数 |
 | `timeoutMs` | `15000` | 否 | 单次网关请求超时，单位毫秒 |
 | `gitHost` | `e.coding.udp.cntaiping.com` | 否 | `coding_git` 只对该主机注入凭据，其它主机一律拒绝 |
-| `gitRoot` | 空（自动） | 否 | `coding_git` 的 clone 根目录；留空时优先会话工作目录 `<workspace>/.devstudio/git`，无工作目录时用 `<DSH_HOME>/devstudio/git`；填相对路径基于 DSH home，绝对路径原样使用并锁定落点 |
+| `gitRoot` | 空（自动） | 否 | 从 CODING 拉取的代码的默认存放目录。留空：有会话工作区时用 `<工作区>/.devstudio/git`，否则用 `<DSH_HOME>/devstudio/git`；相对路径基于 DSH 家目录；绝对路径原样使用。填写后只使用该目录，之前落在工作区的代码不会再被找到 |
 
 ### `cache`
 

@@ -108,10 +108,10 @@ const FIELDS: FieldDef[] = [
   },
   {
     path: ['coding', 'gitRoot'],
-    label: 'Git 目录',
+    label: '代码存放目录',
     kind: 'text',
-    placeholder: '留空自动',
-    hint: '留空时：有会话工作目录就 clone 到 <工作目录>/.devstudio/git，否则用 <DSH_HOME>/devstudio/git；填相对路径基于 DSH home，也可填绝对路径锁定落点。',
+    placeholder: '留空自动选择',
+    hint: '从 CODING 拉取的代码默认存放在这里。留空：有会话工作区就放工作区的 .devstudio/git，没有就放 DSH 家目录的 devstudio/git；填相对路径按 DSH 家目录算，填绝对路径就用这个路径。注意：填写后只认这个目录，之前落在工作区的代码不会再被找到。',
   },
   {
     path: ['coding', 'pageSize'],

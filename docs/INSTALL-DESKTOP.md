@@ -57,9 +57,10 @@ DevStudio 卡片。
    - **网关地址**：默认 `http://tpl.coding.udp.cntaiping.com/open-api`，通常保持默认；走公有云再改成 `https://{team}.coding.net/open-api`
    - **鉴权方式**：Token
    - **凭据引用**：保留 `CODING_ACCESS_TOKEN`，或改成你们约定的名称
-   - **Git 主机 / Git 目录**：`coding_git` 的凭据注入主机与本地 clone 根目录
-     （留空自动：会话有工作目录时用 `<工作目录>/.devstudio/git`，否则用
-     `<DSH_HOME>/devstudio/git`；返回值的 `rootKind` 会标明实际落点）
+   - **Git 主机 / 代码存放目录**：`coding_git` 的凭据注入主机，以及从 CODING
+     拉取的代码默认存放目录（留空自动：有会话工作区就放工作区的
+     `.devstudio/git`，没有就放 DSH 家目录的 `devstudio/git`；填相对路径按 DSH
+     家目录算，填绝对路径就用该路径；填写后只认这个目录）
    - **令牌用户名**：与访问令牌配套使用；真实模式必填，Mock 模式可留空
    - **访问令牌**：粘贴 CODING 访问令牌
    - **Action 白名单 / 返回字符上限**：一般保持默认；白名单默认包含 12 个 Action
@@ -123,8 +124,8 @@ DevStudio 卡片。
   `DescribeCodingCurrentUser` 自动获取并按连接缓存，无需配置；该调用失败时项目列表
   直接报「获取当前用户失败」和上游错误。
 - **Git 能力**：`coding_git` 仅提供读操作（clone/fetch/pull/ls-remote/status/log/
-  branch/checkout/switch），不支持 push 或写远端；仓库必须位于配置的 Git 目录内，
-  凭据只对配置的 Git 主机注入，不会写入 remote URL 或 `.git/config`。
+  branch/checkout/switch），不支持 push 或写远端；仓库必须位于配置的代码存放
+  目录内，凭据只对配置的 Git 主机注入，不会写入 remote URL 或 `.git/config`。
 - **返回数据**：工具返回 CODING 原始 `Response` 的 JSON 字符串，不做字段归一化；
   超过 `coding.maxResultChars`（默认 100000）会截断并标记 `truncated`，需要完整数据
   时用 PageSize / Limit 分页或缩小查询范围。
