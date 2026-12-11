@@ -19,6 +19,7 @@ export type ImageFailureKind =
   | 'forbidden'
   | 'host-rejected'
   | 'invalid'
+  | 'not-image'
   | 'upstream'
   | 'network'
 
@@ -104,13 +105,34 @@ export function imageRequestHeaders(
 export function classifyImageFailure(status: number, signed: boolean): { kind: ImageFailureKind; message: string } {
   if (status === 401 || status === 403) {
     return signed
-      ? { kind: 'expired', message: '图片签名已过期或无效（403）' }
-      : { kind: 'forbidden', message: '无权限访问图片（403）' }
+      ? { kind: 'expired', message: '图片已过期，请刷新事项后重试' }
+      : { kind: 'forbidden', message: '没有权限查看这张图片，请确认 CODING 登录状态' }
   }
-  if (status === 404) return { kind: 'not-found', message: '图片不存在（404）' }
-  if (status === 429) return { kind: 'upstream', message: '图片请求过于频繁（429）' }
-  if (status >= 500) return { kind: 'upstream', message: `图床返回错误（${status}）` }
-  return { kind: 'upstream', message: `上游返回错误（${status}）` }
+  if (status === 404) return { kind: 'not-found', message: '图片不存在或已被删除' }
+  if (status === 429) return { kind: 'upstream', message: '图片服务繁忙，请稍后重试' }
+  if (status >= 500) return { kind: 'upstream', message: '图片服务暂时不可用，请稍后重试' }
+  return { kind: 'upstream', message: '图片加载失败，请稍后重试' }
+}
+
+/**
+ * A 200 response is only success when it actually carries an image. A login or
+ * SSO page served with text/html is a failure, not "image accessible".
+ */
+export function classifyImageResponse(
+  status: number,
+  contentType: string | null,
+  signed: boolean,
+): { ok: boolean; kind: 'ok' | ImageFailureKind; message: string } {
+  if (status >= 200 && status < 300) {
+    const type = (contentType ?? '').split(';')[0]!.trim().toLowerCase()
+    if (type.startsWith('image/')) return { ok: true, kind: 'ok', message: '图片可访问' }
+    return {
+      ok: false,
+      kind: 'not-image',
+      message: '图片地址返回的不是图片，请重新登录 CODING 后再试',
+    }
+  }
+  return { ok: false, ...classifyImageFailure(status, signed) }
 }
 
 export function isAllowedCodingImageHost(hostname: string, config: Config): boolean {

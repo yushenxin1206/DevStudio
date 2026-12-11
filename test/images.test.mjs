@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import {
   classifyImageFailure,
+  classifyImageResponse,
   codingBaseUrl,
+  CodingService,
   getSignedUrlExpiry,
   imageRequestHeaders,
   isCodingImageHost,
@@ -111,4 +116,47 @@ test('image failures are classified for the UI', () => {
   assert.equal(classifyImageFailure(403, false).kind, 'forbidden')
   assert.equal(classifyImageFailure(404, true).kind, 'not-found')
   assert.equal(classifyImageFailure(502, true).kind, 'upstream')
+})
+
+test('200 responses only succeed when they actually contain an image', () => {
+  const html = classifyImageResponse(200, 'text/html; charset=utf-8', true)
+  const text = classifyImageResponse(200, 'text/plain', true)
+  const image = classifyImageResponse(200, 'image/png', true)
+  assert.equal(html.ok, false)
+  assert.equal(html.kind, 'not-image')
+  assert.equal(text.ok, false)
+  assert.equal(text.kind, 'not-image')
+  assert.equal(image.ok, true)
+  assert.equal(image.kind, 'ok')
+  assert.doesNotMatch(html.message, /HTTP|tpl\.coding|主机|白名单|状态码/)
+})
+
+test('diagnoseImage distinguishes 200 text, 200 html, and 200 image', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-image-'))
+  const config = normalizeConfig({
+    coding: { mode: 'mock', team: 'acme', gateway: 'https://acme.coding.net/open-api' },
+    workspace: { root },
+  })
+  const logger = { info() {}, warn() {}, error() {}, debug() {} }
+  const service = new CodingService({}, config, logger)
+  const originalFetch = globalThis.fetch
+  const source = 'https://acme.coding.net/a.png?X-Amz-Signature=abc'
+  try {
+    const cases = [
+      { contentType: 'text/plain', kind: 'not-image', ok: false, body: 'placeholder' },
+      { contentType: 'text/html; charset=utf-8', kind: 'not-image', ok: false, body: '<html>login</html>' },
+      { contentType: 'image/png', kind: 'ok', ok: true, body: 'png-bytes' },
+    ]
+    for (const item of cases) {
+      globalThis.fetch = async () =>
+        new Response(item.body, { status: 200, headers: { 'content-type': item.contentType } })
+      const result = await service.diagnoseImage(source)
+      assert.equal(result.kind, item.kind)
+      assert.equal(result.ok, item.ok)
+      assert.doesNotMatch(result.message, /HTTP|acme\.coding\.net|主机|白名单|状态码/)
+    }
+  } finally {
+    globalThis.fetch = originalFetch
+    rmSync(root, { recursive: true, force: true })
+  }
 })

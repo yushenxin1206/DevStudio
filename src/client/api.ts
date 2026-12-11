@@ -120,7 +120,7 @@ export interface SkillUploadResult {
 
 export interface ImageDiagnosis {
   ok: boolean
-  kind: 'ok' | 'expired' | 'not-found' | 'forbidden' | 'host-rejected' | 'invalid' | 'upstream' | 'network' | 'unknown'
+  kind: 'ok' | 'expired' | 'not-found' | 'forbidden' | 'host-rejected' | 'invalid' | 'not-image' | 'upstream' | 'network' | 'unknown'
   message: string
   status?: number
   host?: string

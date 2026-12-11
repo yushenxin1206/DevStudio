@@ -179,7 +179,7 @@ export {
   defaultFieldValue,
 } from './defaults.js'
 export { Config, normalizeConfig, resolveGateway } from './config.js'
-export { buildConditions, encodeCredential, parseCredentialValue } from './service.js'
+export { buildConditions, encodeCredential, parseCredentialValue, CodingService } from './service.js'
 export { GitRunner, redactGitOutput } from './git/runner.js'
 export { resolveGitRoot } from './tools/git.js'
 export {
@@ -207,6 +207,7 @@ export {
   resolveCodingImageTarget,
   imageRequestHeaders,
   classifyImageFailure,
+  classifyImageResponse,
   isAllowedCodingImageHost,
   codingBaseUrl,
 } from './coding/images.js'

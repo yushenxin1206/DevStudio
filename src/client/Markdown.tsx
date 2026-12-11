@@ -251,6 +251,7 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
     target?.expired ? expiredDiagnosis() : undefined,
   )
   const diagnosed = useRef<string | undefined>(undefined)
+  const retried = useRef(false)
 
   useEffect(() => {
     setAttempt(target?.expired ? 'failed' : 'primary')
@@ -259,6 +260,7 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
     setOpen(false)
     setDiagnosis(target?.expired ? expiredDiagnosis() : undefined)
     diagnosed.current = undefined
+    retried.current = false
   }, [target])
 
   useEffect(() => {
@@ -293,12 +295,26 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
     void api
       .diagnoseImage(source)
       .then(({ data: result }) => {
-        setDiagnosis(result)
         console.warn('[devstudio] 图片加载失败', {
           host: result.host ?? hostOf(source),
           reason: result.kind,
           status: result.status,
         })
+        if (result.ok) {
+          // The proxy says the bytes are an image, so the <img> failure was
+          // likely transient. Retry once without showing developer text.
+          if (!retried.current && target?.src) {
+            retried.current = true
+            setAttempt('primary')
+            setActiveSrc(withRetry(target.src))
+            setLoaded(false)
+            setDiagnosis(undefined)
+            return
+          }
+          setDiagnosis({ ok: false, kind: 'unknown', message: '图片加载失败，请稍后重试' })
+          return
+        }
+        setDiagnosis(result)
       })
       .catch((error: unknown) => {
         setDiagnosis({ ok: false, kind: 'network', message: '图片加载失败（诊断不可用）' })
@@ -310,9 +326,10 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
   }
 
   if (!target || !activeSrc || attempt === 'failed') {
-    const reason = diagnosis?.kind ?? 'unknown'
-    const message =
-      diagnosis?.message ?? (target?.expired ? '图片签名已过期，请刷新事项后重试' : '图片加载失败')
+    const reason = diagnosis?.ok ? 'unknown' : diagnosis?.kind ?? 'unknown'
+    const message = diagnosis?.ok
+      ? '图片加载失败，请稍后重试'
+      : diagnosis?.message ?? (target?.expired ? '图片已过期，请刷新事项后重试' : '图片加载失败')
     return (
       <span
         className="ds-md-image-error"
@@ -324,12 +341,6 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
           !
         </span>
         <span className="ds-md-image-error-text">{message}</span>
-        {diagnosis?.status ? <span className="ds-md-image-error-code">HTTP {diagnosis.status}</span> : null}
-        {diagnosis?.host ? (
-          <span className="ds-md-image-error-host" title={diagnosis.host}>
-            {diagnosis.host}
-          </span>
-        ) : null}
         {alt ? <span className="ds-md-image-error-alt">{alt}</span> : null}
       </span>
     )
@@ -397,8 +408,12 @@ function expiredDiagnosis(): ImageDiagnosis {
     kind: 'expired',
     status: 403,
     expired: true,
-    message: '图片签名已过期，请刷新事项后重试',
+    message: '图片已过期，请刷新事项后重试',
   }
+}
+
+function withRetry(src: string): string {
+  return `${src}${src.includes('?') ? '&' : '?'}retry=1`
 }
 
 function canUseDirect(source: string): boolean {

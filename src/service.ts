@@ -8,7 +8,7 @@ import { MockCodingClient } from './coding/mock.js'
 import { TtlCache, type CacheResult } from './coding/cache.js'
 import { CodingError, isCodingError } from './coding/errors.js'
 import {
-  classifyImageFailure,
+  classifyImageResponse,
   imageRequestHeaders,
   isAllowedCodingImageHost,
   resolveCodingImageTarget,
@@ -436,13 +436,10 @@ export class CodingService {
     try {
       const response = await this.requestImage(target, false)
       const status = response.response.status
+      const contentType = response.response.headers.get('content-type')
       await response.response.body?.cancel().catch(() => undefined)
-      if (response.response.ok) {
-        return { ok: true, kind: 'ok', status, host, message: '图片可访问' }
-      }
-      const classified = classifyImageFailure(status, !target.requiresAuth)
+      const classified = classifyImageResponse(status, contentType, !target.requiresAuth)
       return {
-        ok: false,
         ...classified,
         status,
         host,
