@@ -771,12 +771,17 @@ export class MockCodingClient implements CodingApi {
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean)
+    const statusTypes = valueOf('STATUS_TYPE')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
 
     const filtered = ISSUES.filter((item) => {
       const issue = item.Issue
       if (item.ProjectName !== project) return false
       if (type !== 'ALL' && issue.Type !== type) return false
       if (issueTypes.length > 0 && !issueTypes.includes(String(issue.Type))) return false
+      if (statusTypes.length > 0 && !statusTypes.includes(String(issue.IssueStatusType))) return false
       if (iteration && String(issue.Iteration.Code) !== iteration) return false
       if (status && !matchesMultiValue(status, issue.IssueStatusId)) return false
       if (assignee) {
@@ -908,7 +913,12 @@ export function mockAttachmentContent(fileId: string): string | undefined {
 }
 
 function compare(left: Json, right: Json, sortKey: string): number {
-  const key = sortKey === 'UPDATED_AT' ? 'UpdatedAt' : sortKey === 'PRIORITY' ? 'Priority' : 'Code'
+  const fields: Record<string, string> = {
+    UPDATED_AT: 'UpdatedAt',
+    CREATED_AT: 'CreatedAt',
+    PRIORITY: 'Priority',
+  }
+  const key = fields[sortKey] ?? 'Code'
   const a = left[key]
   const b = right[key]
   if (typeof a === 'number' && typeof b === 'number') return a - b

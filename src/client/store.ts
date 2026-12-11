@@ -29,6 +29,8 @@ export interface IssueFilters {
 export interface FilterOption {
   value: string
   label: string
+  /** Status options only: finished statuses stay hidden until explicitly shown. */
+  completed?: boolean
 }
 
 const COLUMN_KEYS: ColumnKey[] = ['scope', 'issues']
@@ -60,6 +62,8 @@ export interface ViewState {
   assigneeOptions: FilterOption[]
   /** Whether the iteration list includes finished iterations. */
   showCompletedIterations: boolean
+  /** Whether the issue list includes finished issues. */
+  showCompletedIssues: boolean
   issueCode?: number
   detail?: IssueDetail
   comments: Comment[]
@@ -79,6 +83,7 @@ const SELECTION_KEY = 'devstudio.selection.v1'
 const LAYOUT_KEY = 'devstudio.layout.v2'
 const FILTERS_KEY = 'devstudio.filters.v1'
 const ITERATION_FILTER_KEY = 'devstudio.iteration-filter.v1'
+const ISSUE_FILTER_KEY = 'devstudio.issue-filter.v1'
 const TRAIL_KEY = 'devstudio.trail.v1'
 
 const initial: ViewState = {
@@ -90,6 +95,7 @@ const initial: ViewState = {
   statusOptions: [],
   assigneeOptions: [],
   showCompletedIterations: false,
+  showCompletedIssues: false,
   comments: [],
   relations: [],
   trail: [],
@@ -106,6 +112,7 @@ let state: ViewState = {
   ...restoreLayout(),
   ...restoreFilters(),
   ...restoreIterationFilter(),
+  ...restoreIssueFilter(),
   ...restoreTrail(),
 }
 const listeners = new Set<() => void>()
@@ -251,6 +258,7 @@ export async function loadIssues(
         iteration,
         types: filters.types,
         statusIds: filters.statusIds,
+        statusTypes: state.showCompletedIssues ? undefined : ['TODO', 'PROCESSING'],
         assignees: filters.assignees,
         priorities: filters.priorities,
         keyword: filters.keyword.trim() || undefined,
@@ -262,7 +270,11 @@ export async function loadIssues(
     const statuses = optionsFrom(
       result.data.map((issue) =>
         issue.statusId !== undefined && issue.statusName
-          ? { value: String(issue.statusId), label: issue.statusName }
+          ? {
+              value: String(issue.statusId),
+              label: issue.statusName,
+              completed: issue.statusType === 'COMPLETED',
+            }
           : undefined,
       ),
     )
@@ -410,6 +422,18 @@ export function toggleCompletedIterations(): void {
   } catch {
     // storage may be unavailable
   }
+}
+
+/** Show or hide finished issues; the choice survives a page refresh. */
+export function toggleCompletedIssues(): void {
+  const showCompletedIssues = !state.showCompletedIssues
+  set({ showCompletedIssues })
+  try {
+    localStorage.setItem(ISSUE_FILTER_KEY, showCompletedIssues ? 'all' : 'active')
+  } catch {
+    // storage may be unavailable
+  }
+  scheduleIssueLoad(true)
 }
 
 export async function selectIssue(code: number): Promise<void> {
@@ -648,11 +672,11 @@ export function hasActiveFilters(filters: IssueFilters): boolean {
 
 /** Stable option list from records that may repeat the same id. */
 function optionsFrom(items: Array<FilterOption | undefined>): FilterOption[] {
-  const map = new Map<string, string>()
+  const map = new Map<string, FilterOption>()
   for (const item of items) {
-    if (item && !map.has(item.value)) map.set(item.value, item.label)
+    if (item && !map.has(item.value)) map.set(item.value, item)
   }
-  return [...map.entries()].map(([value, label]) => ({ value, label }))
+  return [...map.values()]
 }
 
 /** Prefer the active iteration, then the one with the latest start date. */
@@ -845,6 +869,14 @@ function restoreIterationFilter(): Partial<ViewState> {
   }
 }
 
+function restoreIssueFilter(): Partial<ViewState> {
+  try {
+    return { showCompletedIssues: localStorage.getItem(ISSUE_FILTER_KEY) === 'all' }
+  } catch {
+    return {}
+  }
+}
+
 function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 }
@@ -852,9 +884,13 @@ function stringArray(value: unknown): string[] {
 function optionsArray(value: unknown): FilterOption[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((item) => {
-    const record = item as { value?: unknown; label?: unknown } | null
+    const record = item as { value?: unknown; label?: unknown; completed?: unknown } | null
     return typeof record?.value === 'string' && typeof record?.label === 'string'
-      ? [{ value: record.value, label: record.label }]
+      ? [{
+          value: record.value,
+          label: record.label,
+          ...(typeof record.completed === 'boolean' ? { completed: record.completed } : {}),
+        }]
       : []
   })
 }

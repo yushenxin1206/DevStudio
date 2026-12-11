@@ -72,6 +72,8 @@ export interface IssueQuery {
   types?: string[]
   /** CODING `IssueStatusId` values; sent comma-separated. */
   statusIds?: string[]
+  /** CODING status types, e.g. `TODO`/`PROCESSING`; excludes finished issues. */
+  statusTypes?: string[]
   /** CODING user ids; `UNSPECIFIC` matches unassigned issues. */
   assignees?: string[]
   /** CODING priority codes (`0`–`3`); sent comma-separated. */

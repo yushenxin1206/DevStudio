@@ -260,10 +260,11 @@ test('issue list route keeps repeated filter values', async () => {
     {},
     config,
     logger,
-    makeReq('/devstudio/api/projects/demo/issues?status=1&status=2&type=REQUIREMENT&type=DEFECT'),
+    makeReq('/devstudio/api/projects/demo/issues?status=1&status=2&type=REQUIREMENT&type=DEFECT&statusType=TODO&statusType=PROCESSING'),
   )
   assert.deepEqual(captured.query.statusIds, ['1', '2'])
   assert.deepEqual(captured.query.types, ['REQUIREMENT', 'DEFECT'])
+  assert.deepEqual(captured.query.statusTypes, ['TODO', 'PROCESSING'])
 })
 
 test('invalid issue code is rejected with 400', async () => {

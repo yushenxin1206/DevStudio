@@ -299,6 +299,32 @@ test('mock issue list filters status by IssueStatusId, not by name', async () =>
   assert.deepEqual(unassigned.map((issue) => issue.code), [])
 })
 
+test('mock issue list sorts by CREATED_AT and filters STATUS_TYPE', async () => {
+  const client = new MockCodingClient()
+  const query = (conditions, sortKey = 'CREATED_AT') =>
+    client.call('DescribeIssueList', {
+      ProjectName: 'devstudio-demo',
+      IssueType: 'ALL',
+      Conditions: conditions,
+      SortKey: sortKey,
+      SortValue: 'DESC',
+      Offset: 0,
+      Limit: 50,
+      ShowImageOutUrl: true,
+    })
+
+  const sorted = normalizeIssues(await query([{ Key: 'ITERATION', Value: '2601' }]))
+  assert.deepEqual(sorted.map((issue) => issue.code), [102, 101, 103])
+
+  const completed = normalizeIssues(await query([{ Key: 'ITERATION', Value: '2511' }]))
+  assert.deepEqual(completed.map((issue) => issue.code), [104])
+
+  const activeOnly = normalizeIssues(
+    await query([{ Key: 'ITERATION', Value: '2511' }, { Key: 'STATUS_TYPE', Value: 'TODO,PROCESSING' }]),
+  )
+  assert.deepEqual(activeOnly.map((issue) => issue.code), [])
+})
+
 test('mock issue detail covers all documented top-level fields', async () => {
   const client = new MockCodingClient()
   const payload = await client.call('DescribeIssue', { ProjectName: 'devstudio-demo', IssueCode: 101 })

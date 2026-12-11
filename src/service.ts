@@ -464,7 +464,7 @@ export class CodingService {
         ProjectName: project,
         IssueType: issueType,
         Conditions: conditions,
-        SortKey: 'UPDATED_AT',
+        SortKey: 'CREATED_AT',
         SortValue: 'DESC',
         Offset: page * this.config.coding.pageSize,
         Limit: this.config.coding.pageSize,
@@ -531,6 +531,7 @@ export function buildConditions(
   if (query.types?.length) conditions.push({ Key: 'ISSUE_TYPE', Value: query.types.join(',') })
   // STATUS takes IssueStatusId values, not status names.
   if (query.statusIds?.length) conditions.push({ Key: 'STATUS', Value: query.statusIds.join(',') })
+  if (query.statusTypes?.length) conditions.push({ Key: 'STATUS_TYPE', Value: query.statusTypes.join(',') })
   if (query.priorities?.length) conditions.push({ Key: 'PRIORITY', Value: query.priorities.join(',') })
   const assignees = query.assignees ?? []
   const assigneeIds = assignees.filter((value) => value !== 'UNSPECIFIC')

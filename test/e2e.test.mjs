@@ -147,6 +147,19 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
 
     const issues = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues?iteration=2601')
     assert.equal(issues.json.data.length, 3)
+    // The service always asks DescribeIssueList for CREATED_AT/DESC.
+    assert.deepEqual(issues.json.data.map((issue) => issue.code), [102, 101, 103])
+
+    const completedOnly = await invoke(
+      route,
+      '/devstudio/api/projects/devstudio-demo/issues?iteration=2511',
+    )
+    assert.deepEqual(completedOnly.json.data.map((issue) => issue.code), [104])
+    const activeOnly = await invoke(
+      route,
+      '/devstudio/api/projects/devstudio-demo/issues?iteration=2511&statusType=TODO&statusType=PROCESSING',
+    )
+    assert.equal(activeOnly.json.data.length, 0)
 
     // STATUS conditions carry IssueStatusId values, single and comma-separated.
     const byStatus = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues?iteration=2601&status=1')

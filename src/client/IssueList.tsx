@@ -38,7 +38,9 @@ export function IssueList(props: {
   filters: IssueFilters
   statusOptions: FilterOption[]
   assigneeOptions: FilterOption[]
+  showCompleted: boolean
   onFilterChange: <K extends keyof IssueFilters>(key: K, value: IssueFilters[K], immediate?: boolean) => void
+  onToggleCompleted: () => void
   onClearFilters: () => void
   onRefresh: () => void
   onCollapse?: () => void
@@ -213,7 +215,11 @@ export function IssueList(props: {
               key={status.value}
               label={status.label}
               selected={filters.statusIds.includes(status.value)}
-              onPick={() => toggle('statusIds', status.value)}
+              onPick={() => {
+                // Picking a finished status needs the list that contains it.
+                if (status.completed && !props.showCompleted) props.onToggleCompleted()
+                toggle('statusIds', status.value)
+              }}
             />
           ))}
         </FilterMenu>
@@ -261,6 +267,16 @@ export function IssueList(props: {
             />
           ))}
         </FilterMenu>
+
+        <button
+          type="button"
+          className={`ds-chip${props.showCompleted ? ' is-active' : ''}`}
+          aria-pressed={props.showCompleted}
+          title={props.showCompleted ? '隐藏已完成/已关闭事项' : '显示已完成/已关闭事项'}
+          onClick={props.onToggleCompleted}
+        >
+          {props.showCompleted ? '隐藏已结束' : '显示已结束'}
+        </button>
 
         {active ? (
           <button type="button" className="ds-chip is-clear" onClick={props.onClearFilters}>

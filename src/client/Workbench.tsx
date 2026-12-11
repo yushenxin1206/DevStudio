@@ -22,6 +22,7 @@ import {
   subscribe,
   toggleColumn,
   toggleCompletedIterations,
+  toggleCompletedIssues,
   updateIssueFilter,
 } from './store.js'
 import { workspaceCss } from './styles.js'
@@ -172,7 +173,9 @@ export function Workbench({ openSession }: WorkbenchProps) {
               filters={state.filters}
               statusOptions={state.statusOptions}
               assigneeOptions={state.assigneeOptions}
+              showCompleted={state.showCompletedIssues}
               onFilterChange={updateIssueFilter}
+              onToggleCompleted={toggleCompletedIssues}
               onClearFilters={clearIssueFilters}
               onRefresh={() => {
                 if (state.project) void loadIssues(state.project, state.iteration, true)

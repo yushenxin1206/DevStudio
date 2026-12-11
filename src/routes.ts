@@ -159,6 +159,7 @@ export async function dispatch(
           iteration: url.searchParams.get('iteration') ?? undefined,
           types: listParam(url.searchParams, 'type'),
           statusIds: listParam(url.searchParams, 'status'),
+          statusTypes: listParam(url.searchParams, 'statusType'),
           assignees: listParam(url.searchParams, 'assignee'),
           priorities: listParam(url.searchParams, 'priority'),
           keyword: url.searchParams.get('keyword') ?? undefined,

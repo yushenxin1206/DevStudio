@@ -104,6 +104,7 @@ export const api = {
       iteration?: string
       types?: string[]
       statusIds?: string[]
+      statusTypes?: string[]
       assignees?: string[]
       priorities?: string[]
       keyword?: string
@@ -114,6 +115,7 @@ export const api = {
     if (query.iteration) params.set('iteration', query.iteration)
     for (const type of query.types ?? []) params.append('type', type)
     for (const status of query.statusIds ?? []) params.append('status', status)
+    for (const statusType of query.statusTypes ?? []) params.append('statusType', statusType)
     for (const assignee of query.assignees ?? []) params.append('assignee', assignee)
     for (const priority of query.priorities ?? []) params.append('priority', priority)
     if (query.keyword) params.set('keyword', query.keyword)
