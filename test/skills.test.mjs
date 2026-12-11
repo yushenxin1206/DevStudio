@@ -345,6 +345,82 @@ test('GET /api/skills reports enabled state and the winning catalog source', asy
     assert.match(alpha.content, /Body for alpha-skill/)
     assert.equal(reply.body.data.bundledRoot, root)
     assert.match(reply.body.data.managedRoot, /devstudio\/skills$/)
+    assert.equal(reply.body.data.hostCatalog.available, false)
+    assert.match(reply.body.data.hostCatalog.unavailable, /snapshot/)
+    assert.equal(reply.body.data.host.processId, process.pid)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('host catalog snapshot exposes completeness plus the serving process identity', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
+  const summary = {
+    name: 'alpha-skill',
+    description: 'Alpha.',
+    source: 'user-dsh',
+    provider: 'filesystem',
+    invocation: { modelInvocable: true, userInvocable: true },
+  }
+  const host = {
+    processId: 4242,
+    nodeVersion: 'v22.0.0',
+    startedAt: '2026-12-11T00:00:00.000Z',
+    dshHome: '/tmp/e2e-home',
+    profile: 'web',
+    profileDir: '/tmp/e2e-home/profiles/web',
+    webOrigin: 'http://127.0.0.1:18080',
+    sources: { profileContext: true, dshHomeEnv: false, webServer: true },
+  }
+  try {
+    await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
+    let snapshots = 0
+    const catalog = new BundledSkillCatalog(
+      { root, logger, isDisabled: () => new Set() },
+      () => ({
+        registerProvider: () => () => {},
+        list: async () => [summary],
+        snapshot: async () => {
+          snapshots += 1
+          return { skills: [summary], complete: false }
+        },
+      }),
+      undefined,
+      () => host,
+    )
+    const view = await catalog.list()
+    assert.equal(snapshots, 1)
+    const { at, ...snapshot } = view.hostCatalog
+    assert.deepEqual(snapshot, {
+      available: true,
+      scope: 'global',
+      total: 1,
+      complete: false,
+    })
+    assert.match(at, /^\d{4}-\d{2}-\d{2}T/)
+    assert.deepEqual(view.skills[0].active, { source: 'user-dsh', provider: 'filesystem' })
+    assert.deepEqual(view.host, host)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('host snapshot failure keeps the reason visible and does not break the page', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'devstudio-skills-'))
+  try {
+    await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
+    const catalog = new BundledSkillCatalog(
+      { root, logger, isDisabled: () => new Set() },
+      () => ({
+        registerProvider: () => () => {},
+        list: async () => [],
+        snapshot: async () => { throw new Error('provider exploded') },
+      }),
+    )
+    const view = await catalog.list()
+    assert.equal(view.hostCatalog.available, true)
+    assert.equal(view.hostCatalog.complete, false)
+    assert.equal(view.hostCatalog.error, 'provider exploded')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

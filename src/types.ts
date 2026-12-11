@@ -144,9 +144,17 @@ export interface SkillProviderLike {
   get(candidate: SkillCandidateLike, options: SkillLookupOptionsLike): Promise<SkillDefinitionLike | undefined>
 }
 
+export interface SkillSnapshotLike {
+  skills: SkillSummaryLike[]
+  /** False when any provider failed or reported an incomplete observation. */
+  complete: boolean
+}
+
 export interface SkillRegistryLike {
   registerProvider(create: (control: SkillProviderControlLike) => SkillProviderLike): () => void
   list(options?: SkillLookupOptionsLike): Promise<SkillSummaryLike[]>
+  /** Host-wide catalog observation; absent on deployments that expose only `list`. */
+  snapshot?(options?: SkillLookupOptionsLike): Promise<SkillSnapshotLike>
 }
 
 export interface Context {

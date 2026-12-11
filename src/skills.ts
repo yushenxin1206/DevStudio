@@ -51,6 +51,29 @@ export const SKILL_LIMITS = {
 
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const DEFAULT_PROVIDER_NAME = 'devstudio-bundled'
+const PROCESS_STARTED_AT = new Date(Date.now() - process.uptime() * 1000).toISOString()
+
+/**
+ * Identity fallback for tests and deployments that do not supply host facts.
+ * Production passes a richer callback from `index.ts`.
+ */
+function localHostIdentity(): SkillRuntimeIdentity {
+  const envHome = process.env.DSH_HOME?.trim() || null
+  return {
+    processId: process.pid,
+    nodeVersion: process.version,
+    startedAt: PROCESS_STARTED_AT,
+    dshHome: envHome,
+    profile: null,
+    profileDir: null,
+    webOrigin: null,
+    sources: {
+      profileContext: false,
+      dshHomeEnv: envHome !== null,
+      webServer: false,
+    },
+  }
+}
 
 export interface ParsedSkill {
   name: string
@@ -108,12 +131,65 @@ export interface SkillRegistrationView {
   runtime: SkillProviderRuntime
 }
 
+/**
+ * Host-wide catalog observation. The host merges every provider for the global
+ * layer; `complete` is false when any provider failed or reported an incomplete
+ * observation. On DSH 0.2.1 an incomplete observation suppresses the entire
+ * model-facing catalog.
+ */
+export interface SkillCatalogSnapshotView {
+  /** The host exposes `skills.snapshot()`. */
+  available: boolean
+  /** Layer observed: global, not a session or agent scope. */
+  scope: 'global'
+  /** Merged skills the host returned in this observation. */
+  total: number
+  /** Whether every provider completed discovery. */
+  complete: boolean
+  /** Observation time in ISO form. */
+  at: string
+  /** Host error while observing the catalog. */
+  error?: string
+  /** Why the snapshot is unavailable. */
+  unavailable?: string
+}
+
+/**
+ * Identity of the process serving this page. It lets the config page be
+ * compared with the process that actually runs agents; the plugin itself
+ * cannot read the agent's pid.
+ */
+export interface SkillRuntimeIdentity {
+  processId: number
+  nodeVersion: string
+  /** Process start time, distinguishing a restarted host from the same pid. */
+  startedAt: string
+  /** DSH_HOME resolved by the serving process. */
+  dshHome: string | null
+  /** Profile the serving process booted. */
+  profile: string | null
+  /** Profile directory the serving process booted. */
+  profileDir: string | null
+  /** Origin the page is talking to. */
+  webOrigin: string | null
+  /** Which host seams supplied the fields above. */
+  sources: {
+    profileContext: boolean
+    dshHomeEnv: boolean
+    webServer: boolean
+  }
+}
+
 export interface SkillCatalogView {
   /** Absolute directory shipped inside this package. */
   bundledRoot: string
   /** Plugin-managed directory for uploaded skills. */
   managedRoot: string
   registration: SkillRegistrationView
+  /** Host-wide merged catalog observation, including completeness. */
+  hostCatalog: SkillCatalogSnapshotView
+  /** Identity of the serving process. */
+  host: SkillRuntimeIdentity
   skills: SkillFileView[]
 }
 
@@ -429,15 +505,19 @@ export class BundledSkillCatalog {
       invalidate: () => void
       registration?: () => SkillRegistrationView
     },
+    private readonly host?: () => SkillRuntimeIdentity,
   ) {}
 
   async list(): Promise<SkillCatalogView> {
-    const [bundled, managed] = await Promise.all([
+    const [bundled, managed, host] = await Promise.all([
       readBundledSkills(this.options.root, this.options.logger),
       this.managed === undefined ? Promise.resolve([]) : readBundledSkills(this.managed.root, this.options.logger),
+      this.observeHostCatalog(),
     ])
     const disabled = this.options.isDisabled()
-    const active = await this.activeByName()
+    const active = host.view.available && host.view.error === undefined
+      ? new Map(host.skills.map((skill) => [skill.name, { source: skill.source, provider: skill.provider }] as const))
+      : await this.activeByName()
     const skills: SkillFileView[] = await Promise.all([
       ...bundled.map((skill) => this.view(skill, 'bundled', disabled, active)),
       ...managed.map((skill) => this.view(skill, 'managed', disabled, active)),
@@ -455,7 +535,60 @@ export class BundledSkillCatalog {
         providerError: '插件托管目录未初始化',
         runtime: {},
       },
+      hostCatalog: host.view,
+      host: this.host?.() ?? localHostIdentity(),
       skills,
+    }
+  }
+
+  /**
+   * Observe the host's global merged catalog. This is the same source the
+   * agent's catalog uses, so `complete: false` is the signal that DSH 0.2.1
+   * will drop the entire model-facing `<available_skills>` message.
+   */
+  private async observeHostCatalog(): Promise<{
+    view: SkillCatalogSnapshotView
+    skills: SkillSummaryLike[]
+  }> {
+    const at = new Date().toISOString()
+    const registry = this.registry()
+    if (registry?.snapshot === undefined) {
+      return {
+        view: {
+          available: false,
+          scope: 'global',
+          total: 0,
+          complete: false,
+          at,
+          unavailable: '宿主 skills 注册表没有 snapshot() 接口，只能看到本插件 provider 的最近一次扫描结果',
+        },
+        skills: [],
+      }
+    }
+    try {
+      const snapshot = await registry.snapshot({})
+      return {
+        view: {
+          available: true,
+          scope: 'global',
+          total: snapshot.skills.length,
+          complete: snapshot.complete,
+          at,
+        },
+        skills: snapshot.skills,
+      }
+    } catch (error) {
+      return {
+        view: {
+          available: true,
+          scope: 'global',
+          total: 0,
+          complete: false,
+          at,
+          error: String((error as Error)?.message ?? error),
+        },
+        skills: [],
+      }
     }
   }
 

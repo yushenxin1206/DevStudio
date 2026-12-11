@@ -17,7 +17,7 @@ import {
   registerSkillProvider,
   registerSystemPrompt,
 } from './skills.js'
-import type { SkillProviderRuntime, SkillRegistrationView } from './skills.js'
+import type { SkillProviderRuntime, SkillRegistrationView, SkillRuntimeIdentity } from './skills.js'
 import type { SkillRegistryLike } from './types.js'
 
 export const name = 'devstudio'
@@ -64,6 +64,7 @@ export function apply(ctx: any, rawConfig: unknown): void {
       : {}),
     runtime: skillRuntime,
   }
+  const hostIdentity = createHostIdentity(ctx)
   const skillCatalog = new BundledSkillCatalog(
     skillOptions,
     () => (ctx as { skills?: SkillRegistryLike }).skills
@@ -73,6 +74,7 @@ export function apply(ctx: any, rawConfig: unknown): void {
       invalidate: invalidateSkills,
       registration: () => registration,
     },
+    hostIdentity,
   )
 
   ctx.effect(() => () => {
@@ -108,6 +110,50 @@ export function apply(ctx: any, rawConfig: unknown): void {
   registerSystemPrompt(ctx)
 
   logger.info(`plugin loaded v${config.version} (gateway=${redactGateway(config.coding.gateway)})`)
+}
+
+/**
+ * Describe the process serving the config page. The plugin cannot read the
+ * agent's pid, so the page compares this identity with the process that owns
+ * the session.
+ */
+function createHostIdentity(ctx: { get(name: string): unknown }): () => SkillRuntimeIdentity {
+  const startedAt = new Date(Date.now() - process.uptime() * 1000).toISOString()
+  return () => {
+    let profileContext: Record<string, unknown> | undefined
+    try {
+      profileContext = ctx.get('profileContext') as Record<string, unknown> | undefined
+    } catch {
+      profileContext = undefined
+    }
+    let webOrigin: string | null = null
+    let webServer = false
+    try {
+      const server = ctx.get('webServer') as { getOrigin?: () => string } | undefined
+      if (typeof server?.getOrigin === 'function') {
+        webOrigin = server.getOrigin()
+        webServer = true
+      }
+    } catch {
+      webOrigin = null
+    }
+    const contextHome = typeof profileContext?.home === 'string' ? profileContext.home : null
+    const envHome = process.env.DSH_HOME?.trim() || null
+    return {
+      processId: process.pid,
+      nodeVersion: process.version,
+      startedAt,
+      dshHome: contextHome ?? envHome,
+      profile: typeof profileContext?.name === 'string' ? profileContext.name : null,
+      profileDir: typeof profileContext?.dir === 'string' ? profileContext.dir : null,
+      webOrigin,
+      sources: {
+        profileContext: profileContext !== undefined,
+        dshHomeEnv: envHome !== null,
+        webServer,
+      },
+    }
+  }
 }
 
 function redactGateway(gateway: string): string {

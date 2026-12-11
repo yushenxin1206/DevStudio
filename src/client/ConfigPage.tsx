@@ -5,11 +5,13 @@ import { DEFAULT_CONFIG, DEFAULT_GATEWAY, DEFAULT_GIT_HOST, defaultFieldValue } 
 import {
   ApiError,
   api,
+  type SkillCatalogSnapshotView,
   type SkillCatalogView,
   type SkillConflict,
   type SkillFileView,
   type SkillProviderRuntime,
   type SkillRegistrationView,
+  type SkillRuntimeIdentity,
   type SkillUploadFile,
 } from './api.js'
 import { configCss } from './styles.js'
@@ -747,6 +749,39 @@ function providerRuntimeText(runtime: SkillProviderRuntime): string {
   return `最近一次模型侧拉取：${time}，provider 返回 ${runtime.lastCount ?? 0} 个 skill。`
 }
 
+/** Describe the host's merged global catalog, including the 0.2.1 all-or-nothing state. */
+function hostCatalogText(snapshot: SkillCatalogSnapshotView): string {
+  if (!snapshot.available) {
+    return `宿主目录快照：拿不到（${snapshot.unavailable ?? '宿主 skills 注册表未暴露 snapshot()'}）。${snapshot.complete ? '' : '只能参考本插件 provider 的扫描结果。'}`
+  }
+  if (snapshot.error) return `宿主目录快照：读取失败（${snapshot.error}）。`
+  const total = `全局层共 ${snapshot.total} 个 skill`
+  return snapshot.complete
+    ? `宿主目录快照：${total}，发现完整（complete=true）。`
+    : `宿主目录快照：${total}，发现不完整（complete=false）。DSH 0.2.1 会因此整条不下发 skill 目录；0.2.2 会下发已确认项并标注不完整。`
+}
+
+/** Describe the process serving this page so it can be compared with the agent host. */
+function hostIdentityText(host: SkillRuntimeIdentity): string {
+  const missing: string[] = []
+  if (!host.sources.profileContext) missing.push('profileContext')
+  if (!host.sources.dshHomeEnv) missing.push('DSH_HOME 环境变量')
+  if (!host.sources.webServer) missing.push('webServer origin')
+  const fields = [
+    `pid ${host.processId}`,
+    `profile ${host.profile ?? '拿不到'}`,
+    `DSH_HOME ${host.dshHome ?? '拿不到'}`,
+    host.webOrigin ? `Web ${host.webOrigin}` : 'Web origin 拿不到',
+    `启动于 ${formatHostTime(host.startedAt)}`,
+  ]
+  return `宿主进程：${fields.join('，')}${missing.length > 0 ? `（宿主未提供：${missing.join('、')}）` : ''}。页面连的是这个进程；如果它和跑会话的 dsh 进程不同，skill 不会出现在那个会话里。`
+}
+
+function formatHostTime(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+}
+
 /** Explain why one enabled skill did not appear in the merged catalog. */
 function unrecognizedReason(
   enabled: boolean,
@@ -961,6 +996,8 @@ function SkillsSection({
 
   const skills = catalog.value?.skills ?? []
   const registration = catalog.value?.registration
+  const hostCatalog = catalog.value?.hostCatalog
+  const host = catalog.value?.host
 
   return (
     <section className="devstudio-config-section">
@@ -1010,6 +1047,17 @@ function SkillsSection({
             {registration.providerError ? `（${registration.providerError}）` : ''}
           </div>
           <div>{providerRuntimeText(registration.runtime)}</div>
+        </div>
+      ) : null}
+
+      {hostCatalog ? (
+        <div
+          className={hostCatalog.available && !hostCatalog.error && hostCatalog.complete
+            ? 'devstudio-config-notice'
+            : 'devstudio-config-error'}
+        >
+          <div>{hostCatalogText(hostCatalog)}</div>
+          {host ? <div>{hostIdentityText(host)}</div> : null}
         </div>
       ) : null}
 

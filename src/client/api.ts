@@ -57,10 +57,44 @@ export interface SkillRegistrationView {
   runtime: SkillProviderRuntime
 }
 
+export interface SkillCatalogSnapshotView {
+  /** The host exposes `skills.snapshot()`. */
+  available: boolean
+  /** Layer observed: global, not a session or agent scope. */
+  scope: 'global'
+  /** Merged skills the host returned. */
+  total: number
+  /** Whether every provider completed discovery. */
+  complete: boolean
+  /** Observation time in ISO form. */
+  at: string
+  /** Host error while observing the catalog. */
+  error?: string
+  /** Why the snapshot is unavailable. */
+  unavailable?: string
+}
+
+export interface SkillRuntimeIdentity {
+  processId: number
+  nodeVersion: string
+  startedAt: string
+  dshHome: string | null
+  profile: string | null
+  profileDir: string | null
+  webOrigin: string | null
+  sources: {
+    profileContext: boolean
+    dshHomeEnv: boolean
+    webServer: boolean
+  }
+}
+
 export interface SkillCatalogView {
   bundledRoot: string
   managedRoot: string
   registration: SkillRegistrationView
+  hostCatalog: SkillCatalogSnapshotView
+  host: SkillRuntimeIdentity
   skills: SkillFileView[]
 }
 
