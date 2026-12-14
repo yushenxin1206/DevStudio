@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 
 /** Stable short hash for cache keys and filter fingerprints. */
 export function shortHash(input: string): string {
@@ -21,4 +21,19 @@ export function resolveRoot(root: string): string {
 export function resolveDshHome(explicit?: string): string {
   const home = explicit?.trim() || process.env.DSH_HOME?.trim()
   return home ? resolve(home) : resolve(homedir(), '.dsh')
+}
+
+/** Shared plugin state root: `<DSH_HOME>/devstudio`, never the process cwd. */
+export function resolveDevstudioHome(explicit?: string): string {
+  return join(resolveDshHome(explicit), 'devstudio')
+}
+
+/** Host-provided profile home, when the deployment exposes a profile context. */
+export function profileHome(ctx: { get<T = unknown>(name: string): T | undefined }): string | undefined {
+  try {
+    const profile = ctx.get<{ home?: unknown }>('profileContext')
+    return typeof profile?.home === 'string' ? profile.home : undefined
+  } catch {
+    return undefined
+  }
 }

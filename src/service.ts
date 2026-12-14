@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import type { CodingMode, Config } from './config.js'
 import { isReadAction, isValidActionName } from './actions.js'
 import { resolveGateway } from './config.js'
@@ -43,7 +44,7 @@ import type {
 } from './domain.js'
 import { FileKV } from './kv.js'
 import type { Logger } from './logging.js'
-import { resolveRoot, shortHash } from './paths.js'
+import { profileHome, resolveDevstudioHome, shortHash } from './paths.js'
 import type { Context } from './types.js'
 
 /** Minimal metadata emitted after a successful raw write; never contains params. */
@@ -73,7 +74,7 @@ export class CodingService {
 
   constructor(private readonly ctx: Context, config: Config, private readonly logger: Logger) {
     this.config = config
-    this.kv = new FileKV(`${resolveRoot(config.workspace.root)}/.devstudio/cache`)
+    this.kv = new FileKV(join(resolveDevstudioHome(profileHome(ctx)), 'cache'))
     this.cache = new TtlCache(this.kv)
     const built = createCodingClient(config, () => this.resolveToken())
     this.client = built.client

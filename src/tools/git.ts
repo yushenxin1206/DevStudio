@@ -2,7 +2,7 @@ import { isAbsolute, join, normalize, resolve } from 'node:path'
 import type { Config } from '../config.js'
 import { CodingError } from '../coding/errors.js'
 import { GitRunner, type GitRootChoice } from '../git/runner.js'
-import { resolveDshHome, resolveRoot } from '../paths.js'
+import { profileHome, resolveDevstudioHome, resolveDshHome, resolveRoot } from '../paths.js'
 import { getBindingBySession } from '../runs/bindings.js'
 import type { CodingService } from '../service.js'
 import type { Context } from '../types.js'
@@ -134,7 +134,7 @@ export function resolveGitRoots(config: Config, options: GitRootOptions = {}): G
   if (options.workspaceRoot) {
     roots.push({ kind: 'workspace', path: join(resolve(options.workspaceRoot), '.devstudio', 'git') })
   }
-  roots.push({ kind: 'default', path: join(resolveDshHome(options.home), 'devstudio', 'git') })
+  roots.push({ kind: 'default', path: join(resolveDevstudioHome(options.home), 'git') })
   for (const workspace of options.otherWorkspaces ?? []) {
     roots.push({ kind: 'workspace', path: join(resolve(workspace), '.devstudio', 'git') })
   }
@@ -182,14 +182,4 @@ function knownWorkspaces(config: Config, exclude?: string): string[] {
   return Object.values(config.workspace.projectMap)
     .map((value) => resolveRoot(value))
     .filter((value) => value !== exclude)
-}
-
-/** Host-provided profile home, when the deployment exposes a profile context. */
-function profileHome(ctx: Context): string | undefined {
-  try {
-    const profile = ctx.get<{ home?: unknown }>('profileContext')
-    return typeof profile?.home === 'string' ? profile.home : undefined
-  } catch {
-    return undefined
-  }
 }

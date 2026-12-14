@@ -208,42 +208,57 @@ test('coding_git falls back to the DSH home root without a session workspace', a
 test('coding_git clones into the session workspace when there is one', async (t) => {
   if (!hasGit(t)) return
   const workspace = await mkdtemp(join(tmpdir(), 'devstudio-git-workspace-'))
-  const result = await cloneLanding({
-    storedCredential: LANDING_CREDENTIAL,
-    host: '127.0.0.1:1',
-    workspaceRoot: workspace,
-  })
-  assert.notEqual(result.exitCode, 0)
-  assert.equal(result.rootKind, 'workspace')
-  assert.equal(result.gitRoot, join(workspace, '.devstudio', 'git'))
-  assert.equal(result.directory, join(workspace, '.devstudio', 'git', 'repo'))
+  const home = await mkdtemp(join(tmpdir(), 'devstudio-git-kvhome-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const result = await cloneLanding({
+      storedCredential: LANDING_CREDENTIAL,
+      host: '127.0.0.1:1',
+      workspaceRoot: workspace,
+    })
+    assert.notEqual(result.exitCode, 0)
+    assert.equal(result.rootKind, 'workspace')
+    assert.equal(result.gitRoot, join(workspace, '.devstudio', 'git'))
+    assert.equal(result.directory, join(workspace, '.devstudio', 'git', 'repo'))
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
 })
 
 test('coding_git prefers the mapped project workspace of the bound session', async (t) => {
   if (!hasGit(t)) return
-  const base = await mkdtemp(join(tmpdir(), 'devstudio-git-base-'))
+  const home = await mkdtemp(join(tmpdir(), 'devstudio-git-kvhome-'))
   const mapped = await mkdtemp(join(tmpdir(), 'devstudio-git-mapped-'))
-  await putBinding(new FileKV(join(base, '.devstudio', 'cache')), {
-    sessionId: 'session-mapped',
-    team: '',
-    project: 'proj',
-    issueCode: 101,
-    issueType: 'REQUIREMENT',
-    title: 'mapped',
-    updatedAt: Date.now(),
-  })
-  const result = await cloneLanding(
-    {
-      storedCredential: LANDING_CREDENTIAL,
-      host: '127.0.0.1:1',
-      workspaceRoot: base,
-      projectMap: { proj: mapped },
-    },
-    'session-mapped',
-  )
-  assert.notEqual(result.exitCode, 0)
-  assert.equal(result.rootKind, 'workspace')
-  assert.equal(result.gitRoot, join(mapped, '.devstudio', 'git'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    await putBinding(new FileKV(join(home, 'devstudio', 'cache')), {
+      sessionId: 'session-mapped',
+      team: '',
+      project: 'proj',
+      issueCode: 101,
+      issueType: 'REQUIREMENT',
+      title: 'mapped',
+      updatedAt: Date.now(),
+    })
+    const result = await cloneLanding(
+      {
+        storedCredential: LANDING_CREDENTIAL,
+        host: '127.0.0.1:1',
+        workspaceRoot: '.',
+        projectMap: { proj: mapped },
+      },
+      'session-mapped',
+    )
+    assert.notEqual(result.exitCode, 0)
+    assert.equal(result.rootKind, 'workspace')
+    assert.equal(result.gitRoot, join(mapped, '.devstudio', 'git'))
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
 })
 
 test('coding_git uses an explicit gitRoot before any workspace', async (t) => {
