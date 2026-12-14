@@ -115,6 +115,10 @@ function makeHarness({ storedCredential, host, gitRoot, workspaceRoot = '.', pro
     parallel: async () => [],
     tools: { register: (definition) => tools.set(definition.name, definition) },
     webServer: { register: () => () => {} },
+    skills: {
+      registerProvider: () => () => {},
+      snapshot: async () => ({ skills: [], complete: true }),
+    },
   }
   apply(ctx, {
     workspace: { root: workspaceRoot, ...(projectMap ? { projectMap } : {}) },
