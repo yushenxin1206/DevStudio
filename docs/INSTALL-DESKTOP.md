@@ -76,6 +76,27 @@ DevStudio 卡片。
 ~/.dsh/profiles/desktop/node_modules/@devstudio/dsh-coding   # 安装后的插件目录
 ```
 
+### clone 落点排查
+
+`coding_git` 每次调用都会通过宿主 logger 打一行 `[devstudio] git roots …`，记录它问过哪些工作区来源、
+每个来源的原始值和判定结果、以及最终落点。这行只含会话 id 与文件路径，不含令牌。
+
+日志位置：桌面端写进主进程日志目录（macOS 一般是 `~/Library/Logs/` 下以 DSH 桌面端命名的目录，以本机安装为准）；
+用 `dsh --profile …` 启动 web 端时就是该进程的标准输出（例如 `> /tmp/dsh-web.log` 的那个文件）。
+
+按下面的字样判断走了哪条分支：
+
+| 日志片段 | 含义 |
+| --- | --- |
+| `configured=/绝对路径` + `kind=configured` | 配置页填了「代码存放目录」，只用它 |
+| `source=workingDirectory` + `kind=workspace` | 用宿主给出的会话当前工作区（桌面端把会话移到别的目录也会跟随） |
+| `source=session-header` + `kind=workspace` | 宿主没有工作区服务，退到会话原始项目目录 |
+| `source=projectMap` + `kind=workspace` | 用绑定项目在 `projectMap` 里映射的目录 |
+| `source=workspace.root` + `kind=workspace` | 用配置里显式填写的 `workspace.root` |
+| `[absolute=yes hostCwd=yes]` | 该来源给的目录就是宿主进程 cwd（等于没有工作区），会被跳过 |
+| `[absolute=no …]` / `value=none` | 该来源给的是相对路径或没有值，会被跳过 |
+| `source=none` + `kind=default` | 所有来源都没有可用工作区，落到 `~/.dsh/devstudio/git` |
+
 ## 5. 确认插件加载成功和 health 正常
 
 按顺序检查：

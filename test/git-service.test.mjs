@@ -80,7 +80,7 @@ async function setupRepos() {
   return { root, repos }
 }
 
-function makeHarness({ storedCredential, host, gitRoot, workspaceRoot = '.', projectMap }) {
+function makeHarness({ storedCredential, host, gitRoot, workspaceRoot = '.', projectMap, workingDirectoryCwd, logs }) {
   const tools = new Map()
   const credentials = {
     resolve: async () =>
@@ -99,11 +99,16 @@ function makeHarness({ storedCredential, host, gitRoot, workspaceRoot = '.', pro
       storedCredential = undefined
     },
   }
-  const logger = { info() {}, warn() {}, error() {} }
+  const record = (...args) => logs?.push(args.join(' '))
+  const logger = { info: record, warn: record, error: record }
   const ctx = {
     get: (name) => {
       if (name === 'logger') return logger
       if (name === 'credentials') return credentials
+      // Host service that owns the session's current directory.
+      if (name === 'workingDirectory' && workingDirectoryCwd) {
+        return { get: () => workingDirectoryCwd }
+      }
       return undefined
     },
     effect: (fn) => {
@@ -177,11 +182,12 @@ function hasGit(t) {
 
 /**
  * Clone against an unreachable host: only the landing directory is asserted.
- * `sessionCwd` is the workspace the host records on the session header, which is
- * how a real conversation tells the tool where it lives.
+ * `sessionCwd` is the original project the host stores on the session header;
+ * `workingDirectoryCwd` is what the host's working-directory service reports,
+ * which follows a desktop workspace move.
  */
-function cloneLanding(config, { sessionId = 'git-landing-test', sessionCwd } = {}) {
-  const tools = makeHarness(config)
+function cloneLanding(config, { sessionId = 'git-landing-test', sessionCwd, workingDirectoryCwd, logs } = {}) {
+  const tools = makeHarness({ ...config, workingDirectoryCwd, logs })
   const tool = tools.get('coding_git')
   assert.ok(tool, 'coding_git registered')
   return tool.execute(
@@ -263,6 +269,43 @@ test('coding_git clones into the workspace recorded on the session', async (t) =
   }
 })
 
+// The desktop moves a conversation to its workspace through the host's
+// working-directory service; the immutable session header keeps only the
+// original project. The moved directory is the one that must receive the clone.
+test('coding_git follows the working directory the host moved the session to', async (t) => {
+  if (!hasGit(t)) return
+  const workspace = await mkdtemp(join(tmpdir(), 'devstudio-git-moved-'))
+  const original = await mkdtemp(join(tmpdir(), 'devstudio-git-original-'))
+  const home = await mkdtemp(join(tmpdir(), 'devstudio-git-kvhome-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const logs = []
+    const result = await cloneLanding(
+      { storedCredential: LANDING_CREDENTIAL, host: '127.0.0.1:1', workspaceRoot: '.' },
+      { sessionCwd: original, workingDirectoryCwd: workspace, logs },
+    )
+    assert.notEqual(result.exitCode, 0)
+    assert.equal(result.rootKind, 'workspace')
+    assert.equal(result.gitRoot, join(workspace, '.devstudio', 'git'))
+    assert.equal(result.directory, join(workspace, '.devstudio', 'git', 'repo'))
+
+    // The diagnostic line names every seam it asked and the root it chose.
+    const line = logs.find((entry) => entry.includes('git roots'))
+    assert.ok(line, 'git roots diagnostic logged')
+    assert.match(line, /\[devstudio\] git roots action=clone/)
+    assert.match(line, new RegExp(`workingDirectory=${workspace} \\[absolute=yes hostCwd=no\\]`))
+    assert.match(line, new RegExp(`session-header=${original} \\[absolute=yes hostCwd=no\\]`))
+    assert.match(line, new RegExp(`session-workspace=${workspace} source=workingDirectory`))
+    assert.match(line, new RegExp(`landing=${join(workspace, '.devstudio', 'git')} kind=workspace`))
+    assert.equal(line.includes(TOKEN), false)
+    assert.equal(line.includes(FALLBACK_USERNAME), false)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
+})
+
 // Sessions the launcher opens from the `.` default carry the host cwd (the
 // profile directory on desktop). That is not a workspace, so the clone must stay
 // in the shared DSH home instead of landing next to the app.
@@ -272,14 +315,20 @@ test('coding_git ignores a session cwd that is only the host cwd', async (t) => 
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = home
   try {
+    const logs = []
     const result = await cloneLanding(
       { storedCredential: LANDING_CREDENTIAL, host: '127.0.0.1:1', workspaceRoot: '.' },
-      { sessionCwd: process.cwd() },
+      { sessionCwd: process.cwd(), logs },
     )
     assert.notEqual(result.exitCode, 0)
     assert.equal(result.rootKind, 'default')
     assert.equal(result.gitRoot, join(home, 'devstudio', 'git'))
     assert.equal(result.directory, join(home, 'devstudio', 'git', 'repo'))
+    const line = logs.find((entry) => entry.includes('git roots'))
+    assert.ok(line, 'git roots diagnostic logged')
+    assert.match(line, /session-header=.* \[absolute=yes hostCwd=yes\]/)
+    assert.match(line, /session-workspace=\(none\) source=none/)
+    assert.match(line, /kind=default/)
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
