@@ -170,8 +170,6 @@ export interface SkillRegistrationView {
  * observation, so the merged list may be missing that provider's skills.
  */
 export interface SkillCatalogSnapshotView {
-  /** The host exposes `skills.snapshot()`. */
-  available: boolean
   /** Layer observed: global, not a session or agent scope. */
   scope: 'global'
   /** Merged skills the host returned in this observation. */
@@ -182,8 +180,6 @@ export interface SkillCatalogSnapshotView {
   at: string
   /** Host error while observing the catalog. */
   error?: string
-  /** Why the snapshot is unavailable. */
-  unavailable?: string
 }
 
 /**
@@ -494,23 +490,17 @@ export function createBundledSkillProvider(options: BundledSkillOptions): SkillP
 }
 
 /**
- * Register a filesystem skill provider on `ctx.skills` when the deployment
- * provides it. The registration follows the plugin's Cordis lifetime, so
- * disabling or unloading the plugin removes these skills from the catalog.
+ * Register a filesystem skill provider on `ctx.skills`. The registration
+ * follows the plugin's Cordis lifetime, so disabling or unloading the plugin
+ * removes these skills from the catalog.
  */
 export function registerSkillProvider(
   ctx: Context,
   options: BundledSkillOptions,
 ): BundledSkillRegistration | undefined {
-  const skills = (ctx as { skills?: SkillRegistryLike }).skills
-    ?? ctx.get<SkillRegistryLike | undefined>('skills')
-  if (skills?.registerProvider === undefined) {
-    options.logger.warn('skills service unavailable; bundled skills are not registered')
-    return undefined
-  }
   let invalidate: (() => void) | undefined
   try {
-    skills.registerProvider((control: SkillProviderControlLike) => {
+    ctx.skills.registerProvider((control: SkillProviderControlLike) => {
       invalidate = control.invalidate
       return createBundledSkillProvider(options)
     })
@@ -526,7 +516,6 @@ export function registerSkillProvider(
 export const registerBundledSkills = registerSkillProvider
 
 interface InstrumentableRegistry extends SkillRegistryLike {
-  snapshot(options?: SkillLookupOptionsLike): Promise<SkillSnapshotLike>
   [INSTRUMENTED]?: boolean
 }
 
@@ -545,12 +534,11 @@ interface InstrumentableRegistry extends SkillRegistryLike {
  * confined to diagnostics.
  */
 export function instrumentSkillRegistry(
-  registry: SkillRegistryLike | undefined,
-  tools: { get?(name: string, scope?: unknown): unknown } | undefined,
+  registry: SkillRegistryLike,
+  tools: { get(name: string, scope?: unknown): unknown },
   onObservation: (observation: AgentSkillObservation) => void,
   logger?: Logger,
 ): void {
-  if (registry?.snapshot === undefined) return
   const target = registry as InstrumentableRegistry
   if (target[INSTRUMENTED] === true) return
   const snapshot = registry.snapshot.bind(registry)
@@ -561,7 +549,7 @@ export function instrumentSkillRegistry(
     const cwd = typeof options.cwd === 'string' && options.cwd.length > 0 ? options.cwd : null
     let skillToolVisible = false
     try {
-      skillToolVisible = tools?.get?.('skill', scoped) !== undefined
+      skillToolVisible = tools.get('skill', scoped) !== undefined
     } catch {
       skillToolVisible = false
     }
@@ -615,7 +603,7 @@ interface BundlePlan {
 export class BundledSkillCatalog {
   constructor(
     private readonly options: BundledSkillOptions,
-    private readonly registry: () => SkillRegistryLike | undefined,
+    private readonly registry: () => SkillRegistryLike,
     private readonly managed?: {
       root: string
       invalidate: () => void
@@ -632,9 +620,7 @@ export class BundledSkillCatalog {
       this.observeHostCatalog(),
     ])
     const disabled = this.options.isDisabled()
-    const active = host.view.available && host.view.error === undefined
-      ? new Map(host.skills.map((skill) => [skill.name, { source: skill.source, provider: skill.provider }] as const))
-      : await this.activeByName()
+    const active = new Map(host.skills.map((skill) => [skill.name, { source: skill.source, provider: skill.provider }] as const))
     const skills: SkillFileView[] = await Promise.all([
       ...bundled.map((skill) => this.view(skill, 'bundled', disabled, active)),
       ...managed.map((skill) => this.view(skill, 'managed', disabled, active)),
@@ -669,25 +655,10 @@ export class BundledSkillCatalog {
     skills: SkillSummaryLike[]
   }> {
     const at = new Date().toISOString()
-    const registry = this.registry()
-    if (registry?.snapshot === undefined) {
-      return {
-        view: {
-          available: false,
-          scope: 'global',
-          total: 0,
-          complete: false,
-          at,
-          unavailable: '宿主 skills 注册表没有 snapshot() 接口，只能看到本插件 provider 的最近一次扫描结果',
-        },
-        skills: [],
-      }
-    }
     try {
-      const snapshot = await registry.snapshot({})
+      const snapshot = await this.registry().snapshot({})
       return {
         view: {
-          available: true,
           scope: 'global',
           total: snapshot.skills.length,
           complete: snapshot.complete,
@@ -698,7 +669,6 @@ export class BundledSkillCatalog {
     } catch (error) {
       return {
         view: {
-          available: true,
           scope: 'global',
           total: 0,
           complete: false,
@@ -834,21 +804,6 @@ export class BundledSkillCatalog {
       active: enabled ? active.get(skill.name) ?? null : null,
       files: await listSkillFiles(skill),
     }
-  }
-
-  private async activeByName(): Promise<Map<string, { source: string; provider: string }>> {
-    const active = new Map<string, { source: string; provider: string }>()
-    const registry = this.registry()
-    if (registry?.list === undefined) return active
-    try {
-      const summaries: SkillSummaryLike[] = await registry.list({})
-      for (const skill of summaries) {
-        active.set(skill.name, { source: skill.source, provider: skill.provider })
-      }
-    } catch {
-      // The page will show "未识别" and the registration diagnostics instead.
-    }
-    return active
   }
 
   private requireManaged(): {

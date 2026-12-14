@@ -105,12 +105,12 @@ DevStudio 卡片。
    如果 `auth.configured` 为 `false`，回到配置页重新保存访问令牌；
    如果 `mode` 仍为 `mock`，确认配置页保存成功并重启桌面端。
 
-## 6. Skill 的可见性前提（B 方案）
+## 6. Skill 的可见性前提
 
 上传的 skill 由插件 provider 提供，文件在 `$DSH_HOME/devstudio/skills`。插件停用或
 卸载后，这些 skill 对 agent 不可见，但文件仍在；重新启用或重装后恢复，不需要重新
 上传。桌面端如果同时开了多个实例，配置页只代表当前页面连着的那个进程；判断方法和
-完整说明见 [INSTALL.md 的「Skill 的可见性前提」](INSTALL.md#7-skill-的可见性前提b-方案)。
+完整说明见 [INSTALL.md 的「Skill 的可见性前提」](INSTALL.md#7-skill-的可见性前提)。
 
 ## 7. 已知限制
 

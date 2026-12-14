@@ -33,8 +33,6 @@ export function registerRoutes(
     const dispose = ctx.webServer.register({
       kind: 'prefix',
       path: '/devstudio',
-      // Route handlers require an admitted peer (the 0.3.0 default, stated explicitly).
-      auth: 'required',
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         const reply = await dispatch(ctx, service, runtime, config, logger, req, skills)
         if (reply.raw) {

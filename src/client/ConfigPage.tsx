@@ -838,9 +838,6 @@ function agentCatalogPluginText(observation: AgentSkillObservation, skills: Skil
 
 /** Describe the host's merged global catalog, including discovery completeness. */
 function hostCatalogText(snapshot: SkillCatalogSnapshotView): string {
-  if (!snapshot.available) {
-    return `宿主目录快照：拿不到（${snapshot.unavailable ?? '宿主 skills 注册表未暴露 snapshot()'}）。${snapshot.complete ? '' : '只能参考本插件 provider 的扫描结果。'}`
-  }
   if (snapshot.error) return `宿主目录快照：读取失败（${snapshot.error}）。`
   const total = `全局层共 ${snapshot.total} 个 skill`
   return snapshot.complete
@@ -1155,7 +1152,7 @@ function SkillsSection({
 
       {hostCatalog ? (
         <div
-          className={hostCatalog.available && !hostCatalog.error && hostCatalog.complete
+          className={!hostCatalog.error && hostCatalog.complete
             ? 'devstudio-config-notice'
             : 'devstudio-config-error'}
         >

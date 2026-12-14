@@ -110,31 +110,19 @@ export interface CredentialProviderLike {
 }
 
 export interface WebServerLike {
-  register(
-    route:
-      | {
-          kind: 'exact' | 'prefix'
-          path: string
-          /** Route requires an admitted peer. */
-          auth?: 'anonymous' | 'required' | 'deny'
-          resource: (request: Request, peer?: unknown) => Promise<Response>
-        }
-      | {
-          kind: 'exact' | 'prefix'
-          path: string
-          /** Route requires an admitted peer. */
-          auth?: 'anonymous' | 'required' | 'deny'
-          handler: (request: any, response: any, peer?: unknown) => void | Promise<void>
-        },
-  ): unknown
+  register(route: {
+    kind: 'exact' | 'prefix'
+    path: string
+    handler: (request: any, response: any) => void | Promise<void>
+  }): unknown
 }
 
-/** 0.3.0 admission outcome; `rejection` is absent when the request was admitted. */
+/** Admission outcome; `rejection` is absent when the request was admitted. */
 export interface PeerAdmissionLike {
   rejection?: 401 | 403 | 503
 }
 
-/** 0.3.0 host trust fence: the admitted peer, or the status refusing the request. */
+/** Host trust fence: the admitted peer, or the status refusing the request. */
 export interface ConnectionLike {
   admit(request: { headers: unknown }): PeerAdmissionLike
 }
@@ -194,16 +182,15 @@ export interface SkillSnapshotLike {
 
 export interface SkillRegistryLike {
   registerProvider(create: (control: SkillProviderControlLike) => SkillProviderLike): () => void
-  list(options?: SkillLookupOptionsLike): Promise<SkillSummaryLike[]>
-  /** Host-wide catalog observation; absent on deployments that expose only `list`. */
-  snapshot?(options?: SkillLookupOptionsLike): Promise<SkillSnapshotLike>
+  /** Host-wide catalog observation with discovery completeness. */
+  snapshot(options?: SkillLookupOptionsLike): Promise<SkillSnapshotLike>
 }
 
 export interface Context {
   tools: {
-    register(definition: ToolDefinitionLike, options?: unknown): unknown
+    register(definition: ToolDefinitionLike): unknown
     /** Scoped lookup used by the host's own skill catalog. */
-    get?(name: string, scope?: unknown): unknown
+    get(name: string, scope?: unknown): unknown
   }
   agents: {
     create(options: unknown): Promise<AgentHandle>
@@ -218,7 +205,6 @@ export interface Context {
   credentials?: CredentialProviderLike
   storage: unknown
   webServer: WebServerLike
-  connection?: ConnectionLike
   /** Cordis event listener registration (waterfall capable). */
   on?(event: string, listener: (payload: any, next: () => Promise<any>) => any): unknown
   /** Cordis synchronous event broadcast. */

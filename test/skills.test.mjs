@@ -104,14 +104,16 @@ test('catalog reports the winning catalog entry returned by the registry', async
     const catalog = new BundledSkillCatalog(
       { root, logger, isDisabled: () => new Set() },
       () => ({
-        registerProvider: () => () => {},
-        list: async () => [{
-          name: 'alpha-skill',
-          description: 'Alpha.',
-          source: 'user-dsh',
-          provider: 'filesystem',
-          invocation: { modelInvocable: true, userInvocable: true },
-        }],
+        snapshot: async () => ({
+          skills: [{
+            name: 'alpha-skill',
+            description: 'Alpha.',
+            source: 'user-dsh',
+            provider: 'filesystem',
+            invocation: { modelInvocable: true, userInvocable: true },
+          }],
+          complete: true,
+        }),
       }),
     )
     const view = await catalog.list()
@@ -139,7 +141,7 @@ test('managed skills upload as folders, preserve files, replace atomically, and 
     await writeSkill(root, 'alpha-skill', 'name: alpha-skill\ndescription: Alpha.')
     const catalog = new BundledSkillCatalog(
       { root, logger, isDisabled: () => new Set() },
-      () => ({ registerProvider: () => () => {}, list: async () => [] }),
+      () => ({ snapshot: async () => ({ skills: [], complete: true }) }),
       {
         root: managedRoot,
         invalidate: () => { invalidations += 1 },
@@ -241,14 +243,16 @@ test('uploading a bundled name requires overwrite and reports the shadow', async
     const catalog = new BundledSkillCatalog(
       { root, logger, isDisabled: () => new Set() },
       () => ({
-        registerProvider: () => () => {},
-        list: async () => [{
-          name: 'alpha-skill',
-          description: 'Managed alpha.',
-          source: 'plugin',
-          provider: 'devstudio-managed',
-          invocation: { modelInvocable: true, userInvocable: true },
-        }],
+        snapshot: async () => ({
+          skills: [{
+            name: 'alpha-skill',
+            description: 'Managed alpha.',
+            source: 'plugin',
+            provider: 'devstudio-managed',
+            invocation: { modelInvocable: true, userInvocable: true },
+          }],
+          complete: true,
+        }),
       }),
       { root: managedRoot, invalidate: () => {} },
     )
@@ -303,7 +307,7 @@ test('provider reports the last catalog call so the page can explain missing ski
 
     const catalog = new BundledSkillCatalog(
       { root: managedRoot, logger, isDisabled: () => new Set() },
-      () => undefined,
+      () => ({ snapshot: async () => ({ skills: [], complete: true }) }),
       { root: managedRoot, invalidate: () => {}, registration: () => ({ provider: true, runtime }) },
     )
     const view = await catalog.list()
@@ -372,16 +376,16 @@ test('GET /api/skills reports enabled state and the winning catalog source', asy
     const catalog = new BundledSkillCatalog(
       { root, logger, isDisabled: () => new Set(['beta-skill']) },
       () => ({
-        registerProvider: () => () => {},
-        list: async () => [
-          {
+        snapshot: async () => ({
+          skills: [{
             name: 'alpha-skill',
             description: 'Alpha.',
             source: 'user-dsh',
             provider: 'filesystem',
             invocation: { modelInvocable: true, userInvocable: true },
-          },
-        ],
+          }],
+          complete: true,
+        }),
       }),
     )
     const req = Readable.from([])
@@ -398,8 +402,8 @@ test('GET /api/skills reports enabled state and the winning catalog source', asy
     assert.match(alpha.content, /Body for alpha-skill/)
     assert.equal(reply.body.data.bundledRoot, root)
     assert.match(reply.body.data.managedRoot, /devstudio\/skills$/)
-    assert.equal(reply.body.data.hostCatalog.available, false)
-    assert.match(reply.body.data.hostCatalog.unavailable, /snapshot/)
+    assert.equal(reply.body.data.hostCatalog.total, 1)
+    assert.equal(reply.body.data.hostCatalog.complete, true)
     assert.equal(reply.body.data.host.processId, process.pid)
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -431,8 +435,6 @@ test('host catalog snapshot exposes completeness plus the serving process identi
     const catalog = new BundledSkillCatalog(
       { root, logger, isDisabled: () => new Set() },
       () => ({
-        registerProvider: () => () => {},
-        list: async () => [summary],
         snapshot: async () => {
           snapshots += 1
           return { skills: [summary], complete: false }
@@ -445,7 +447,6 @@ test('host catalog snapshot exposes completeness plus the serving process identi
     assert.equal(snapshots, 1)
     const { at, ...snapshot } = view.hostCatalog
     assert.deepEqual(snapshot, {
-      available: true,
       scope: 'global',
       total: 1,
       complete: false,
@@ -465,13 +466,10 @@ test('host snapshot failure keeps the reason visible and does not break the page
     const catalog = new BundledSkillCatalog(
       { root, logger, isDisabled: () => new Set() },
       () => ({
-        registerProvider: () => () => {},
-        list: async () => [],
         snapshot: async () => { throw new Error('provider exploded') },
       }),
     )
     const view = await catalog.list()
-    assert.equal(view.hostCatalog.available, true)
     assert.equal(view.hostCatalog.complete, false)
     assert.equal(view.hostCatalog.error, 'provider exploded')
   } finally {

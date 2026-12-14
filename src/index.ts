@@ -66,11 +66,10 @@ export function apply(ctx: any, rawConfig: unknown): void {
     runtime: skillRuntime,
   }
   const hostIdentity = createHostIdentity(ctx)
-  const skillRegistry = (): SkillRegistryLike | undefined => (ctx as { skills?: SkillRegistryLike }).skills
-    ?? (ctx.get('skills') as SkillRegistryLike | undefined)
+  const skillRegistry = (): SkillRegistryLike => ctx.skills
   const agentObservation: { last?: AgentSkillObservation } = {}
   instrumentSkillRegistry(
-    skillRegistry(),
+    ctx.skills,
     ctx.tools,
     (observation) => { agentObservation.last = observation },
     logger,

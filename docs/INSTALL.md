@@ -95,7 +95,7 @@ dsh --profile devstudio-test --no-open --port 5182 > /tmp/dsh-web.log 2>&1 &
 lsof -ti tcp:5181 | xargs kill
 ```
 
-## 7. Skill 的可见性前提（B 方案）
+## 7. Skill 的可见性前提
 
 上传的 skill 落盘在 `$DSH_HOME/devstudio/skills`，由插件注册的 provider 在 agent
 运行时提供给模型。因此：
@@ -130,7 +130,7 @@ lsof -ti tcp:5181 | xargs kill
    ```
 
    - `host.pid` / `host.profile` / `host.dshHome`：页面实例身份；
-   - `hostCatalog.available` / `complete` / `total`：宿主整体目录快照；
+   - `hostCatalog.complete` / `total` / `error`：宿主整体目录快照；
    - 如果 `host` 的 `sources.profileContext` 为 `false`，说明宿主没有提供 profile
      标识，只能拿到 `DSH_HOME` 和 pid。
 
