@@ -1222,7 +1222,7 @@ function SkillsSection({
             void load()
           }}
         >
-          {catalog.status === 'loading' ? '扫描中…' : '重新扫描'}
+          {catalog.status === 'loading' ? '刷新中…' : '刷新列表'}
         </button>
       </summary>
       <div className="devstudio-config-advanced-body">
