@@ -316,9 +316,6 @@ export function IssueList(props: {
       </div>
 
       <div className="ds-list-foot">
-        <span>
-          <strong>{props.items.length}</strong> 个事项
-        </span>
         <span className="ds-spacer" />
         {props.meta ? (
           <span title={new Date(props.meta.fetchedAt).toLocaleString()}>

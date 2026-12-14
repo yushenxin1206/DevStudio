@@ -591,7 +591,6 @@ export const workspaceCss = `
   color: var(--ds-faint);
   font-size: 10.5px;
 }
-.ds-list-foot strong { color: var(--ds-muted); font-weight: 600; }
 .ds-list-empty {
   margin: 14px 10px;
   padding: 22px 18px;
