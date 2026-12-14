@@ -687,7 +687,12 @@ export class CodingService {
 
   private async fetchIssues(project: string, query: IssueQuery): Promise<IssueSummary[]> {
     const collected: IssueSummary[] = []
-    const limit = Math.min(query.limit ?? this.config.coding.pageSize, this.config.coding.pageSize * this.config.coding.maxPages)
+    // `DescribeIssueList` is offset/limit paginated and the client asks once,
+    // without a limit. Defaulting to one page (the old behaviour) returned 50
+    // rows and silently hid the rest, so a list request reads every page up to
+    // the configured `maxPages` bound unless the caller asks for less.
+    const maxLimit = this.config.coding.pageSize * this.config.coding.maxPages
+    const limit = Math.min(query.limit ?? maxLimit, maxLimit)
     const types = query.types ?? []
     // `IssueType` only accepts one value; multiple types go through a condition.
     const issueType = types.length === 1 ? types[0]! : 'ALL'
