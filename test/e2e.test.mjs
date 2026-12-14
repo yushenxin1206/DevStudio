@@ -156,6 +156,13 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
 
   const rawConfig = { workspace: { root }, coding: { mode: 'mock' } }
 
+  // Plugin state (issue↔session bindings, caches) lives under DSH_HOME, not the
+  // workspace root. Point it at a temp home so the test never reads bindings
+  // left by real usage on this machine.
+  const dshHome = await mkdtemp(join(tmpdir(), 'devstudio-e2e-home-'))
+  const previousDshHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dshHome
+
   try {
     apply(ctx, rawConfig)
     assert.ok(route, 'web route registered')
@@ -463,6 +470,8 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     )
     assert.equal(modifyAudit(), beforeApprovedWrite)
   } finally {
+    if (previousDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousDshHome
     for (const dispose of disposers.reverse()) {
       try {
         await dispose()
@@ -471,5 +480,6 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
       }
     }
     await rm(root, { recursive: true, force: true })
+    await rm(dshHome, { recursive: true, force: true })
   }
 })
