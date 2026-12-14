@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  templatesForIssueType,
+  type InstructionTemplate,
+  type InstructionTemplateMap,
+} from '../defaults.js'
 import { api, type IssueSessionView } from './api.js'
 import { templateCss } from './styles.js'
 
 interface TemplateProps {
   sessionId?: string
   inputActions?: { setDraft(text: string): void }
-}
-
-interface Template {
-  label: string
-  text: string
 }
 
 const TYPE_LABELS: Record<string, string> = {
@@ -19,33 +19,6 @@ const TYPE_LABELS: Record<string, string> = {
   EPIC: '史诗',
   SUB_TASK: '子任务',
 }
-
-const TEMPLATES: Record<string, Template[]> = {
-  DEFECT: [
-    { label: '分析根因', text: '请查询事项 #{code}（{type}）的详情、评论和关联，分析根因、复现条件与影响范围，并给出修复建议。' },
-    { label: '生成回归用例', text: '请为事项 #{code}（{type}）生成回归测试用例，覆盖异常与边界场景。' },
-    { label: '汇总当前进展', text: '请汇总事项 #{code}「{title}」的描述与评论，列出待确认问题和下一步行动。' },
-  ],
-  REQUIREMENT: [
-    { label: '梳理验收标准', text: '请查询事项 #{code}（{type}）的详情与评论，梳理验收标准、边界条件和待确认问题。' },
-    { label: '生成测试用例', text: '请为事项 #{code}（{type}）生成测试用例，包含前置条件、操作步骤和预期结果。' },
-    { label: '评估改动范围', text: '请评估事项 #{code}「{title}」的改动范围、风险和回归点。' },
-  ],
-  MISSION: [
-    { label: '拆解执行步骤', text: '请查询事项 #{code}（{type}）的详情，拆解执行步骤、依赖和风险。' },
-    { label: '检查完成情况', text: '请检查事项 #{code}「{title}」的当前进展，指出阻塞项和下一步。' },
-  ],
-  EPIC: [
-    { label: '梳理子事项', text: '请查询事项 #{code}（{type}）的详情与关联，梳理子事项和整体进展。' },
-  ],
-  SUB_TASK: [
-    { label: '检查执行步骤', text: '请查询事项 #{code}（{type}）的详情，检查执行步骤和阻塞项。' },
-  ],
-}
-
-const DEFAULT_TEMPLATES: Template[] = [
-  { label: '总结事项', text: '请查询事项 #{code} 的详情、评论和关联，总结当前状态和下一步。' },
-]
 
 const MENU_WIDTH = 320
 const MENU_GAP = 8
@@ -58,6 +31,7 @@ const VIEWPORT_EDGE = 8
  */
 export function IssueTemplates(props: TemplateProps) {
   const [binding, setBinding] = useState<IssueSessionView | null>(null)
+  const [templates, setTemplates] = useState<InstructionTemplateMap | null>(null)
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
@@ -67,6 +41,7 @@ export function IssueTemplates(props: TemplateProps) {
     let cancelled = false
     if (!props.sessionId) {
       setBinding(null)
+      setTemplates(null)
       return
     }
     api
@@ -77,10 +52,34 @@ export function IssueTemplates(props: TemplateProps) {
       .catch(() => {
         if (!cancelled) setBinding(null)
       })
+    api
+      .templates()
+      .then((result) => {
+        if (!cancelled) setTemplates(result.data)
+      })
+      .catch(() => {
+        if (!cancelled) setTemplates(null)
+      })
     return () => {
       cancelled = true
     }
   }, [props.sessionId])
+
+  // Re-read the templates each time the menu opens so a config-page save is
+  // reflected without reloading the chat.
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    api
+      .templates()
+      .then((result) => {
+        if (!cancelled) setTemplates(result.data)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -125,8 +124,7 @@ export function IssueTemplates(props: TemplateProps) {
 
   if (!binding) return null
 
-  const type = binding.issueType in TEMPLATES ? binding.issueType : 'DEFAULT'
-  const templates = TEMPLATES[type] ?? DEFAULT_TEMPLATES
+  const list = templates ? templatesForIssueType(templates, binding.issueType) : []
   const typeLabel = TYPE_LABELS[binding.issueType] ?? binding.issueType
 
   const toggle = () => {
@@ -138,7 +136,7 @@ export function IssueTemplates(props: TemplateProps) {
     setOpen(true)
   }
 
-  const fill = (template: Template) => {
+  const fill = (template: InstructionTemplate) => {
     const text = template.text
       .replace(/\{code\}/g, String(binding.issueCode))
       .replace(/\{type\}/g, typeLabel)
@@ -170,9 +168,9 @@ export function IssueTemplates(props: TemplateProps) {
           aria-label="常用指令模板"
         >
           <div className="devstudio-template-head">{typeLabel} · #{binding.issueCode}</div>
-          {templates.map((template) => (
+          {list.map((template, index) => (
             <button
-              key={template.label}
+              key={index}
               type="button"
               role="menuitem"
               className="devstudio-template-item"
@@ -181,6 +179,9 @@ export function IssueTemplates(props: TemplateProps) {
               {template.label}
             </button>
           ))}
+          {list.length === 0 ? (
+            <div className="devstudio-template-empty">当前类型还没有配置指令模板</div>
+          ) : null}
         </div>
       ) : null}
     </span>

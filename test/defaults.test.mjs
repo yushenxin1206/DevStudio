@@ -6,8 +6,12 @@ import {
   Config,
   DEFAULT_CONFIG,
   DEFAULT_GATEWAY,
+  DEFAULT_INSTRUCTION_TEMPLATES,
   defaultFieldValue,
+  defaultInstructionTemplates,
   normalizeConfig,
+  normalizeInstructionTemplates,
+  templatesForIssueType,
 } from '../lib/index.js'
 
 function resolved(value) {
@@ -32,6 +36,28 @@ test('every normalized field falls back to the shared default', () => {
   for (const [key, value] of Object.entries(DEFAULT_CONFIG.cache)) {
     assert.equal(normalized.cache[key], value, `cache.${key}`)
   }
+  assert.deepEqual(normalized.templates, DEFAULT_CONFIG.templates)
+})
+
+test('instruction templates normalize per type and fall back to DEFAULT', () => {
+  const customized = normalizeInstructionTemplates({
+    DEFECT: [
+      { label: ' 专项排查 ', text: ' 请排查 #{code} ' },
+      { label: '', text: '丢弃' },
+    ],
+  })
+  assert.deepEqual(customized.DEFECT, [{ label: '专项排查', text: '请排查 #{code}' }])
+  // A partial override keeps the shipped lists for the other types.
+  assert.deepEqual(customized.REQUIREMENT, DEFAULT_INSTRUCTION_TEMPLATES.REQUIREMENT)
+  assert.deepEqual(
+    templatesForIssueType(customized, 'UNKNOWN'),
+    DEFAULT_INSTRUCTION_TEMPLATES.DEFAULT,
+  )
+
+  // Drafts must not mutate the shipped defaults.
+  const draft = defaultInstructionTemplates()
+  draft.DEFECT.length = 0
+  assert.ok(DEFAULT_INSTRUCTION_TEMPLATES.DEFECT.length > 0)
 })
 
 function flatten(rows) {

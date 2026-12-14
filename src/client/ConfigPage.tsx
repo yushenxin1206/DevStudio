@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ChangeEvent } from 'react'
 import { isValidActionName } from '../actions.js'
-import { DEFAULT_CONFIG, DEFAULT_GATEWAY, DEFAULT_GIT_HOST, defaultFieldValue } from '../defaults.js'
+import { DEFAULT_CONFIG, DEFAULT_GATEWAY, DEFAULT_GIT_HOST, defaultFieldValue, defaultInstructionTemplates } from '../defaults.js'
+import type { InstructionTemplate, InstructionTemplateMap } from '../defaults.js'
 import { formatSettingsFailure, type SettingsRemoteFailure } from '../settings-write.js'
 import {
   ApiError,
@@ -195,6 +196,16 @@ const FIELDS: FieldDef[] = [
 const FIELD_LABELS = new Map(FIELDS.map((field) => [field.path.join('.'), field.label]))
 const USERNAME_ERROR = 'credential.username'
 const TOKEN_ERROR = 'credential.token'
+const TEMPLATE_ERROR = 'templates'
+
+const TEMPLATE_TYPES: Array<{ value: string; label: string }> = [
+  { value: 'DEFECT', label: '缺陷' },
+  { value: 'REQUIREMENT', label: '需求' },
+  { value: 'MISSION', label: '任务' },
+  { value: 'EPIC', label: '史诗' },
+  { value: 'SUB_TASK', label: '子任务' },
+  { value: 'DEFAULT', label: '默认（其他类型）' },
+]
 
 const CONNECTION_FIELDS = FIELDS.filter((field) =>
   [
@@ -230,6 +241,7 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
   const [usernameDraft, setUsernameDraft] = useState('')
   const [tokenBusy, setTokenBusy] = useState(false)
   const [keepOldToken, setKeepOldToken] = useState(true)
+  const [templateType, setTemplateType] = useState('DEFECT')
   const [credential, setCredential] = useState<
     | { status: 'loading' }
     | { status: 'ready'; configured: boolean; writable: boolean; source?: string; username?: string }
@@ -325,6 +337,16 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
       ? []
       : FIELDS.filter((field) => !hasPath(snapshot.value, field.path)).map((field) => field.path.join('.')),
   )
+  const templatesSupported =
+    snapshot.status !== 'ready' || snapshot.value === undefined || hasPath(snapshot.value, ['templates'])
+  const templateDraft = templateDraftMap(getPath(draft, ['templates']))
+  const activeTemplates = templateDraft[templateType] ?? []
+  const templateTypeOptions = [
+    ...TEMPLATE_TYPES,
+    ...Object.keys(templateDraft)
+      .filter((key) => !TEMPLATE_TYPES.some((option) => option.value === key))
+      .map((key) => ({ value: key, label: key })),
+  ]
 
   const clearError = (key: string) => {
     setErrors((current) => {
@@ -347,6 +369,31 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
       return next
     })
     setNotice(null)
+  }
+
+  const setTemplateList = (list: InstructionTemplate[]) => {
+    setField(['templates'], { ...templateDraft, [templateType]: list })
+  }
+
+  const updateTemplateItem = (index: number, patch: Partial<InstructionTemplate>) => {
+    setTemplateList(activeTemplates.map((item, current) => (current === index ? { ...item, ...patch } : item)))
+  }
+
+  const moveTemplateItem = (index: number, delta: number) => {
+    const target = index + delta
+    if (target < 0 || target >= activeTemplates.length) return
+    const next = [...activeTemplates]
+    const [item] = next.splice(index, 1)
+    next.splice(target, 0, item!)
+    setTemplateList(next)
+  }
+
+  const addTemplate = () => {
+    setTemplateList([...activeTemplates, { label: '', text: '' }])
+  }
+
+  const resetTemplates = () => {
+    setField(['templates'], defaultInstructionTemplates())
   }
 
   const resetField = (field: FieldDef) => {
@@ -377,14 +424,15 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
     const fieldErrors: Record<string, string> = {}
     const labels = new Set<string>()
     for (const path of summary.fields) {
-      const label = FIELD_LABELS.get(path)
+      const label = path === TEMPLATE_ERROR ? '指令模板' : FIELD_LABELS.get(path)
       if (label === undefined) continue
       labels.add(label)
       fieldErrors[path] = `宿主拒绝了这个值：${summary.message}`
     }
     if (labels.size === 0) {
       for (const op of ops) {
-        const label = FIELD_LABELS.get(op.path.join('.'))
+        const key = op.path.join('.')
+        const label = key === TEMPLATE_ERROR ? '指令模板' : FIELD_LABELS.get(key)
         if (label !== undefined) labels.add(label)
       }
     }
@@ -402,6 +450,10 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
     if (disabled || (!dirty && !hasCredentialChange)) return
     const nextMode = String(getPath(draft, ['coding', 'mode']) ?? 'mock')
     const nextErrors = validateDraft(draft, unsupported)
+    if (templatesSupported) {
+      const templateError = findTemplateError(templateDraft)
+      if (templateError) nextErrors[TEMPLATE_ERROR] = templateError
+    }
     if (nextMode === 'real' && !usernameDraft.trim()) {
       nextErrors[USERNAME_ERROR] = '真实模式下令牌用户名必填；Mock 模式可留空。'
     }
@@ -435,6 +487,13 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
       const changed = field.kind === 'list' ? !sameList(next, current) : !sameValue(next, current)
       if (changed) {
         ops.push({ op: 'set', path: field.path, value: next })
+      }
+    }
+    if (templatesSupported) {
+      const nextTemplates = normalizeTemplateDraft(getPath(draft, ['templates']))
+      const savedTemplates = normalizeTemplateDraft(getPath(snapshot.value, ['templates']))
+      if (!sameTemplateMap(nextTemplates, savedTemplates)) {
+        ops.push({ op: 'set', path: ['templates'], value: nextTemplates })
       }
     }
     if (ops.length === 0 && !hasCredentialChange) {
@@ -728,6 +787,111 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
       <section className="devstudio-config-section">
         <h3 className="devstudio-config-title">工具与权限</h3>
         {ACTION_FIELDS.map(renderField)}
+      </section>
+
+      <section className="devstudio-config-section">
+        <h3 className="devstudio-config-title">指令模板</h3>
+        <p className="devstudio-config-hint">
+          对话输入框旁「指令模板」菜单的内容，按事项类型维护；顺序即菜单顺序。「默认」用于未单独配置的事项类型。
+          填入时会替换 <code>{'{code}'}</code>、<code>{'{type}'}</code> 和 <code>{'{title}'}</code>。
+        </p>
+        {!templatesSupported ? (
+          <div className="devstudio-config-warning">
+            当前宿主没有暴露指令模板配置。通常是宿主仍在运行旧版本的 DevStudio；完全退出并重新打开宿主，或更新插件后再设置。
+          </div>
+        ) : null}
+        <div className="devstudio-config-template-toolbar">
+          <label className="devstudio-config-label" htmlFor="devstudio-config-template-type">
+            事项类型
+          </label>
+          <select
+            id="devstudio-config-template-type"
+            className="devstudio-config-input devstudio-config-select"
+            value={templateType}
+            disabled={disabled || !templatesSupported}
+            onChange={(event) => setTemplateType(event.target.value)}
+          >
+            {templateTypeOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <div className="devstudio-config-template-toolbar-actions">
+            <button
+              type="button"
+              className="devstudio-config-reset"
+              disabled={disabled || !templatesSupported}
+              onClick={resetTemplates}
+            >
+              恢复默认
+            </button>
+            <button
+              type="button"
+              className="devstudio-config-reset"
+              disabled={disabled || !templatesSupported}
+              onClick={addTemplate}
+            >
+              新增模板
+            </button>
+          </div>
+        </div>
+        {errors[TEMPLATE_ERROR] ? <div className="devstudio-config-error">{errors[TEMPLATE_ERROR]}</div> : null}
+        <ul className="devstudio-config-templates">
+          {activeTemplates.length === 0 ? (
+            <li className="devstudio-config-template-empty">这个类型还没有模板。</li>
+          ) : null}
+          {activeTemplates.map((template, index) => (
+            <li key={index} className="devstudio-config-template">
+              <div className="devstudio-config-template-head">
+                <input
+                  className="devstudio-config-input"
+                  type="text"
+                  value={template.label}
+                  placeholder="模板名称"
+                  aria-label={`第 ${index + 1} 个模板名称`}
+                  disabled={disabled || !templatesSupported}
+                  onChange={(event) => updateTemplateItem(index, { label: event.target.value })}
+                />
+                <div className="devstudio-config-template-item-actions">
+                  <button
+                    type="button"
+                    className="devstudio-config-reset"
+                    disabled={disabled || !templatesSupported || index === 0}
+                    onClick={() => moveTemplateItem(index, -1)}
+                  >
+                    上移
+                  </button>
+                  <button
+                    type="button"
+                    className="devstudio-config-reset"
+                    disabled={disabled || !templatesSupported || index === activeTemplates.length - 1}
+                    onClick={() => moveTemplateItem(index, 1)}
+                  >
+                    下移
+                  </button>
+                  <button
+                    type="button"
+                    className="devstudio-config-reset devstudio-config-skill-delete"
+                    disabled={disabled || !templatesSupported}
+                    onClick={() => setTemplateList(activeTemplates.filter((_, current) => current !== index))}
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+              <textarea
+                className="devstudio-config-input devstudio-config-textarea"
+                rows={2}
+                value={template.text}
+                placeholder="模板内容"
+                aria-label={`第 ${index + 1} 个模板内容`}
+                disabled={disabled || !templatesSupported}
+                onChange={(event) => updateTemplateItem(index, { text: event.target.value })}
+              />
+            </li>
+          ))}
+        </ul>
       </section>
 
       <SkillsSection
@@ -1230,7 +1394,59 @@ function buildDraft(value: JsonRecord | undefined): JsonRecord {
     ...root,
     coding: { ...coding, actionWhitelist: toListText(coding.actionWhitelist) },
     cache: { ...DEFAULTS.cache, ...asRecord(root.cache) },
+    templates: templateDraftMap(root.templates),
   }
+}
+
+/** Editable copy of the template map; ignores malformed rows but keeps blanks. */
+function templateDraftMap(value: unknown): InstructionTemplateMap {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return defaultInstructionTemplates()
+  }
+  const result: InstructionTemplateMap = {}
+  for (const [rawType, rawList] of Object.entries(value)) {
+    const type = rawType.trim()
+    if (!type || !Array.isArray(rawList)) continue
+    result[type] = rawList.map((entry) => {
+      const record = asRecord(entry)
+      return {
+        label: typeof record.label === 'string' ? record.label : '',
+        text: typeof record.text === 'string' ? record.text : '',
+      }
+    })
+  }
+  return Object.keys(result).length > 0 ? result : defaultInstructionTemplates()
+}
+
+/** Strip blank rows before writing; validation has already rejected them. */
+function normalizeTemplateDraft(value: unknown): InstructionTemplateMap {
+  const source = templateDraftMap(value)
+  const result: InstructionTemplateMap = {}
+  for (const [type, list] of Object.entries(source)) {
+    result[type] = list.flatMap((item) => {
+      const label = item.label.trim()
+      const text = item.text.trim()
+      return label && text ? [{ label, text }] : []
+    })
+  }
+  return result
+}
+
+function sameTemplateMap(left: InstructionTemplateMap, right: InstructionTemplateMap): boolean {
+  const stable = (map: InstructionTemplateMap) =>
+    JSON.stringify(
+      Object.keys(map)
+        .sort()
+        .map((type) => [type, (map[type] ?? []).map((item) => [item.label, item.text])]),
+    )
+  return stable(left) === stable(right)
+}
+
+function findTemplateError(map: InstructionTemplateMap): string | undefined {
+  const invalid = Object.values(map).some((list) =>
+    list.some((item) => item.label.trim() === '' || item.text.trim() === ''),
+  )
+  return invalid ? '每个模板的名称和内容都不能为空；留空的行请删除。' : undefined
 }
 
 /** Human-readable field names for the errors raised by one save attempt. */
@@ -1239,6 +1455,7 @@ function errorLabels(errors: Record<string, string>): string {
     .map((key) => {
       if (key === USERNAME_ERROR) return '令牌用户名'
       if (key === TOKEN_ERROR) return '访问令牌'
+      if (key === TEMPLATE_ERROR) return '指令模板'
       return FIELD_LABELS.get(key) ?? key
     })
     .join('、')

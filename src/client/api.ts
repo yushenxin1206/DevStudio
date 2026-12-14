@@ -1,4 +1,5 @@
 import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary } from '../domain.js'
+import type { InstructionTemplateMap } from '../defaults.js'
 
 export interface SessionView {
   sessionId: string
@@ -218,4 +219,6 @@ export const api = {
     }),
   /** Session binding used by the composer template menu. */
   session: (sessionId: string) => request<IssueSessionView>(`/api/sessions/${encodeURIComponent(sessionId)}`),
+  /** Instruction templates edited from the plugin config page. */
+  templates: () => request<InstructionTemplateMap>('/api/templates'),
 } as const

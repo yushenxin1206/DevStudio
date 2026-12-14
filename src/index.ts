@@ -69,6 +69,10 @@ export function apply(ctx: any, rawConfig: unknown): void {
       try {
         const next = normalizeConfig(rawConfig)
         service.reconfigure(next)
+        // Routes close over the normalized config object. Replace its fields so
+        // a live settings edit (instruction templates, team, ...) is visible to
+        // the HTTP layer without remounting the plugin.
+        Object.assign(config, next)
         const disabled = new Set(next.skills.disabled)
         if (!sameNames(disabled, skillState.disabled)) {
           skillState.disabled = disabled
@@ -112,7 +116,11 @@ export {
   DEFAULT_CONFIG,
   DEFAULT_GATEWAY,
   DEFAULT_GIT_HOST,
+  DEFAULT_INSTRUCTION_TEMPLATES,
   defaultFieldValue,
+  defaultInstructionTemplates,
+  normalizeInstructionTemplates,
+  templatesForIssueType,
 } from './defaults.js'
 export { Config, normalizeConfig, resolveGateway } from './config.js'
 export { formatSettingsFailure, writeSettingsWithRetry } from './settings-write.js'

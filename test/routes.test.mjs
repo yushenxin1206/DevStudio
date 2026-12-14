@@ -82,6 +82,24 @@ test('health route exposes the data mode', async () => {
   assert.equal(reply.body.data.mode, 'mock')
 })
 
+test('templates route returns the configured instruction templates', async () => {
+  const customized = normalizeConfig({
+    templates: { DEFECT: [{ label: '专项排查', text: '请排查事项 #{code} 的根因。' }] },
+  })
+  const reply = await dispatch(
+    {},
+    makeService(),
+    {},
+    customized,
+    logger,
+    makeReq('/devstudio/api/templates'),
+  )
+  assert.equal(reply.status, 200)
+  assert.deepEqual(reply.body.data.DEFECT, [{ label: '专项排查', text: '请排查事项 #{code} 的根因。' }])
+  // Types not overridden keep the shipped list.
+  assert.deepEqual(reply.body.data.REQUIREMENT, config.templates.REQUIREMENT)
+})
+
 test('mock attachment preview bypasses the JSON envelope', async () => {
   const reply = await dispatch(
     {},

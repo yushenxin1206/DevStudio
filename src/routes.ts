@@ -89,6 +89,10 @@ export async function dispatch(
       })
     }
 
+    if (method === 'GET' && path === '/api/templates') {
+      return ok(config.templates)
+    }
+
     if (method === 'GET' && path === '/api/skills') {
       if (skills === undefined) throw new CodingError('NOT_FOUND', '技能目录不可用')
       return ok(await skills.list())

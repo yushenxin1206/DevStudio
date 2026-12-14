@@ -1,6 +1,12 @@
 import z from '@deepseek-ai/schemastery'
 import { normalizeActionWhitelist } from './actions.js'
-import { DEFAULT_CACHE, DEFAULT_CODING } from './defaults.js'
+import {
+  DEFAULT_CACHE,
+  DEFAULT_CODING,
+  defaultInstructionTemplates,
+  normalizeInstructionTemplates,
+  type InstructionTemplateMap,
+} from './defaults.js'
 
 export type AuthMode = 'token' | 'oauth'
 export type CodingMode = 'mock' | 'real'
@@ -53,6 +59,8 @@ export interface Config {
   cache: CacheConfig
   workspace: WorkspaceConfig
   skills: SkillConfig
+  /** Composer instruction templates, keyed by issue type. */
+  templates: InstructionTemplateMap
 }
 
 /**
@@ -89,6 +97,13 @@ export const Config = z.object({
   skills: z.object({
     disabled: z.array(z.string()).default([]).volatile(),
   }).default({}),
+  templates: z
+    .dict(z.array(z.object({
+      label: z.string().default(''),
+      text: z.string().default(''),
+    })))
+    .default(defaultInstructionTemplates())
+    .volatile(),
 })
 
 export function normalizeConfig(raw: unknown): Config {
@@ -128,6 +143,7 @@ export function normalizeConfig(raw: unknown): Config {
     skills: {
       disabled: normalizeSkillNames(readValue(skills.disabled)),
     },
+    templates: normalizeInstructionTemplates(readValue(input.templates)),
   }
 }
 
