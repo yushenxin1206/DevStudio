@@ -1,15 +1,15 @@
 # 在 DSH 桌面端安装 DevStudio
 
 本文面向另一台机器上的 DSH 桌面端（GUI），不需要懂代码。插件产物是
-`devstudio-dsh-coding-0.1.5.tgz`，安装后可在桌面端「插件 → 已安装插件」里看到
+`devstudio-dsh-coding-0.1.6.tgz`，安装后可在桌面端「插件 → 已安装插件」里看到
 DevStudio 卡片。
 
 ## 1. 前置条件
 
 - DSH 桌面端版本 **0.3.x**（插件声明兼容范围 `>=0.3.0-rc.1 <0.4.0`）。
 - 桌面端已能正常打开本地会话；插件安装由桌面端内置的包管理能力完成。
-- 把 `devstudio-dsh-coding-0.1.5.tgz` 复制到目标机器任意可读目录，例如
-  `~/Downloads/devstudio-dsh-coding-0.1.5.tgz`。
+- 把 `devstudio-dsh-coding-0.1.6.tgz` 复制到目标机器任意可读目录，例如
+  `~/Downloads/devstudio-dsh-coding-0.1.6.tgz`。
 - 目标机器能访问公司 CODING 网关；访问令牌需要具备项目和事项的读取权限，
   以及评论、改状态、关联所需的写权限。
 - 如果改用 DSH CLI 安装，需要 Node.js >= 22.19 和 pnpm；桌面端正常安装不需要
@@ -35,7 +35,7 @@ DevStudio 卡片。
 3. 在安装对话框里粘贴 tarball 的**绝对路径**，例如：
 
    ```text
-   /Users/<你的用户名>/Downloads/devstudio-dsh-coding-0.1.5.tgz
+   /Users/<你的用户名>/Downloads/devstudio-dsh-coding-0.1.6.tgz
    ```
 
 4. 点 **安装**。桌面端会先读取包信息，再执行安装。
@@ -95,7 +95,7 @@ DevStudio 卡片。
    {
      "data": {
        "ok": true,
-       "version": "0.1.5",
+       "version": "0.1.6",
        "mode": "real",
        "auth": { "configured": true }
      }
