@@ -47,7 +47,8 @@ export interface PromptRegistryLike {
 
 export interface Agent {
   id: string
-  session?: { id?: string }
+  /** Live session; `header.cwd` is the workspace the host recorded for it. */
+  session?: { id?: string; header?: { cwd?: string } }
   followup(message: UserMessage): void
   steer(message: UserMessage): void
   inject(message: UserMessage): void

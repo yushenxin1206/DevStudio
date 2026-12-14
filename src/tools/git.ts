@@ -22,7 +22,7 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
   // per call because `gitRoot` and workspace settings are volatile config.
   const home = resolveDshHome(profileHome(ctx))
   const runner = new GitRunner({
-    roots: (input) => gitRootsFor(ctx, service, home, input.sessionId),
+    roots: (input) => gitRootsFor(ctx, service, home, input),
     host: () => service.liveConfig.coding.gitHost,
     credential: () => service.gitCredential(),
   })
@@ -93,12 +93,14 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
         )
       }
       const sessionId = exec.agent?.id
+      const sessionCwd = exec.agent?.session?.header?.cwd
       return runner.run({
         action,
         repo: String(args.repo ?? ''),
         ...(typeof args.branch === 'string' ? { branch: args.branch } : {}),
         ...(typeof args.depth === 'number' ? { depth: args.depth } : {}),
         ...(sessionId ? { sessionId } : {}),
+        ...(sessionCwd ? { sessionCwd } : {}),
       })
     },
   })
@@ -146,10 +148,10 @@ async function gitRootsFor(
   ctx: Context,
   service: CodingService,
   home: string,
-  sessionId?: string,
+  input: { sessionId?: string; sessionCwd?: string },
 ): Promise<GitRootChoice[]> {
   const config = service.liveConfig
-  const workspaceRoot = await sessionWorkspaceRoot(config, service, sessionId)
+  const workspaceRoot = await sessionWorkspaceRoot(config, service, input)
   return resolveGitRoots(config, {
     home,
     ...(workspaceRoot ? { workspaceRoot } : {}),
@@ -158,23 +160,40 @@ async function gitRootsFor(
 }
 
 /**
- * The session's own workspace: the mapped directory of its bound project, or an
- * explicitly configured `workspace.root`. The `.` default is not a workspace —
+ * The session's own workspace, in order of specificity: the mapped directory of
+ * its bound project, the workspace the host recorded on the session header, and
+ * an explicitly configured `workspace.root`. The `.` default is not a workspace —
  * it resolves to the host cwd (the profile directory on desktop), which is the
- * location this tool deliberately stopped writing into.
+ * location this tool deliberately stopped writing into, and a session the launcher
+ * opened from that default carries the very same cwd, so it is not a workspace
+ * either.
  */
 async function sessionWorkspaceRoot(
   config: Config,
   service: CodingService,
-  sessionId?: string,
+  input: { sessionId?: string; sessionCwd?: string },
 ): Promise<string | undefined> {
-  if (sessionId) {
-    const binding = await getBindingBySession(service.kvStore, sessionId)
+  if (input.sessionId) {
+    const binding = await getBindingBySession(service.kvStore, input.sessionId)
     const mapped = binding ? config.workspace.projectMap[binding.project] : undefined
     if (mapped) return resolveRoot(mapped)
   }
+  const sessionCwd = input.sessionCwd
+  if (sessionCwd && isRealWorkspace(sessionCwd)) return resolve(sessionCwd)
   const root = config.workspace.root
   return root && normalize(root) !== '.' ? resolveRoot(root) : undefined
+}
+
+/** Absolute, and not the host cwd that the `.` workspace default resolves to. */
+function isRealWorkspace(cwd: string): boolean {
+  const path = cwd.trim()
+  if (!path || !isAbsolute(path)) return false
+  const resolved = resolve(path)
+  const hostCwd = resolve(process.cwd())
+  // Windows paths are case-insensitive, so compare the folded form there.
+  return process.platform === 'win32'
+    ? resolved.toLowerCase() !== hostCwd.toLowerCase()
+    : resolved !== hostCwd
 }
 
 /** Remaining project workspaces, which only need to be searched by fetch/pull. */

@@ -30,6 +30,8 @@ export interface GitRunInput {
   depth?: number
   /** Agent session issuing the call; selects that session's workspace root. */
   sessionId?: string
+  /** Workspace the host recorded on that session (`session.header.cwd`). */
+  sessionCwd?: string
 }
 
 /** Why a root was chosen, so the tool result can say where the clone lives. */

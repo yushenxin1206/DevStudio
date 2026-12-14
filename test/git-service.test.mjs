@@ -175,14 +175,23 @@ function hasGit(t) {
   }
 }
 
-/** Clone against an unreachable host: only the landing directory is asserted. */
-function cloneLanding(config, sessionId = 'git-landing-test') {
+/**
+ * Clone against an unreachable host: only the landing directory is asserted.
+ * `sessionCwd` is the workspace the host records on the session header, which is
+ * how a real conversation tells the tool where it lives.
+ */
+function cloneLanding(config, { sessionId = 'git-landing-test', sessionCwd } = {}) {
   const tools = makeHarness(config)
   const tool = tools.get('coding_git')
   assert.ok(tool, 'coding_git registered')
   return tool.execute(
     { action: 'clone', repo: 'http://127.0.0.1:1/repo.git' },
-    { agent: { id: sessionId } },
+    {
+      agent: {
+        id: sessionId,
+        session: { id: sessionId, ...(sessionCwd ? { header: { cwd: sessionCwd } } : {}) },
+      },
+    },
   )
 }
 
@@ -231,6 +240,52 @@ test('coding_git clones into the session workspace when there is one', async (t)
   }
 })
 
+// The workspace the desktop records on the session is the one the user sees;
+// the plugin's own `workspace.root` default (`.`) must not hide it.
+test('coding_git clones into the workspace recorded on the session', async (t) => {
+  if (!hasGit(t)) return
+  const workspace = await mkdtemp(join(tmpdir(), 'devstudio-git-session-'))
+  const home = await mkdtemp(join(tmpdir(), 'devstudio-git-kvhome-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const result = await cloneLanding(
+      { storedCredential: LANDING_CREDENTIAL, host: '127.0.0.1:1', workspaceRoot: '.' },
+      { sessionCwd: workspace },
+    )
+    assert.notEqual(result.exitCode, 0)
+    assert.equal(result.rootKind, 'workspace')
+    assert.equal(result.gitRoot, join(workspace, '.devstudio', 'git'))
+    assert.equal(result.directory, join(workspace, '.devstudio', 'git', 'repo'))
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
+})
+
+// Sessions the launcher opens from the `.` default carry the host cwd (the
+// profile directory on desktop). That is not a workspace, so the clone must stay
+// in the shared DSH home instead of landing next to the app.
+test('coding_git ignores a session cwd that is only the host cwd', async (t) => {
+  if (!hasGit(t)) return
+  const home = await mkdtemp(join(tmpdir(), 'devstudio-git-home-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const result = await cloneLanding(
+      { storedCredential: LANDING_CREDENTIAL, host: '127.0.0.1:1', workspaceRoot: '.' },
+      { sessionCwd: process.cwd() },
+    )
+    assert.notEqual(result.exitCode, 0)
+    assert.equal(result.rootKind, 'default')
+    assert.equal(result.gitRoot, join(home, 'devstudio', 'git'))
+    assert.equal(result.directory, join(home, 'devstudio', 'git', 'repo'))
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
+})
+
 test('coding_git prefers the mapped project workspace of the bound session', async (t) => {
   if (!hasGit(t)) return
   const home = await mkdtemp(join(tmpdir(), 'devstudio-git-kvhome-'))
@@ -254,7 +309,7 @@ test('coding_git prefers the mapped project workspace of the bound session', asy
         workspaceRoot: '.',
         projectMap: { proj: mapped },
       },
-      'session-mapped',
+      { sessionId: 'session-mapped', sessionCwd: join(mapped, 'elsewhere') },
     )
     assert.notEqual(result.exitCode, 0)
     assert.equal(result.rootKind, 'workspace')
@@ -269,12 +324,15 @@ test('coding_git uses an explicit gitRoot before any workspace', async (t) => {
   if (!hasGit(t)) return
   const workspace = await mkdtemp(join(tmpdir(), 'devstudio-git-workspace-'))
   const pinned = await mkdtemp(join(tmpdir(), 'devstudio-git-pinned-'))
-  const result = await cloneLanding({
-    storedCredential: LANDING_CREDENTIAL,
-    host: '127.0.0.1:1',
-    workspaceRoot: workspace,
-    gitRoot: pinned,
-  })
+  const result = await cloneLanding(
+    {
+      storedCredential: LANDING_CREDENTIAL,
+      host: '127.0.0.1:1',
+      workspaceRoot: workspace,
+      gitRoot: pinned,
+    },
+    { sessionCwd: workspace },
+  )
   assert.notEqual(result.exitCode, 0)
   assert.equal(result.rootKind, 'configured')
   assert.equal(result.gitRoot, pinned)
