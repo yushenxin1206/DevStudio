@@ -115,19 +115,34 @@ export interface WebServerLike {
       | {
           kind: 'exact' | 'prefix'
           path: string
-          resource: (request: Request) => Promise<Response>
+          /** 0.3.0 route policy; defaults to `required` there and is ignored by 0.2.x. */
+          auth?: 'anonymous' | 'required' | 'deny'
+          resource: (request: Request, peer?: unknown) => Promise<Response>
         }
       | {
           kind: 'exact' | 'prefix'
           path: string
-          handler: (request: any, response: any) => void | Promise<void>
+          /** 0.3.0 route policy; defaults to `required` there and is ignored by 0.2.x. */
+          auth?: 'anonymous' | 'required' | 'deny'
+          handler: (request: any, response: any, peer?: unknown) => void | Promise<void>
         },
   ): unknown
 }
 
+/** 0.3.0 admission outcome; `rejection` is absent when the request was admitted. */
+export interface PeerAdmissionLike {
+  rejection?: 401 | 403 | 503
+}
+
+/**
+ * Cross-generation host trust fence. 0.2.x exposes `requestRejection()`; 0.3.0
+ * removed it and reports the same refusal through `admit()`.
+ */
 export interface ConnectionLike {
-  /** Returns 401/403 when the browser request may not proceed. */
-  requestRejection(request: { headers: unknown }): number | undefined
+  /** Returns 401/403 when the browser request may not proceed (0.2.x). */
+  requestRejection?(request: { headers: unknown }): number | undefined
+  /** Returns the admitted peer or a rejection status (0.3.0). */
+  admit?(request: { headers: unknown }): PeerAdmissionLike | undefined
 }
 
 export interface SkillInvocationPolicyLike {

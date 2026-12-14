@@ -8,7 +8,7 @@ import { ensureIssueSession, type SessionRuntime } from './runs/launcher.js'
 import type { CodingService } from './service.js'
 import { SkillOperationError } from './skills.js'
 import type { BundledSkillCatalog, SkillUploadFile, SkillUploadPolicy } from './skills.js'
-import type { Context } from './types.js'
+import type { ConnectionLike, Context } from './types.js'
 
 const MAX_BODY_BYTES = 1_048_576
 const MAX_SKILL_UPLOAD_BYTES = 12 * 1024 * 1024
@@ -33,6 +33,8 @@ export function registerRoutes(
     const dispose = ctx.webServer.register({
       kind: 'prefix',
       path: '/devstudio',
+      // 0.3.0 defaults to `required`; spell it out so the intent survives a default change.
+      auth: 'required',
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         const reply = await dispatch(ctx, service, runtime, config, logger, req, skills)
         if (reply.raw) {
@@ -65,10 +67,10 @@ export async function dispatch(
   req: IncomingMessage,
   skills?: BundledSkillCatalog,
 ): Promise<Reply> {
-  const connection = ctx.get?.<{ requestRejection(request: { headers: unknown }): number | undefined }>('connection')
-  const rejection = connection?.requestRejection({ headers: req.headers })
+  const rejection = connectionRejection(ctx.get?.<ConnectionLike>('connection'), req.headers)
   if (rejection) {
-    return { status: rejection, body: { error: { code: rejection === 401 ? 'AUTH_REQUIRED' : 'FORBIDDEN', message: '请求被拒绝' } } }
+    const code = rejection === 401 ? 'AUTH_REQUIRED' : rejection === 403 ? 'FORBIDDEN' : 'UNAVAILABLE'
+    return { status: rejection, body: { error: { code, message: '请求被拒绝' } } }
   }
 
   const url = new URL(req.url ?? '/', 'http://localhost')
@@ -268,6 +270,25 @@ export async function dispatch(
     const payload = toErrorPayload(error)
     logger.warn(`${req.method} ${path} failed`, { code: (payload.body as any)?.error?.code })
     return { status: payload.status, body: payload.body }
+  }
+}
+
+/**
+ * Host trust fence across DSH generations: 0.2.x exposes `requestRejection()`,
+ * 0.3.0 removed it and reports the refusal as `admit().rejection`. This runs
+ * outside the route `try`, so a host that changes shape must degrade to
+ * "admitted" instead of failing every route with a 400.
+ */
+function connectionRejection(
+  connection: ConnectionLike | undefined,
+  headers: IncomingMessage['headers'],
+): number | undefined {
+  try {
+    const rejected = connection?.requestRejection?.({ headers })
+    if (rejected !== undefined) return rejected
+    return connection?.admit?.({ headers })?.rejection
+  } catch {
+    return undefined
   }
 }
 

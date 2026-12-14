@@ -167,8 +167,9 @@ export interface SkillRegistrationView {
 /**
  * Host-wide catalog observation. The host merges every provider for the global
  * layer; `complete` is false when any provider failed or reported an incomplete
- * observation. On DSH 0.2.1 an incomplete observation suppresses the entire
- * model-facing catalog.
+ * observation. On DSH ≤0.2.1 an incomplete observation suppresses the entire
+ * model-facing catalog; 0.2.2 and later still serve the confirmed entries with
+ * an incomplete notice.
  */
 export interface SkillCatalogSnapshotView {
   /** The host exposes `skills.snapshot()`. */
@@ -534,7 +535,7 @@ interface InstrumentableRegistry extends SkillRegistryLike {
 /**
  * Observe the host's own model-side catalog reads without changing them.
  *
- * DSH 0.2.1's `tool-skill` builds the `<available_skills>` message from
+ * DSH ≤0.2.1's `tool-skill` builds the `<available_skills>` message from
  * `skills.snapshot({ scope: agent, cwd })` and drops the whole message when
  * `complete` is false. That call happens inside each agent preset, which the
  * plugin cannot trigger on its own, so the config page previously only ever saw
@@ -662,7 +663,7 @@ export class BundledSkillCatalog {
 
   /**
    * Observe the host's global merged catalog. This is the same source the
-   * agent's catalog uses, so `complete: false` is the signal that DSH 0.2.1
+   * agent's catalog uses, so `complete: false` is the signal that DSH ≤0.2.1
    * will drop the entire model-facing `<available_skills>` message.
    */
   private async observeHostCatalog(): Promise<{
