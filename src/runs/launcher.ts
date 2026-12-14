@@ -58,10 +58,10 @@ export function resolveWorkspaceRoot(config: Config, project: string): string {
  */
 export function renderIssueContext(input: { project: string; code: number; type: string }): string {
   return [
-    '以下为当前上下文：DevStudio 已打开的事项。',
-    `项目名称：${input.project}`,
-    `事项类型：${input.type}`,
-    `事项 ID：${input.code}`,
+    'The current CODING issue is as follows:',
+    `Project name: ${input.project}`,
+    `Issue type: ${input.type}`,
+    `Issue ID: ${input.code}`,
   ].join('\n')
 }
 
