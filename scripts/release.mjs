@@ -240,16 +240,11 @@ async function main() {
         assert(parsed.gateway === EXPECTED_GATEWAY, `默认网关为 ${parsed.gateway}`)
       }))
 
-      checks.push(await check('/api/skills 注册诊断结构', async () => {
+      checks.push(await check('/api/skills 返回可管理列表', async () => {
         const body = await getJson(`${base}/devstudio/api/skills`, cookie)
-        const registration = body?.data?.registration
-        assert(registration && typeof registration === 'object', '缺少 registration')
-        assert(typeof registration.provider === 'boolean', 'registration.provider 不是布尔值')
-        assert(
-          registration.runtime === null || typeof registration.runtime === 'object',
-          'registration.runtime 结构异常',
-        )
         assert(Array.isArray(body?.data?.skills), 'skills 不是数组')
+        assert(typeof body?.data?.bundledRoot === 'string', '缺少 bundledRoot')
+        assert(typeof body?.data?.managedRoot === 'string', '缺少 managedRoot')
       }))
 
       checks.push(await check('yaml 已打进服务端产物', async () => {

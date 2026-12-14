@@ -1480,14 +1480,9 @@ export const configCss = `
   color: var(--dsw-alias-label-tertiary);
   background: var(--dsw-alias-bg-multi-select);
 }
-.devstudio-config-skill-state.is-warn {
-  color: var(--dsw-alias-state-warn-label);
-  background: var(--dsw-alias-state-warn-tertiary);
-}
 .devstudio-config-skill-source { color: var(--dsw-alias-label-tertiary); font-size: 10.5px; }
 .devstudio-config-skill-desc { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .devstudio-config-skill-when { color: var(--dsw-alias-label-tertiary); font-size: 11px; }
-.devstudio-config-skill-effective { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .devstudio-config-skill-files {
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;

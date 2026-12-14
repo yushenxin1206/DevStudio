@@ -144,14 +144,7 @@ export interface SkillDefinitionLike extends SkillSummaryLike {
 }
 
 export interface SkillLookupOptionsLike {
-  cwd?: string
   signal?: AbortSignal
-  /**
-   * Viewing agent for a model-side lookup. The host merges the global layer with
-   * this scope's chain, so a lookup without `scope` (for example the plugin's
-   * own config page) is a strictly narrower observation.
-   */
-  scope?: unknown
 }
 
 export interface SkillProviderControlLike {
@@ -165,23 +158,13 @@ export interface SkillProviderLike {
   get(candidate: SkillCandidateLike, options: SkillLookupOptionsLike): Promise<SkillDefinitionLike | undefined>
 }
 
-export interface SkillSnapshotLike {
-  skills: SkillSummaryLike[]
-  /** False when any provider failed or reported an incomplete observation. */
-  complete: boolean
-}
-
 export interface SkillRegistryLike {
   registerProvider(create: (control: SkillProviderControlLike) => SkillProviderLike): () => void
-  /** Host-wide catalog observation with discovery completeness. */
-  snapshot(options?: SkillLookupOptionsLike): Promise<SkillSnapshotLike>
 }
 
 export interface Context {
   tools: {
     register(definition: ToolDefinitionLike): unknown
-    /** Scoped lookup used by the host's own skill catalog. */
-    get(name: string, scope?: unknown): unknown
   }
   agents: {
     create(options: unknown): Promise<AgentHandle>

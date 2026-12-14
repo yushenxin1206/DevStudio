@@ -43,7 +43,7 @@ npm run release -- 0.1.4 --out /tmp/release-check
 | health 正常且版本一致 | `data.ok === true` 且 `data.version === <版本>` |
 | 配置页默认网关与令牌用户名字段 | 安装后的 `lib/client.js` 同时含内部网关默认值与「令牌用户名」文案 |
 | 两个工具已注册 | 安装产物注册了 `coding_open_api`、`coding_git`，默认版本与网关正确 |
-| `/api/skills` 注册诊断 | 返回 `registration.provider` 布尔值与 `registration.runtime` 结构 |
+| `/api/skills` 可管理列表 | 返回 `skills` 数组与内置/托管目录，供配置页管理 |
 | yaml 已打进产物 | 服务端产物含 yaml 解析器，且无外部 `require("yaml")` |
 
 ## 失败行为

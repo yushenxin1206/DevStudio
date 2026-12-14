@@ -13,13 +13,10 @@ import {
   MANAGED_SKILL_RANK,
   MANAGED_SKILL_SOURCE,
   bundledSkillsRoot,
-  instrumentSkillRegistry,
   managedSkillsRoot,
   registerSkillProvider,
   registerSystemPrompt,
 } from './skills.js'
-import type { AgentSkillObservation, SkillProviderRuntime, SkillRegistrationView, SkillRuntimeIdentity } from './skills.js'
-import type { SkillRegistryLike } from './types.js'
 
 export const name = 'devstudio'
 
@@ -40,7 +37,6 @@ export function apply(ctx: any, rawConfig: unknown): void {
     logger,
     isDisabled: () => skillState.disabled,
   }
-  const skillRuntime: SkillProviderRuntime = {}
   const managedOptions = {
     root: managedSkillsRoot(),
     logger,
@@ -48,9 +44,6 @@ export function apply(ctx: any, rawConfig: unknown): void {
     providerName: MANAGED_SKILL_PROVIDER,
     source: MANAGED_SKILL_SOURCE,
     rank: MANAGED_SKILL_RANK,
-    onList: (runtime: SkillProviderRuntime) => {
-      Object.assign(skillRuntime, runtime)
-    },
   }
   const bundledSkills = registerSkillProvider(ctx, skillOptions)
   const managedSkills = registerSkillProvider(ctx, managedOptions)
@@ -58,33 +51,10 @@ export function apply(ctx: any, rawConfig: unknown): void {
     bundledSkills?.invalidate()
     managedSkills?.invalidate()
   }
-  const registration: SkillRegistrationView = {
-    provider: managedSkills !== undefined,
-    ...(managedSkills === undefined
-      ? { providerError: 'skills 服务不可用或 provider 注册失败，模型目录不会包含托管 skill' }
-      : {}),
-    runtime: skillRuntime,
-  }
-  const hostIdentity = createHostIdentity(ctx)
-  const skillRegistry = (): SkillRegistryLike => ctx.skills
-  const agentObservation: { last?: AgentSkillObservation } = {}
-  instrumentSkillRegistry(
-    ctx.skills,
-    ctx.tools,
-    (observation) => { agentObservation.last = observation },
-    logger,
-  )
-  const skillCatalog = new BundledSkillCatalog(
-    skillOptions,
-    skillRegistry,
-    {
-      root: managedOptions.root,
-      invalidate: invalidateSkills,
-      registration: () => registration,
-    },
-    hostIdentity,
-    () => agentObservation.last,
-  )
+  const skillCatalog = new BundledSkillCatalog(skillOptions, {
+    root: managedOptions.root,
+    invalidate: invalidateSkills,
+  })
 
   ctx.effect(() => () => {
     service.dispose()
@@ -122,50 +92,6 @@ export function apply(ctx: any, rawConfig: unknown): void {
   logger.info(`plugin loaded v${config.version} (gateway=${redactGateway(config.coding.gateway)})`)
 }
 
-/**
- * Describe the process serving the config page. The plugin cannot read the
- * agent's pid, so the page compares this identity with the process that owns
- * the session.
- */
-function createHostIdentity(ctx: { get(name: string): unknown }): () => SkillRuntimeIdentity {
-  const startedAt = new Date(Date.now() - process.uptime() * 1000).toISOString()
-  return () => {
-    let profileContext: Record<string, unknown> | undefined
-    try {
-      profileContext = ctx.get('profileContext') as Record<string, unknown> | undefined
-    } catch {
-      profileContext = undefined
-    }
-    let webOrigin: string | null = null
-    let webServer = false
-    try {
-      const server = ctx.get('webServer') as { getOrigin?: () => string } | undefined
-      if (typeof server?.getOrigin === 'function') {
-        webOrigin = server.getOrigin()
-        webServer = true
-      }
-    } catch {
-      webOrigin = null
-    }
-    const contextHome = typeof profileContext?.home === 'string' ? profileContext.home : null
-    const envHome = process.env.DSH_HOME?.trim() || null
-    return {
-      processId: process.pid,
-      nodeVersion: process.version,
-      startedAt,
-      dshHome: contextHome ?? envHome,
-      profile: typeof profileContext?.name === 'string' ? profileContext.name : null,
-      profileDir: typeof profileContext?.dir === 'string' ? profileContext.dir : null,
-      webOrigin,
-      sources: {
-        profileContext: profileContext !== undefined,
-        dshHomeEnv: envHome !== null,
-        webServer,
-      },
-    }
-  }
-}
-
 function redactGateway(gateway: string): string {
   return gateway.replace('{team}', '<team>')
 }
@@ -199,7 +125,6 @@ export {
   MANAGED_SKILL_RANK,
   SkillOperationError,
   createBundledSkillProvider,
-  instrumentSkillRegistry,
   managedSkillsRoot,
   parseSkillDocument,
   parseSkillDocumentDetailed,

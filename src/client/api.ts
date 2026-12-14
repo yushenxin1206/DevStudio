@@ -37,77 +37,12 @@ export interface SkillFileView {
   editable: boolean
   deletable: boolean
   enabled: boolean
-  active: { source: string; provider: string } | null
   files: SkillFileEntry[]
-}
-
-export interface SkillProviderRuntime {
-  /** Last time the catalog asked the managed provider for skills. */
-  lastAt?: string
-  lastCount?: number
-  lastError?: string
-  /** Whether the last call carried an agent scope (model-side) or was a page scan. */
-  lastScoped?: boolean
-  /** Workspace the last call resolved project roots for. */
-  lastCwd?: string | null
-}
-
-export interface SkillRegistrationView {
-  /** The managed provider is registered on the host skill registry. */
-  provider: boolean
-  /** Registration failure reason when provider is false. */
-  providerError?: string
-  /** Last observed provider-list call, to explain why the agent sees nothing. */
-  runtime: SkillProviderRuntime
-}
-
-export interface SkillCatalogSnapshotView {
-  /** Layer observed: global, not a session or agent scope. */
-  scope: 'global'
-  /** Merged skills the host returned. */
-  total: number
-  /** Whether every provider completed discovery. */
-  complete: boolean
-  /** Observation time in ISO form. */
-  at: string
-  /** Host error while observing the catalog. */
-  error?: string
-}
-
-export interface SkillRuntimeIdentity {
-  processId: number
-  nodeVersion: string
-  startedAt: string
-  dshHome: string | null
-  profile: string | null
-  profileDir: string | null
-  webOrigin: string | null
-  sources: {
-    profileContext: boolean
-    dshHomeEnv: boolean
-    webServer: boolean
-  }
-}
-
-/** One model-side catalog read captured from the host's `skills.snapshot`. */
-export interface AgentSkillObservation {
-  at: string
-  cwd: string | null
-  total: number
-  complete: boolean
-  skills: Array<{ name: string; source: string; provider: string }>
-  skillToolVisible: boolean
-  error?: string
 }
 
 export interface SkillCatalogView {
   bundledRoot: string
   managedRoot: string
-  registration: SkillRegistrationView
-  hostCatalog: SkillCatalogSnapshotView
-  /** Latest agent-scoped read, or null when no agent has looked up skills yet. */
-  agentCatalog: AgentSkillObservation | null
-  host: SkillRuntimeIdentity
   skills: SkillFileView[]
 }
 
