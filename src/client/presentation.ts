@@ -59,6 +59,14 @@ export function priorityBadge(
   return { label, tone: PRIORITY_TONES[code] ?? 'medium' }
 }
 
+/**
+ * One-line description of the list scope, so the current batch is readable
+ * without decoding a toggle that switches between two verb labels.
+ */
+export function issueScopeText(count: number | undefined, includeCompleted: boolean): string {
+  return `共 ${count === undefined ? '…' : count} 项 · ${includeCompleted ? '含已结束' : '不含已结束'}`
+}
+
 export function relativeTime(timestamp: number): string {
   const diff = Math.max(0, Date.now() - timestamp)
   if (diff < 60_000) return '刚刚'

@@ -422,6 +422,29 @@ export const workspaceCss = `
 }
 .ds-chip.is-clear { border-color: transparent; color: var(--ds-faint); }
 .ds-chip.is-clear:hover { color: var(--ds-ink-2); background: var(--ds-surface-2); }
+.ds-toggle { gap: 5px; }
+.ds-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--ds-line-strong);
+  transition: background .15s ease;
+}
+.ds-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ds-surface);
+  transition: transform .15s ease;
+}
+.ds-toggle.is-active .ds-switch { background: var(--ds-accent); }
+.ds-toggle.is-active .ds-switch::after { transform: translateX(8px); }
 .ds-chev { font-size: 9px; opacity: .7; }
 .ds-popover {
   position: absolute;
@@ -460,6 +483,7 @@ export const workspaceCss = `
   font-size: 11px;
   line-height: 1;
 }
+.ds-filter-scope { padding: 6px 12px 0; color: var(--ds-faint); font-size: 10.5px; }
 .ds-active-filters { display: flex; gap: 5px; flex-wrap: wrap; padding: 7px 12px 0; }
 .ds-filter-tag {
   display: inline-flex;

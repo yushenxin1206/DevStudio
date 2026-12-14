@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import type { IssueSummary } from '../domain.js'
 import { SearchIcon, RefreshIcon, ChevronLeftIcon, InboxIcon } from './Icons.js'
 import { FilterDropdown } from './FilterDropdown.js'
-import { relativeTime, priorityBadge, statusTone, typeLabel } from './presentation.js'
+import { relativeTime, priorityBadge, statusTone, typeLabel, issueScopeText } from './presentation.js'
 import {
   hasActiveFilters,
   type ApiErrorView,
@@ -225,12 +225,14 @@ export function IssueList(props: {
 
         <button
           type="button"
-          className={`ds-chip${props.showCompleted ? ' is-active' : ''}`}
-          aria-pressed={props.showCompleted}
-          title={props.showCompleted ? '隐藏已完成/已关闭事项' : '显示已完成/已关闭事项'}
+          role="switch"
+          aria-checked={props.showCompleted}
+          className={`ds-chip ds-toggle${props.showCompleted ? ' is-active' : ''}`}
+          title="显示已完成/已关闭事项"
           onClick={props.onToggleCompleted}
         >
-          {props.showCompleted ? '隐藏已结束' : '显示已结束'}
+          <span className="ds-switch" aria-hidden="true" />
+          显示已结束
         </button>
 
         {active ? (
@@ -238,6 +240,10 @@ export function IssueList(props: {
             清除
           </button>
         ) : null}
+      </div>
+
+      <div className="ds-filter-scope">
+        {issueScopeText(props.loading ? undefined : props.items.length, props.showCompleted)}
       </div>
 
       {tags.length > 0 ? (
