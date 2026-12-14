@@ -1670,9 +1670,12 @@ export const templateCss = `
   color: var(--dsw-alias-state-business-primary);
 }
 .devstudio-template-menu {
-  position: fixed;
+  position: absolute;
   z-index: 9999;
-  width: 320px;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  max-height: min(360px, 60vh);
+  overflow-y: auto;
   padding: 6px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
