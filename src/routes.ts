@@ -240,7 +240,7 @@ export async function dispatch(
       if (!Number.isFinite(issueCode) || issueCode <= 0) {
         throw new CodingError('INVALID_ARGUMENT', 'issueCode 无效')
       }
-      const result = await ensureIssueSession(ctx, service, runtime, config, { project, issueCode })
+      const result = await ensureIssueSession(ctx, service, runtime, config, { project, issueCode }, logger)
       return ok(result)
     }
 

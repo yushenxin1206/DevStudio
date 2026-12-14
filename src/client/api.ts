@@ -46,6 +46,10 @@ export interface SkillProviderRuntime {
   lastAt?: string
   lastCount?: number
   lastError?: string
+  /** Whether the last call carried an agent scope (model-side) or was a page scan. */
+  lastScoped?: boolean
+  /** Workspace the last call resolved project roots for. */
+  lastCwd?: string | null
 }
 
 export interface SkillRegistrationView {
@@ -89,11 +93,24 @@ export interface SkillRuntimeIdentity {
   }
 }
 
+/** One model-side catalog read captured from the host's `skills.snapshot`. */
+export interface AgentSkillObservation {
+  at: string
+  cwd: string | null
+  total: number
+  complete: boolean
+  skills: Array<{ name: string; source: string; provider: string }>
+  skillToolVisible: boolean
+  error?: string
+}
+
 export interface SkillCatalogView {
   bundledRoot: string
   managedRoot: string
   registration: SkillRegistrationView
   hostCatalog: SkillCatalogSnapshotView
+  /** Latest agent-scoped read, or null when no agent has looked up skills yet. */
+  agentCatalog: AgentSkillObservation | null
   host: SkillRuntimeIdentity
   skills: SkillFileView[]
 }

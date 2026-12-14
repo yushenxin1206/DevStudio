@@ -9,6 +9,7 @@ import {
   BundledSkillCatalog,
   createBundledSkillProvider,
   dispatch,
+  instrumentSkillRegistry,
   normalizeConfig,
   parseSkillDocument,
   readBundledSkills,
@@ -296,6 +297,8 @@ test('provider reports the last catalog call so the page can explain missing ski
     assert.equal(candidates[0].rank, 500)
     assert.equal(candidates[0].source, 'plugin')
     assert.equal(runtime.lastCount, 1)
+    assert.equal(runtime.lastScoped, false)
+    assert.equal(runtime.lastCwd, null)
     assert.match(runtime.lastAt, /^\d{4}-\d{2}-\d{2}T/)
 
     const catalog = new BundledSkillCatalog(
@@ -309,6 +312,56 @@ test('provider reports the last catalog call so the page can explain missing ski
   } finally {
     await rm(managedRoot, { recursive: true, force: true })
   }
+})
+
+test('agent-scoped catalog reads are recorded and global page scans are not', async () => {
+  const observations = []
+  const summary = {
+    name: 'alpha-skill',
+    description: 'Alpha.',
+    source: 'user-dsh',
+    provider: 'filesystem',
+    invocation: { modelInvocable: true, userInvocable: true },
+  }
+  const registry = {
+    snapshot: async (options = {}) => {
+      if (options.scope === 'boom') throw new Error('provider failed')
+      return { skills: [summary], complete: options.scope === undefined }
+    },
+  }
+  const tools = { get: (name, scope) => (name === 'skill' && scope !== undefined ? { name } : undefined) }
+
+  instrumentSkillRegistry(registry, tools, (observation) => observations.push(observation))
+
+  // The plugin's own page scan is global and must not be mistaken for a model read.
+  const global = await registry.snapshot({})
+  assert.equal(global.complete, true)
+  assert.equal(observations.length, 0)
+
+  const scoped = await registry.snapshot({ scope: { id: 'agent-1' }, cwd: '/work/repo' })
+  assert.equal(scoped.complete, false)
+  assert.equal(observations.length, 1)
+  const [observation] = observations
+  assert.equal(observation.cwd, '/work/repo')
+  assert.equal(observation.total, 1)
+  assert.equal(observation.complete, false)
+  assert.equal(observation.skillToolVisible, true)
+  assert.deepEqual(observation.skills, [{
+    name: 'alpha-skill',
+    source: 'user-dsh',
+    provider: 'filesystem',
+  }])
+  assert.match(observation.at, /^\d{4}-\d{2}-\d{2}T/)
+
+  await assert.rejects(registry.snapshot({ scope: 'boom' }), /provider failed/)
+  assert.equal(observations.length, 2)
+  assert.equal(observations[1].error, 'provider failed')
+  assert.equal(observations[1].complete, false)
+
+  // Instrumenting again must not stack wrappers.
+  instrumentSkillRegistry(registry, tools, (next) => observations.push(next))
+  await registry.snapshot({ scope: { id: 'agent-2' } })
+  assert.equal(observations.length, 3)
 })
 
 test('GET /api/skills reports enabled state and the winning catalog source', async () => {

@@ -9,9 +9,11 @@ import type {
   Context,
   SkillCandidateLike,
   SkillDefinitionLike,
+  SkillLookupOptionsLike,
   SkillProviderControlLike,
   SkillProviderLike,
   SkillRegistryLike,
+  SkillSnapshotLike,
   SkillSummaryLike,
 } from './types.js'
 
@@ -120,7 +122,38 @@ export interface SkillProviderRuntime {
   lastAt?: string
   lastCount?: number
   lastError?: string
+  /**
+   * Whether that last call carried an agent scope. `false` means the config
+   * page's own global scan, which is narrower than the model-side lookup and
+   * must not be presented as proof that the agent received these skills.
+   */
+  lastScoped?: boolean
+  /** Workspace the last call resolved project roots for; `null` when omitted. */
+  lastCwd?: string | null
 }
+
+/**
+ * One model-side catalog observation, captured from the host's own
+ * `skills.snapshot({ scope: agent })` call. The plugin cannot start that call
+ * itself, so this is the only direct evidence that the agent loop runs in this
+ * process and what its merged catalog actually contained.
+ */
+export interface AgentSkillObservation {
+  at: string
+  /** Workspace the host looked up project roots for. */
+  cwd: string | null
+  total: number
+  complete: boolean
+  /** Winning entries in the order the host returned them. */
+  skills: Array<{ name: string; source: string; provider: string }>
+  /** The `skill` tool resolved in the same agent scope as this snapshot. */
+  skillToolVisible: boolean
+  error?: string
+}
+
+/** Bound the retained slice; a normal deployment stays well under this. */
+const AGENT_OBSERVATION_MAX_SKILLS = 50
+const INSTRUMENTED = Symbol.for('devstudio.skill-registry.instrumented')
 
 export interface SkillRegistrationView {
   /** A managed provider is registered on the host skill registry. */
@@ -188,6 +221,8 @@ export interface SkillCatalogView {
   registration: SkillRegistrationView
   /** Host-wide merged catalog observation, including completeness. */
   hostCatalog: SkillCatalogSnapshotView
+  /** Latest model-side observation, or null when no agent has looked up skills yet. */
+  agentCatalog: AgentSkillObservation | null
   /** Identity of the serving process. */
   host: SkillRuntimeIdentity
   skills: SkillFileView[]
@@ -413,17 +448,23 @@ export function createBundledSkillProvider(options: BundledSkillOptions): SkillP
     name: providerName,
     async list(lookup): Promise<readonly SkillCandidateLike[]> {
       if (lookup.signal?.aborted === true) return []
+      const caller: SkillProviderRuntime = {
+        lastScoped: lookup.scope !== undefined,
+        lastCwd: typeof lookup.cwd === 'string' && lookup.cwd.length > 0 ? lookup.cwd : null,
+      }
       try {
         const skills = await readBundledSkills(options.root, options.logger)
         const disabled = options.isDisabled()
         const enabled = skills.filter((skill) => !disabled.has(skill.name))
         options.onList?.({
+          ...caller,
           lastAt: new Date().toISOString(),
           lastCount: enabled.length,
         })
         return enabled.map((skill) => toCandidate(skill, options, providerName))
       } catch (error) {
         options.onList?.({
+          ...caller,
           lastAt: new Date().toISOString(),
           lastError: String((error as Error)?.message ?? error),
         })
@@ -485,6 +526,82 @@ export function registerSkillProvider(
 
 export const registerBundledSkills = registerSkillProvider
 
+interface InstrumentableRegistry extends SkillRegistryLike {
+  snapshot(options?: SkillLookupOptionsLike): Promise<SkillSnapshotLike>
+  [INSTRUMENTED]?: boolean
+}
+
+/**
+ * Observe the host's own model-side catalog reads without changing them.
+ *
+ * DSH 0.2.1's `tool-skill` builds the `<available_skills>` message from
+ * `skills.snapshot({ scope: agent, cwd })` and drops the whole message when
+ * `complete` is false. That call happens inside each agent preset, which the
+ * plugin cannot trigger on its own, so the config page previously only ever saw
+ * its own `snapshot({})` and could not tell whether an agent had pulled at all.
+ * Wrapping the shared registry records every scoped read (completeness, count,
+ * winning providers, and whether the `skill` tool resolved for that agent).
+ *
+ * The wrapper delegates and rethrows unchanged; failures while installing it are
+ * confined to diagnostics.
+ */
+export function instrumentSkillRegistry(
+  registry: SkillRegistryLike | undefined,
+  tools: { get?(name: string, scope?: unknown): unknown } | undefined,
+  onObservation: (observation: AgentSkillObservation) => void,
+  logger?: Logger,
+): void {
+  if (registry?.snapshot === undefined) return
+  const target = registry as InstrumentableRegistry
+  if (target[INSTRUMENTED] === true) return
+  const snapshot = registry.snapshot.bind(registry)
+  const instrumented = async (options: SkillLookupOptionsLike = {}): Promise<SkillSnapshotLike> => {
+    if (options.scope === undefined) return snapshot(options)
+    const scoped = options.scope
+    const at = new Date().toISOString()
+    const cwd = typeof options.cwd === 'string' && options.cwd.length > 0 ? options.cwd : null
+    let skillToolVisible = false
+    try {
+      skillToolVisible = tools?.get?.('skill', scoped) !== undefined
+    } catch {
+      skillToolVisible = false
+    }
+    try {
+      const value = await snapshot(options)
+      onObservation({
+        at,
+        cwd,
+        total: value.skills.length,
+        complete: value.complete,
+        skills: value.skills.slice(0, AGENT_OBSERVATION_MAX_SKILLS).map(({ name, source, provider }) => ({
+          name,
+          source,
+          provider,
+        })),
+        skillToolVisible,
+      })
+      return value
+    } catch (error) {
+      onObservation({
+        at,
+        cwd,
+        total: 0,
+        complete: false,
+        skills: [],
+        skillToolVisible,
+        error: String((error as Error)?.message ?? error),
+      })
+      throw error
+    }
+  }
+  try {
+    target.snapshot = instrumented
+    Object.defineProperty(target, INSTRUMENTED, { value: true, enumerable: false, configurable: true })
+  } catch (error) {
+    logger?.warn(`skill registry observation unavailable: ${String((error as Error)?.message ?? error)}`)
+  }
+}
+
 interface BundlePlan {
   name: string
   files: Array<{ path: string; data: Buffer }>
@@ -506,6 +623,7 @@ export class BundledSkillCatalog {
       registration?: () => SkillRegistrationView
     },
     private readonly host?: () => SkillRuntimeIdentity,
+    private readonly agentObservation?: () => AgentSkillObservation | undefined,
   ) {}
 
   async list(): Promise<SkillCatalogView> {
@@ -536,6 +654,7 @@ export class BundledSkillCatalog {
         runtime: {},
       },
       hostCatalog: host.view,
+      agentCatalog: this.agentObservation?.() ?? null,
       host: this.host?.() ?? localHostIdentity(),
       skills,
     }

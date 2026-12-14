@@ -6,6 +6,7 @@ import { formatSettingsFailure, type SettingsRemoteFailure } from '../settings-w
 import {
   ApiError,
   api,
+  type AgentSkillObservation,
   type SkillCatalogSnapshotView,
   type SkillCatalogView,
   type SkillConflict,
@@ -796,7 +797,43 @@ function providerRuntimeText(runtime: SkillProviderRuntime): string {
   }
   const at = new Date(runtime.lastAt)
   const time = Number.isNaN(at.getTime()) ? runtime.lastAt : at.toLocaleTimeString()
-  return `最近一次模型侧拉取：${time}，provider 返回 ${runtime.lastCount ?? 0} 个 skill。`
+  const origin = runtime.lastScoped === true
+    ? '模型侧（带 agent 作用域）'
+    : runtime.lastScoped === false
+      ? '配置页自身的全局扫描（无 agent 作用域）'
+      : '来源未知'
+  const note = runtime.lastScoped === false
+    ? ' 这条不能证明智能体拿到了这些 skill，只证明文件可读。'
+    : ''
+  return `最近一次拉取：${time}，来源 ${origin}，provider 返回 ${runtime.lastCount ?? 0} 个 skill。${note}`
+}
+
+/** Describe the latest model-side catalog read captured from the host registry. */
+function agentCatalogText(observation: AgentSkillObservation): string {
+  const at = new Date(observation.at)
+  const time = Number.isNaN(at.getTime()) ? observation.at : at.toLocaleString()
+  if (observation.error) {
+    return `智能体侧最近一次拉取：${time} 失败（${observation.error}）。`
+  }
+  const fields = [
+    `智能体侧最近一次拉取：${time}`,
+    `工作区 ${observation.cwd ?? '未提供'}`,
+    `合并目录 ${observation.total} 个`,
+    observation.complete ? '发现完整（complete=true）' : '发现不完整（complete=false）',
+    `skill 工具${observation.skillToolVisible ? '对该会话可见' : '对该会话不可见'}`,
+  ]
+  const tail = observation.complete
+    ? ''
+    : ' DSH 0.2.1 遇到 complete=false 会整条不下发 skill 目录（已确认项也看不到）；0.2.2 才下发已确认项并标注不完整。'
+  return `${fields.join('，')}。${tail}`
+}
+
+function agentCatalogPluginText(observation: AgentSkillObservation, skills: SkillFileView[]): string {
+  const enabled = skills.filter((skill) => skill.enabled)
+  if (enabled.length === 0) return '本插件当前没有启用中的 skill。'
+  const visible = new Set(observation.skills.map((skill) => skill.name))
+  const seen = enabled.filter((skill) => visible.has(skill.name))
+  return `本插件在智能体目录中：${seen.length}/${enabled.length}${seen.length > 0 ? `（${seen.map((skill) => skill.name).join('、')}）` : '（无）'}。`
 }
 
 /** Describe the host's merged global catalog, including the 0.2.1 all-or-nothing state. */
@@ -834,8 +871,10 @@ function formatHostTime(value: string): string {
 
 /** Explain why one enabled skill did not appear in the merged catalog. */
 function unrecognizedReason(
+  name: string,
   enabled: boolean,
   registration: SkillRegistrationView | undefined,
+  agentCatalog: AgentSkillObservation | null | undefined,
 ): string {
   if (!enabled) return '原因：已停用，provider 不会返回它。'
   if (registration === undefined) return '原因：页面没有拿到注册状态，无法判断；请刷新后重试。'
@@ -848,6 +887,20 @@ function unrecognizedReason(
     return '原因：模型侧还没有向托管 provider 请求过 skill 列表；请确认插件在智能体运行时已加载，并开启新会话后重试。'
   }
   if ((runtime.lastCount ?? 0) === 0) return '原因：provider 已返回 0 个 skill，请检查插件托管目录是否可读。'
+  if (runtime.lastScoped === false) {
+    return '原因：最近一次拉取来自配置页自身的全局扫描，不是智能体；请新建会话并发一条消息后回到本页。'
+  }
+  if (agentCatalog) {
+    if (agentCatalog.error) return `原因：智能体侧拉取失败（${agentCatalog.error}）。`
+    if (!agentCatalog.skillToolVisible) {
+      return '原因：该会话没有可见的 skill 工具，宿主不会注入 skill 目录；请检查会话 preset 是否挂载了 tool-skill。'
+    }
+    if (!agentCatalog.complete) {
+      return '原因：智能体侧发现不完整（complete=false）。DSH 0.2.1 会整条不下发 skill 目录，所以该 skill 也没到达模型；修复上游 provider 或升级到 0.2.2 后重试。'
+    }
+    const seen = agentCatalog.skills.some((entry) => entry.name === name)
+    if (!seen) return '原因：该名称不在智能体侧合并目录中，可能被同名更高优先级的 skill 覆盖，或宿主注册表未返回它。'
+  }
   return '原因：该名称不在合并目录的最终结果中，可能被同名更高优先级的 skill 覆盖，或宿主注册表未返回它。'
 }
 
@@ -1046,6 +1099,7 @@ function SkillsSection({
   const skills = catalog.value?.skills ?? []
   const registration = catalog.value?.registration
   const hostCatalog = catalog.value?.hostCatalog
+  const agentCatalog = catalog.value?.agentCatalog
   const host = catalog.value?.host
 
   return (
@@ -1109,6 +1163,22 @@ function SkillsSection({
           {host ? <div>{hostIdentityText(host)}</div> : null}
         </div>
       ) : null}
+
+      {agentCatalog ? (
+        <div
+          className={!agentCatalog.error && agentCatalog.complete && agentCatalog.skillToolVisible
+            ? 'devstudio-config-notice'
+            : 'devstudio-config-error'}
+        >
+          <div>{agentCatalogText(agentCatalog)}</div>
+          <div>{agentCatalogPluginText(agentCatalog, skills)}</div>
+        </div>
+      ) : (
+        <div className="devstudio-config-notice">
+          智能体侧拉取：还没有观察到。新建一个会话并发一条消息后回到本页；若仍未出现，说明该会话的 preset 没有挂载
+          skill 工具或 skill 注册表，或会话不在本进程。
+        </div>
+      )}
 
       {catalog.status === 'loading' ? (
         <div className="devstudio-config-notice">正在读取 skill 目录…</div>
@@ -1201,7 +1271,7 @@ function SkillsSection({
               </div>
               {!skill.active ? (
                 <div className="devstudio-config-skill-when">
-                  {unrecognizedReason(enabled, registration)}
+                  {unrecognizedReason(skill.name, enabled, registration, agentCatalog)}
                 </div>
               ) : null}
               {skill.files.length > 0 ? (

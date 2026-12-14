@@ -13,11 +13,12 @@ import {
   MANAGED_SKILL_RANK,
   MANAGED_SKILL_SOURCE,
   bundledSkillsRoot,
+  instrumentSkillRegistry,
   managedSkillsRoot,
   registerSkillProvider,
   registerSystemPrompt,
 } from './skills.js'
-import type { SkillProviderRuntime, SkillRegistrationView, SkillRuntimeIdentity } from './skills.js'
+import type { AgentSkillObservation, SkillProviderRuntime, SkillRegistrationView, SkillRuntimeIdentity } from './skills.js'
 import type { SkillRegistryLike } from './types.js'
 
 export const name = 'devstudio'
@@ -65,16 +66,25 @@ export function apply(ctx: any, rawConfig: unknown): void {
     runtime: skillRuntime,
   }
   const hostIdentity = createHostIdentity(ctx)
+  const skillRegistry = (): SkillRegistryLike | undefined => (ctx as { skills?: SkillRegistryLike }).skills
+    ?? (ctx.get('skills') as SkillRegistryLike | undefined)
+  const agentObservation: { last?: AgentSkillObservation } = {}
+  instrumentSkillRegistry(
+    skillRegistry(),
+    ctx.tools,
+    (observation) => { agentObservation.last = observation },
+    logger,
+  )
   const skillCatalog = new BundledSkillCatalog(
     skillOptions,
-    () => (ctx as { skills?: SkillRegistryLike }).skills
-      ?? (ctx.get('skills') as SkillRegistryLike | undefined),
+    skillRegistry,
     {
       root: managedOptions.root,
       invalidate: invalidateSkills,
       registration: () => registration,
     },
     hostIdentity,
+    () => agentObservation.last,
   )
 
   ctx.effect(() => () => {
@@ -190,6 +200,7 @@ export {
   MANAGED_SKILL_RANK,
   SkillOperationError,
   createBundledSkillProvider,
+  instrumentSkillRegistry,
   managedSkillsRoot,
   parseSkillDocument,
   parseSkillDocumentDetailed,

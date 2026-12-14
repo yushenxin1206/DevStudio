@@ -118,6 +118,7 @@ export async function ensureIssueSession(
   runtime: SessionRuntime,
   config: Config,
   input: { project: string; issueCode: number },
+  logger?: { warn(...args: unknown[]): void },
 ): Promise<{ sessionId: string; created: boolean; issue: { code: number; type: string; title: string } }> {
   const existing = await getBinding(service.kvStore, config.coding.team, input.project, input.issueCode)
   if (existing) {
@@ -157,6 +158,7 @@ export async function ensureIssueSession(
     throw new CodingError('DSH_UNAVAILABLE', '当前 DSH 未提供 Agent 服务，无法启动真实 Agent')
   }
   const model = requireDefaultModel(ctx)
+  const composition = await composeDefaultPreset(ctx, logger)
 
   let handle: AgentHandle
   try {
@@ -167,7 +169,11 @@ export async function ensureIssueSession(
         model: model.model,
         ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
       },
-      meta: { cwd: workspaceRoot },
+      meta: {
+        cwd: workspaceRoot,
+        ...(composition === undefined ? {} : { agentPreset: composition.agentPreset }),
+      },
+      ...(composition === undefined ? {} : { setup: composition.setup }),
     })
   } catch (error) {
     throw new CodingError(
@@ -200,6 +206,45 @@ export async function ensureIssueSession(
 
 interface WorkspaceHandle {
   attachSession(sessionId: string): Promise<void>
+}
+
+/**
+ * Host agent-preset registry seam (`@deepseek-ai/dsh-agent-preset-registry`).
+ *
+ * The Web/desktop entry point creates a session by resolving a preset and
+ * mounting it in `ctx.agents.create({ setup })`; the mount is what puts
+ * `skill-filesystem`, `tool-skill`, shell/file tools, and prompt sections into
+ * that agent's scope. `ctx.agents.create` alone starts a preset-free agent.
+ */
+interface AgentPresetRegistryLike {
+  resolve(id?: string): Promise<{ id: string }>
+  mount(agentCtx: unknown, id?: string): Promise<{ id: string }>
+}
+
+/**
+ * Resolve the host's default preset and build the setup callback that binds a
+ * newly created agent to it. Returns undefined when the deployment has no preset
+ * registry, or when the default preset cannot be resolved (the caller still
+ * creates a working, if tool-limited, session and the failure is logged).
+ */
+async function composeDefaultPreset(
+  ctx: Context,
+  logger?: { warn(...args: unknown[]): void },
+): Promise<{ agentPreset: string; setup: (agentCtx: unknown) => Promise<void> } | undefined> {
+  const presets = ctx.get<AgentPresetRegistryLike>('agentPresets')
+  if (typeof presets?.mount !== 'function' || typeof presets.resolve !== 'function') return undefined
+  try {
+    const { id } = await presets.resolve()
+    return {
+      agentPreset: id,
+      setup: async (agentCtx) => { await presets.mount(agentCtx, id) },
+    }
+  } catch (error) {
+    logger?.warn('default agent preset unavailable; the session will start without preset tools', {
+      error: String((error as Error)?.message ?? error),
+    })
+    return undefined
+  }
 }
 
 interface WorkspaceRegistryLike {

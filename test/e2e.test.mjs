@@ -17,6 +17,7 @@ const logger = {
 
 function fakeAgents(created, injected, service) {
   const live = new Map()
+  const options = []
   const make = (sessionId) => ({
     id: sessionId,
     session: { id: sessionId },
@@ -32,11 +33,12 @@ function fakeAgents(created, injected, service) {
     },
   })
   return {
-    create: async ({ sessionId }) => {
-      created.push(sessionId)
-      const agent = make(sessionId)
-      live.set(sessionId, agent)
-      return { agent, dispose: async () => live.delete(sessionId) }
+    create: async (next) => {
+      options.push(next)
+      created.push(next.sessionId)
+      const agent = make(next.sessionId)
+      live.set(next.sessionId, agent)
+      return { agent, dispose: async () => live.delete(next.sessionId) }
     },
     resume: async ({ resumeSessionId }) => {
       const agent = make(resumeSessionId)
@@ -44,6 +46,7 @@ function fakeAgents(created, injected, service) {
       return { agent, dispose: async () => live.delete(resumeSessionId) }
     },
     get: (id) => live.get(id),
+    options,
   }
 }
 
@@ -93,11 +96,20 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
   const promptSections = []
   let promptService = { section: (section) => promptSections.push(section) }
   const listeners = new Map()
+  const presetMounts = []
+  const presetRegistry = {
+    resolve: async (id) => ({ id: id ?? 'standard' }),
+    mount: async (agentCtx, id) => {
+      presetMounts.push({ id: id ?? 'standard', agentCtx })
+      return { id: id ?? 'standard' }
+    },
+  }
 
   const ctx = {
     get: (name) => {
       if (name === 'logger') return logger
       if (name === 'systemPrompt') return promptService
+      if (name === 'agentPresets') return presetRegistry
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-model' }) }
       if (name === 'permissionPresets') return { current: () => preset }
       if (name === 'approval') {
@@ -231,6 +243,13 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.equal(opened.json.data.created, true)
     assert.equal(created.length, 1)
     assert.equal(injected.length, 0)
+    // The session must join a preset, or `tool-skill` never mounts and the model
+    // receives no skill catalog at all (the host-created path does the same).
+    const createOptions = ctx.agents.options[0]
+    assert.equal(createOptions.meta.agentPreset, 'standard')
+    assert.equal(typeof createOptions.setup, 'function')
+    await createOptions.setup({ scope: 'agent' })
+    assert.deepEqual(presetMounts, [{ id: 'standard', agentCtx: { scope: 'agent' } }])
     const issueSections = () => promptSections.filter((section) => section.name === 'devstudio.issue-context')
     assert.equal(issueSections().length, 1)
     assert.match(issueSections()[0].text, /^Project name: devstudio-demo$/m)
