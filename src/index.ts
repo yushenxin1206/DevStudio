@@ -24,8 +24,8 @@ import type { SkillRegistryLike } from './types.js'
 export const name = 'devstudio'
 
 /**
- * Required services. `credentials`, `connection` and `systemPrompt` are used
- * opportunistically: the plugin still loads when a deployment omits them.
+ * Required services. `credentials` and `systemPrompt` are used opportunistically:
+ * the plugin still loads when a deployment omits them.
  */
 export const inject = ['tools', 'agents', 'webServer', 'skills']
 
@@ -243,4 +243,4 @@ export { readEnvelope, readResponse, envelope } from './coding/envelope.js'
 export { stringifyResult } from './coding/result.js'
 export { TtlCache } from './coding/cache.js'
 export { CodingError, mapEnvelopeError, mapUpstreamStatus, toErrorPayload } from './coding/errors.js'
-export { dispatch } from './routes.js'
+export { dispatch, registerRoutes } from './routes.js'

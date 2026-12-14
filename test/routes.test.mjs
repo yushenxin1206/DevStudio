@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
-import { dispatch, normalizeConfig } from '../lib/index.js'
+import { dispatch, inject, normalizeConfig, registerRoutes } from '../lib/index.js'
 
 const config = normalizeConfig({})
 
@@ -11,6 +11,21 @@ function makeReq(url, method = 'GET', body) {
   req.method = method
   req.headers = {}
   return req
+}
+
+function makeRes() {
+  return {
+    statusCode: 0,
+    headers: {},
+    body: '',
+    writeHead(status, headers) {
+      this.statusCode = status
+      this.headers = headers
+    },
+    end(chunk) {
+      this.body = String(chunk ?? '')
+    },
+  }
 }
 
 function makeService(overrides = {}) {
@@ -326,19 +341,39 @@ test('invalid issue code is rejected with 400', async () => {
   assert.equal(reply.body.error.code, 'INVALID_ARGUMENT')
 })
 
-test('trust fence rejection short-circuits with its status', async () => {
-  const connection = { admit: () => ({ rejection: 401 }) }
-  const ctx = { get: (name) => (name === 'connection' ? connection : undefined) }
-  const reply = await dispatch(ctx, makeService(), {}, config, logger, makeReq('/devstudio/api/projects'))
-  assert.equal(reply.status, 401)
-  assert.equal(reply.body.error.code, 'AUTH_REQUIRED')
-})
+test('route handler leaves auth to the host and reads no undeclared service', async () => {
+  // Mirror Cordis's inject guard: `ctx.get(name)` throws unless `name` is in the
+  // plugin's exported `inject`. This is the check that the real 0.3.0 host applied
+  // to `connection.admit()`, while the old fake ctx happily returned a stub.
+  const declared = new Set(inject)
+  let captured
+  const ctx = {
+    effect(callback) {
+      callback()
+    },
+    get(name) {
+      if (!declared.has(name)) throw new Error(`cannot get property "${name}" without inject`)
+      return undefined
+    },
+    webServer: {
+      register(route) {
+        captured = route
+        return () => {}
+      },
+    },
+  }
 
-test('admitted request continues to the route', async () => {
-  const connection = { admit: () => ({ peer: {} }) }
-  const ctx = { get: (name) => (name === 'connection' ? connection : undefined) }
-  const reply = await dispatch(ctx, makeService(), {}, config, logger, makeReq('/devstudio/api/health'))
-  assert.equal(reply.status, 200)
+  registerRoutes(ctx, makeService(), {}, config, logger)
+  assert.ok(declared.has('webServer'))
+  assert.equal(captured.kind, 'prefix')
+  assert.equal(captured.path, '/devstudio')
+  // No explicit auth rule: the host's default for a route is `required`.
+  assert.equal('auth' in captured, false)
+
+  const res = makeRes()
+  await captured.handler(makeReq('/devstudio/api/health'), res)
+  assert.equal(res.statusCode, 200)
+  assert.equal(JSON.parse(res.body).data.ok, true)
 })
 
 test('unknown route is 404 JSON', async () => {

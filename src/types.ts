@@ -117,16 +117,6 @@ export interface WebServerLike {
   }): unknown
 }
 
-/** Admission outcome; `rejection` is absent when the request was admitted. */
-export interface PeerAdmissionLike {
-  rejection?: 401 | 403 | 503
-}
-
-/** Host trust fence: the admitted peer, or the status refusing the request. */
-export interface ConnectionLike {
-  admit(request: { headers: unknown }): PeerAdmissionLike
-}
-
 export interface SkillInvocationPolicyLike {
   modelInvocable: boolean
   userInvocable: boolean

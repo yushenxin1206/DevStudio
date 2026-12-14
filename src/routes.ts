@@ -8,7 +8,7 @@ import { ensureIssueSession, type SessionRuntime } from './runs/launcher.js'
 import type { CodingService } from './service.js'
 import { SkillOperationError } from './skills.js'
 import type { BundledSkillCatalog, SkillUploadFile, SkillUploadPolicy } from './skills.js'
-import type { ConnectionLike, Context } from './types.js'
+import type { Context } from './types.js'
 
 const MAX_BODY_BYTES = 1_048_576
 const MAX_SKILL_UPLOAD_BYTES = 12 * 1024 * 1024
@@ -33,6 +33,10 @@ export function registerRoutes(
     const dispose = ctx.webServer.register({
       kind: 'prefix',
       path: '/devstudio',
+      // No explicit auth rule: DSH 0.3.0 defaults routes to `required`, and the
+      // host's own `webserver/authorize` rejects unauthenticated requests before
+      // this handler runs. Re-checking `connection.admit()` here would duplicate
+      // that fence and requires an `inject` the plugin does not need.
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         const reply = await dispatch(ctx, service, runtime, config, logger, req, skills)
         if (reply.raw) {
@@ -65,12 +69,6 @@ export async function dispatch(
   req: IncomingMessage,
   skills?: BundledSkillCatalog,
 ): Promise<Reply> {
-  const rejection = ctx.get?.<ConnectionLike>('connection')?.admit({ headers: req.headers })?.rejection
-  if (rejection) {
-    const code = rejection === 401 ? 'AUTH_REQUIRED' : rejection === 403 ? 'FORBIDDEN' : 'UNAVAILABLE'
-    return { status: rejection, body: { error: { code, message: '请求被拒绝' } } }
-  }
-
   const url = new URL(req.url ?? '/', 'http://localhost')
   if (!url.pathname.startsWith('/devstudio')) {
     return { status: 404, body: { error: { code: 'NOT_FOUND', message: 'unknown route' } } }
