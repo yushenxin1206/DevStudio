@@ -96,6 +96,52 @@ export function formatIterationLabel(iterations: IterationSummary[], code?: stri
   return `${name} · ${suffix}`
 }
 
+/**
+ * Default iteration when a project is opened: the most recently created one,
+ * preferring iterations that are already running over waiting/finished ones.
+ *
+ * - `createdAt` (CODING `CreatedAt`) decides; a missing/unparsable value ranks
+ *   below every iteration that has one, so stale rows never win by accident.
+ * - Equal or absent creation times fall back to the iteration code, which
+ *   increases over time in CODING, then to the payload order. The pick is
+ *   therefore deterministic for the same payload and does not depend on the
+ *   API's ordering.
+ */
+export function pickDefaultIteration(iterations: IterationSummary[]): IterationSummary | undefined {
+  const processing = iterations.filter((item) => item.status === 'PROCESSING')
+  const pool = processing.length > 0 ? processing : iterations
+  let best: IterationSummary | undefined
+  for (const candidate of pool) {
+    if (best === undefined || compareCreation(candidate, best) > 0) best = candidate
+  }
+  return best
+}
+
+/** Positive when `left` was created later; 0 keeps the caller's order. */
+function compareCreation(left: IterationSummary, right: IterationSummary): number {
+  const leftTime = creationTime(left)
+  const rightTime = creationTime(right)
+  if (leftTime !== undefined && rightTime !== undefined) {
+    return leftTime === rightTime ? compareCodes(left, right) : leftTime > rightTime ? 1 : -1
+  }
+  if (leftTime !== undefined) return 1
+  if (rightTime !== undefined) return -1
+  return compareCodes(left, right)
+}
+
+function creationTime(iteration: IterationSummary): number | undefined {
+  const parsed = Date.parse(iteration.createdAt ?? '')
+  return Number.isNaN(parsed) ? undefined : parsed
+}
+
+/** Tie-break for identical creation times; non-numeric codes keep payload order. */
+function compareCodes(left: IterationSummary, right: IterationSummary): number {
+  const leftCode = Number(left.code)
+  const rightCode = Number(right.code)
+  if (!Number.isFinite(leftCode) || !Number.isFinite(rightCode) || leftCode === rightCode) return 0
+  return leftCode > rightCode ? 1 : -1
+}
+
 export interface AssigneeOption {
   value: string
   label: string

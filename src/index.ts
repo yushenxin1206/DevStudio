@@ -171,7 +171,7 @@ export {
   SessionRuntime,
 } from './runs/launcher.js'
 export { normalizeComments, normalizeCurrentUser, normalizeIssueDetail, normalizeIssues, normalizeIssueStatuses, normalizeIterations, normalizeProjects, normalizeRelations } from './coding/normalize.js'
-export { assigneeOptionsFrom, formatIterationLabel } from './client/presentation.js'
+export { assigneeOptionsFrom, formatIterationLabel, pickDefaultIteration } from './client/presentation.js'
 export { readEnvelope, readResponse, envelope } from './coding/envelope.js'
 export { stringifyResult } from './coding/result.js'
 export { TtlCache } from './coding/cache.js'

@@ -1,5 +1,5 @@
 import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary } from '../domain.js'
-import { assigneeOptionsFrom } from './presentation.js'
+import { assigneeOptionsFrom, pickDefaultIteration } from './presentation.js'
 import { ApiError, api } from './api.js'
 
 export type Scope = 'projects' | 'iterations' | 'issues' | 'detail' | 'relations' | 'open' | 'health'
@@ -261,10 +261,9 @@ export async function loadIterations(project: string, refresh: boolean): Promise
   clearError('iterations')
   try {
     const result = await api.iterations(project, refresh)
-    const current = state.project === project ? state.iteration : undefined
-    const iteration = result.data.some((item) => item.code === current)
-      ? current
-      : pickDefaultIteration(result.data)?.code
+    // Recomputed on every load: refresh, reopen and project switches must not
+    // resurrect an iteration the user picked earlier.
+    const iteration = pickDefaultIteration(result.data)?.code
     const pathInvalid = state.trail.length > 0 && iteration !== state.iteration
     set({
       iterations: result.data,
@@ -774,21 +773,6 @@ function optionsFrom(items: Array<FilterOption | undefined>): FilterOption[] {
   return [...map.values()]
 }
 
-/** Prefer the active iteration, then the one with the latest start date. */
-function pickDefaultIteration(iterations: IterationSummary[]): IterationSummary | undefined {
-  if (iterations.length === 0) return undefined
-  const active = iterations.filter((item) => item.status === 'PROCESSING')
-  const pool = active.length > 0 ? active : iterations
-  return [...pool].sort((left, right) => iterationTime(right) - iterationTime(left))[0] ?? iterations[0]
-}
-
-function iterationTime(iteration: IterationSummary): number {
-  const start = Date.parse(iteration.startDate ?? '')
-  if (!Number.isNaN(start)) return start
-  const end = Date.parse(iteration.endDate ?? '')
-  return Number.isNaN(end) ? 0 : end
-}
-
 function mergeOptions(previous: FilterOption[], next: FilterOption[]): FilterOption[] {
   const map = new Map(previous.map((option) => [option.value, option]))
   for (const option of next) map.set(option.value, option)
@@ -868,12 +852,14 @@ function toTrailNode(value: unknown): TrailNode[] {
   ]
 }
 
+/**
+ * Only the project is remembered across page loads. The iteration is always
+ * recomputed from the list (see `loadIterations`), and the issue path is kept
+ * per iteration in `TRAIL_KEY`, so neither belongs in this payload.
+ */
 function persistSelection(): void {
   try {
-    localStorage.setItem(
-      SELECTION_KEY,
-      JSON.stringify({ project: state.project, iteration: state.iteration, issueCode: state.issueCode }),
-    )
+    localStorage.setItem(SELECTION_KEY, JSON.stringify({ project: state.project }))
   } catch {
     // storage may be unavailable
   }
@@ -883,12 +869,8 @@ function restoreSelection(): Partial<ViewState> {
   try {
     const raw = localStorage.getItem(SELECTION_KEY)
     if (!raw) return {}
-    const parsed = JSON.parse(raw) as { project?: string; iteration?: string; issueCode?: number }
-    return {
-      project: parsed.project,
-      iteration: parsed.iteration,
-      issueCode: typeof parsed.issueCode === 'number' ? parsed.issueCode : undefined,
-    }
+    const parsed = JSON.parse(raw) as { project?: string }
+    return typeof parsed.project === 'string' ? { project: parsed.project } : {}
   } catch {
     return {}
   }

@@ -55,6 +55,7 @@ export function normalizeIterations(payload: unknown): IterationSummary[] {
       status: str(record.Status) ?? 'WAIT_PROCESS',
       startDate: dateStr(record.StartAt ?? record.StartDate),
       endDate: dateStr(record.EndAt ?? record.EndDate),
+      createdAt: timestampStr(record.CreatedAt ?? record.CreatedTime),
     }
   }).filter((item) => item.code !== '')
 }
@@ -331,6 +332,22 @@ function dateStr(value: unknown): string | undefined {
     if (!Number.isNaN(date.getTime())) return date.toISOString().slice(0, 10)
   }
   return str(value)
+}
+
+/**
+ * Full-precision variant of `dateStr` for creation/update times: ordering must
+ * not collapse two iterations created on the same day into one value. CODING
+ * uses millisecond timestamps; `-28800000` is its "not set" sentinel and, like
+ * any unparsable text, yields `undefined` instead of a fake date.
+ */
+function timestampStr(value: unknown): string | undefined {
+  const n = num(value)
+  if (n !== undefined && n > 0) {
+    const date = new Date(n)
+    if (!Number.isNaN(date.getTime())) return date.toISOString()
+  }
+  const text = str(value)
+  return text !== undefined && !Number.isNaN(Date.parse(text)) ? text : undefined
 }
 
 function firstString(value: unknown): string | undefined {

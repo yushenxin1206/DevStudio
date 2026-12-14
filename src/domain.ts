@@ -14,6 +14,8 @@ export interface IterationSummary {
   status: 'WAIT_PROCESS' | 'PROCESSING' | 'COMPLETED' | string
   startDate?: string
   endDate?: string
+  /** `CreatedAt` as ISO text; the default-iteration rule orders by it. */
+  createdAt?: string
 }
 
 /** One assignee with its own display name (multi-assignee issues). */
