@@ -1,4 +1,4 @@
-import { isReadAction, isValidActionName } from '../actions.js'
+import { isActionWhitelisted, isReadAction, isValidActionName } from '../actions.js'
 import type { CodingService } from '../service.js'
 import type {
   ApprovalLike,
@@ -18,7 +18,7 @@ export function registerOpenApiApproval(ctx: Context, service: CodingService): v
   ctx.on?.('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     if (String(exec?.name ?? '') !== TOOL_NAME) return next()
     const action = String(exec?.arguments?.Action ?? '').trim()
-    if (!isValidActionName(action) || !service.allowedActions.includes(action)) {
+    if (!isValidActionName(action) || !isActionWhitelisted(service.allowedActions, action)) {
       return { kind: 'deny', reason: `Action ${action || '(缺失)'} 不在允许列表` }
     }
     if (isReadAction(action)) return { kind: 'allow' }

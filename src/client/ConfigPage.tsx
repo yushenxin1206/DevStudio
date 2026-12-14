@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ChangeEvent } from 'react'
-import { isValidActionName } from '../actions.js'
+import { ACTION_WHITELIST_WILDCARD, isValidActionName } from '../actions.js'
 import { DEFAULT_CONFIG, DEFAULT_GATEWAY, DEFAULT_GIT_HOST, defaultFieldValue, defaultInstructionTemplates } from '../defaults.js'
 import type { InstructionTemplate, InstructionTemplateMap } from '../defaults.js'
 import { formatSettingsFailure, type SettingsRemoteFailure } from '../settings-write.js'
@@ -146,7 +146,7 @@ const FIELDS: FieldDef[] = [
     path: ['coding', 'actionWhitelist'],
     label: 'Action 白名单',
     kind: 'list',
-    hint: '每行一个 CODING Action；白名单外的 Action 会被直接拒绝，不会发出请求。',
+    hint: '每行一个 CODING Action，区分大小写；白名单外的 Action 会被直接拒绝，不会发出请求。写 * 表示放行全部 Action：只写 * 全部放行，与具体 Action 混写时同样全部放行。',
   },
   {
     path: ['coding', 'maxResultChars'],
@@ -1559,7 +1559,9 @@ function validateDraft(draft: JsonRecord, unsupported: ReadonlySet<string> = new
       if (actions.length === 0) {
         errors[key] = '至少保留一个 Action。'
       } else {
-        const invalid = actions.find((action) => !isValidActionName(action))
+        const invalid = actions.find(
+          (action) => action !== ACTION_WHITELIST_WILDCARD && !isValidActionName(action),
+        )
         if (invalid) errors[key] = `${invalid} 不是合法的 Action 名称。`
       }
       continue

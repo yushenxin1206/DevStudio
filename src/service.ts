@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { CodingMode, Config } from './config.js'
-import { isReadAction, isValidActionName } from './actions.js'
+import { isActionWhitelisted, isReadAction, isValidActionName } from './actions.js'
 import { resolveGateway } from './config.js'
 import type { CodingApi } from './coding/api.js'
 import { CodingClient } from './coding/client.js'
@@ -91,7 +91,10 @@ export class CodingService {
     return this.configurationError
   }
 
-  /** Live Action allowlist; edits take effect without remounting the plugin. */
+  /**
+   * Live Action allowlist; edits take effect without remounting the plugin.
+   * A `*` entry allows every Action.
+   */
   get allowedActions(): readonly string[] {
     return this.config.coding.actionWhitelist
   }
@@ -111,7 +114,7 @@ export class CodingService {
     params: Record<string, unknown>,
     callId?: string,
   ): Promise<{ action: string; data: string; truncated?: boolean }> {
-    if (!isValidActionName(action) || !this.allowedActions.includes(action)) {
+    if (!isValidActionName(action) || !isActionWhitelisted(this.allowedActions, action)) {
       throw new CodingError('INVALID_ARGUMENT', `Action ${action} 不在允许列表`)
     }
     const write = !isReadAction(action)

@@ -109,7 +109,12 @@ function sameNames(left: ReadonlySet<string>, right: ReadonlySet<string>): boole
 }
 
 // Testable seams (also handy for other plugins that want the same adapters).
-export { DEFAULT_ACTION_WHITELIST, normalizeActionWhitelist } from './actions.js'
+export {
+  ACTION_WHITELIST_WILDCARD,
+  DEFAULT_ACTION_WHITELIST,
+  isActionWhitelisted,
+  normalizeActionWhitelist,
+} from './actions.js'
 export {
   DEFAULT_CACHE,
   DEFAULT_CODING,

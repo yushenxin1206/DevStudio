@@ -1,4 +1,4 @@
-import { isValidActionName } from '../actions.js'
+import { isActionWhitelisted, isValidActionName } from '../actions.js'
 import { CodingError } from '../coding/errors.js'
 import type { CodingService } from '../service.js'
 import type { Context } from '../types.js'
@@ -24,7 +24,7 @@ export function registerOpenApiTool(ctx: Context, service: CodingService): void 
       properties: {
         Action: {
           type: 'string',
-          description: 'CODING OpenAPI Action，区分大小写，必须命中白名单。',
+          description: 'CODING OpenAPI Action，区分大小写，必须命中白名单；白名单里的 * 表示放行全部 Action。',
         },
         params: {
           type: 'string',
@@ -50,7 +50,7 @@ export function registerOpenApiTool(ctx: Context, service: CodingService): void 
       if (!isValidActionName(action)) {
         throw new CodingError('INVALID_ARGUMENT', 'Action 名称无效')
       }
-      if (!service.allowedActions.includes(action)) {
+      if (!isActionWhitelisted(service.allowedActions, action)) {
         throw new CodingError('INVALID_ARGUMENT', `Action ${action} 不在允许列表`)
       }
       const params = parseParams(args.params)

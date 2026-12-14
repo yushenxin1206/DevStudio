@@ -342,6 +342,17 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     rawConfig.coding.actionWhitelist = ['DescribeIssue']
     volatile()
     assert.equal((await gate('CreateIssueComment')).kind, 'deny')
+    // `*` opens the gate for Actions outside the default list, mixed lists
+    // behave the same, and an explicit empty list still denies everything.
+    rawConfig.coding.actionWhitelist = ['*']
+    volatile()
+    assert.equal((await gate('ArchiveProject')).kind, 'ask')
+    rawConfig.coding.actionWhitelist = ['*', 'DescribeIssue']
+    volatile()
+    assert.equal((await gate('ArchiveProject')).kind, 'ask')
+    rawConfig.coding.actionWhitelist = []
+    volatile()
+    assert.equal((await gate('DescribeIssue')).kind, 'deny')
     rawConfig.coding.actionWhitelist = [...DEFAULT_ACTION_WHITELIST]
     volatile()
     assert.equal((await gate('CreateIssueComment')).kind, 'ask')
