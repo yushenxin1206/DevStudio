@@ -142,6 +142,10 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
       },
     },
     agents: fakeAgents(created, injected, (name) => ctx.get(name)),
+    skills: {
+      registerProvider: () => () => {},
+      snapshot: async () => ({ skills: [], complete: true }),
+    },
     webServer: {
       register: (registered) => {
         route = registered

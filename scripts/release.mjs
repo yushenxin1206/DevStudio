@@ -379,6 +379,10 @@ const ctx = {
   parallel: async () => [],
   tools: { register: (definition) => tools.set(definition.name, definition) },
   webServer: { register: () => () => {} },
+  skills: {
+    registerProvider: () => () => {},
+    snapshot: async () => ({ skills: [], complete: true }),
+  },
 }
 apply(ctx, { workspace: { root: await mkdtemp(join(tmpdir(), 'devstudio-tools-')) } })
 const config = normalizeConfig({})
