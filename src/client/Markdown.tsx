@@ -387,7 +387,12 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
           ) : null}
           {diagnosis?.upstreamBody ? <FailureAddress label="响应体" value={diagnosis.upstreamBody} /> : null}
           {addresses.map((address) => (
-            <FailureAddress key={address.label} label={address.label} value={address.value} />
+            <FailureAddress
+              key={address.label}
+              label={address.label}
+              value={address.value}
+              href={externalHref(address.value)}
+            />
           ))}
           {alt ? <span className="ds-md-image-error-alt">{alt}</span> : null}
         </span>
@@ -451,29 +456,48 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
   )
 }
 
-function FailureAddress({ label, value }: { label: string; value: string }) {
+function FailureAddress({ label, value, href }: { label: string; value: string; href?: string }) {
   const [expanded, setExpanded] = useState(false)
   return (
     <span className="ds-md-image-error-field">
       <span className="ds-md-image-error-label">{label}</span>
-      <span
-        className={`ds-md-image-error-url${expanded ? ' is-expanded' : ''}`}
-        title={value}
-        role="button"
-        tabIndex={0}
-        aria-expanded={expanded}
-        onClick={() => setExpanded((current) => !current)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            setExpanded((current) => !current)
-          }
-        }}
-      >
-        {expanded ? value : middleTruncate(value)}
-      </span>
+      {href ? (
+        // A new tab keeps the workbench page untouched; the desktop host hands
+        // target=_blank HTTP(S) links to the system browser.
+        <a
+          className="ds-md-image-error-url is-link"
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={href}
+        >
+          {value}
+        </a>
+      ) : (
+        <span
+          className={`ds-md-image-error-url${expanded ? ' is-expanded' : ''}`}
+          title={value}
+          role="button"
+          tabIndex={0}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              setExpanded((current) => !current)
+            }
+          }}
+        >
+          {expanded ? value : middleTruncate(value)}
+        </span>
+      )}
     </span>
   )
+}
+
+/** Only absolute HTTP(S) addresses can be handed to the system browser. */
+function externalHref(value: string): string | undefined {
+  return /^https?:\/\//i.test(value) ? value : undefined
 }
 
 function middleTruncate(value: string, max = 88): string {

@@ -829,6 +829,17 @@ export const workspaceCss = `
   overflow-wrap: anywhere;
   word-break: break-all;
 }
+.ds-md-image-error-url.is-link {
+  color: var(--ds-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.ds-md-image-error-url.is-link:hover {
+  text-decoration-thickness: 2px;
+}
 .ds-md-image-error-alt { color: var(--ds-faint); overflow-wrap: anywhere; }
 .ds-md-image-error[data-reason="expired"] .ds-md-image-error-icon {
   background: var(--ds-amber-soft, var(--ds-red-soft));
