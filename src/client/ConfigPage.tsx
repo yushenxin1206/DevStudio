@@ -347,6 +347,17 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
       .filter((key) => !TEMPLATE_TYPES.some((option) => option.value === key))
       .map((key) => ({ value: key, label: key })),
   ]
+  // The section is collapsed by default, so the summary has to carry the
+  // inventory: which types exist, how many templates, and whether the last save
+  // reported a template problem.
+  const templateTotal = Object.values(templateDraft).reduce((sum, list) => sum + list.length, 0)
+  const templateSummary = !templatesSupported
+    ? '当前宿主未提供'
+    : errors[TEMPLATE_ERROR]
+      ? `共 ${templateTotal} 条 · 有错误待修正`
+      : templateTotal === 0
+        ? '还没有模板'
+        : `共 ${templateTotal} 条 · ${Object.keys(templateDraft).length} 种事项类型`
 
   const clearError = (key: string) => {
     setErrors((current) => {
@@ -789,110 +800,115 @@ export function ConfigPage({ form }: { form: ConfigFormLike }) {
         {ACTION_FIELDS.map(renderField)}
       </section>
 
-      <section className="devstudio-config-section">
-        <h3 className="devstudio-config-title">指令模板</h3>
-        <p className="devstudio-config-hint">
-          对话输入框旁「指令模板」菜单的内容，按事项类型维护；顺序即菜单顺序。「默认」用于未单独配置的事项类型。
-          填入时会替换 <code>{'{code}'}</code>、<code>{'{type}'}</code> 和 <code>{'{title}'}</code>。
-        </p>
-        {!templatesSupported ? (
-          <div className="devstudio-config-warning">
-            当前宿主没有暴露指令模板配置。通常是宿主仍在运行旧版本的 DevStudio；完全退出并重新打开宿主，或更新插件后再设置。
-          </div>
-        ) : null}
-        <div className="devstudio-config-template-toolbar">
-          <label className="devstudio-config-label" htmlFor="devstudio-config-template-type">
-            事项类型
-          </label>
-          <select
-            id="devstudio-config-template-type"
-            className="devstudio-config-input devstudio-config-select"
-            value={templateType}
-            disabled={disabled || !templatesSupported}
-            onChange={(event) => setTemplateType(event.target.value)}
-          >
-            {templateTypeOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <div className="devstudio-config-template-toolbar-actions">
-            <button
-              type="button"
-              className="devstudio-config-reset"
-              disabled={disabled || !templatesSupported}
-              onClick={resetTemplates}
-            >
-              恢复默认
-            </button>
-            <button
-              type="button"
-              className="devstudio-config-reset"
-              disabled={disabled || !templatesSupported}
-              onClick={addTemplate}
-            >
-              新增模板
-            </button>
-          </div>
-        </div>
-        {errors[TEMPLATE_ERROR] ? <div className="devstudio-config-error">{errors[TEMPLATE_ERROR]}</div> : null}
-        <ul className="devstudio-config-templates">
-          {activeTemplates.length === 0 ? (
-            <li className="devstudio-config-template-empty">这个类型还没有模板。</li>
+      <details className="devstudio-config-advanced">
+        <summary>
+          <span>指令模板</span>
+          <span className="devstudio-config-advanced-meta">{templateSummary}</span>
+        </summary>
+        <div className="devstudio-config-advanced-body">
+          <p className="devstudio-config-hint">
+            对话输入框旁「指令模板」菜单的内容，按事项类型维护；顺序即菜单顺序。「默认」用于未单独配置的事项类型。
+            填入时会替换 <code>{'{code}'}</code>、<code>{'{type}'}</code> 和 <code>{'{title}'}</code>。
+          </p>
+          {!templatesSupported ? (
+            <div className="devstudio-config-warning">
+              当前宿主没有暴露指令模板配置。通常是宿主仍在运行旧版本的 DevStudio；完全退出并重新打开宿主，或更新插件后再设置。
+            </div>
           ) : null}
-          {activeTemplates.map((template, index) => (
-            <li key={index} className="devstudio-config-template">
-              <div className="devstudio-config-template-head">
-                <input
-                  className="devstudio-config-input"
-                  type="text"
-                  value={template.label}
-                  placeholder="模板名称"
-                  aria-label={`第 ${index + 1} 个模板名称`}
-                  disabled={disabled || !templatesSupported}
-                  onChange={(event) => updateTemplateItem(index, { label: event.target.value })}
-                />
-                <div className="devstudio-config-template-item-actions">
-                  <button
-                    type="button"
-                    className="devstudio-config-reset"
-                    disabled={disabled || !templatesSupported || index === 0}
-                    onClick={() => moveTemplateItem(index, -1)}
-                  >
-                    上移
-                  </button>
-                  <button
-                    type="button"
-                    className="devstudio-config-reset"
-                    disabled={disabled || !templatesSupported || index === activeTemplates.length - 1}
-                    onClick={() => moveTemplateItem(index, 1)}
-                  >
-                    下移
-                  </button>
-                  <button
-                    type="button"
-                    className="devstudio-config-reset devstudio-config-skill-delete"
-                    disabled={disabled || !templatesSupported}
-                    onClick={() => setTemplateList(activeTemplates.filter((_, current) => current !== index))}
-                  >
-                    删除
-                  </button>
-                </div>
-              </div>
-              <textarea
-                className="devstudio-config-input devstudio-config-textarea"
-                rows={2}
-                value={template.text}
-                placeholder="模板内容"
-                aria-label={`第 ${index + 1} 个模板内容`}
+          <div className="devstudio-config-template-toolbar">
+            <label className="devstudio-config-label" htmlFor="devstudio-config-template-type">
+              事项类型
+            </label>
+            <select
+              id="devstudio-config-template-type"
+              className="devstudio-config-input devstudio-config-select"
+              value={templateType}
+              disabled={disabled || !templatesSupported}
+              onChange={(event) => setTemplateType(event.target.value)}
+            >
+              {templateTypeOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <div className="devstudio-config-template-toolbar-actions">
+              <button
+                type="button"
+                className="devstudio-config-reset"
                 disabled={disabled || !templatesSupported}
-                onChange={(event) => updateTemplateItem(index, { text: event.target.value })}
-              />
-            </li>
-          ))}
-        </ul>
-      </section>
+                onClick={resetTemplates}
+              >
+                恢复默认
+              </button>
+              <button
+                type="button"
+                className="devstudio-config-reset"
+                disabled={disabled || !templatesSupported}
+                onClick={addTemplate}
+              >
+                新增模板
+              </button>
+            </div>
+          </div>
+          {errors[TEMPLATE_ERROR] ? <div className="devstudio-config-error">{errors[TEMPLATE_ERROR]}</div> : null}
+          <ul className="devstudio-config-templates">
+            {activeTemplates.length === 0 ? (
+              <li className="devstudio-config-template-empty">这个类型还没有模板。</li>
+            ) : null}
+            {activeTemplates.map((template, index) => (
+              <li key={index} className="devstudio-config-template">
+                <div className="devstudio-config-template-head">
+                  <input
+                    className="devstudio-config-input"
+                    type="text"
+                    value={template.label}
+                    placeholder="模板名称"
+                    aria-label={`第 ${index + 1} 个模板名称`}
+                    disabled={disabled || !templatesSupported}
+                    onChange={(event) => updateTemplateItem(index, { label: event.target.value })}
+                  />
+                  <div className="devstudio-config-template-item-actions">
+                    <button
+                      type="button"
+                      className="devstudio-config-reset"
+                      disabled={disabled || !templatesSupported || index === 0}
+                      onClick={() => moveTemplateItem(index, -1)}
+                    >
+                      上移
+                    </button>
+                    <button
+                      type="button"
+                      className="devstudio-config-reset"
+                      disabled={disabled || !templatesSupported || index === activeTemplates.length - 1}
+                      onClick={() => moveTemplateItem(index, 1)}
+                    >
+                      下移
+                    </button>
+                    <button
+                      type="button"
+                      className="devstudio-config-reset devstudio-config-skill-delete"
+                      disabled={disabled || !templatesSupported}
+                      onClick={() => setTemplateList(activeTemplates.filter((_, current) => current !== index))}
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  className="devstudio-config-input devstudio-config-textarea"
+                  rows={2}
+                  value={template.text}
+                  placeholder="模板内容"
+                  aria-label={`第 ${index + 1} 个模板内容`}
+                  disabled={disabled || !templatesSupported}
+                  onChange={(event) => updateTemplateItem(index, { text: event.target.value })}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      </details>
 
       <SkillsSection
         form={form}
@@ -1160,11 +1176,24 @@ function SkillsSection({
   }
 
   const skills = catalog.value?.skills ?? []
+  const disabledCount = skills.filter((skill) => !skill.enabled).length
+  // Visible while the section is collapsed: the refresh button's label and the
+  // row count tell the user what is in here without expanding.
+  const catalogSummary = catalog.status === 'loading'
+    ? '读取中…'
+    : catalog.status === 'error'
+      ? '读取失败'
+      : skills.length === 0
+        ? '还没有 skill'
+        : disabledCount > 0
+          ? `共 ${skills.length} 个 · 已停用 ${disabledCount} 个`
+          : `共 ${skills.length} 个 · 全部启用`
 
   return (
-    <section className="devstudio-config-section">
-      <div className="devstudio-config-title-row">
-        <h3 className="devstudio-config-title">Skills</h3>
+    <details className="devstudio-config-advanced">
+      <summary>
+        <span>Skills</span>
+        <span className="devstudio-config-advanced-meta">{catalogSummary}</span>
         <span className="devstudio-spacer" />
         <input
           ref={fileInputRef}
@@ -1177,7 +1206,10 @@ function SkillsSection({
           type="button"
           className="devstudio-config-save devstudio-config-skill-upload"
           disabled={uploading || pending !== null}
-          onClick={() => fileInputRef.current?.click()}
+          onClick={(event) => {
+            event.stopPropagation()
+            fileInputRef.current?.click()
+          }}
         >
           {uploading ? '导入中…' : '上传文件夹'}
         </button>
@@ -1185,190 +1217,195 @@ function SkillsSection({
           type="button"
           className="devstudio-config-reset"
           disabled={uploading || pending !== null}
-          onClick={() => void load()}
+          onClick={(event) => {
+            event.stopPropagation()
+            void load()
+          }}
         >
           {catalog.status === 'loading' ? '扫描中…' : '重新扫描'}
         </button>
-      </div>
-      <p className="devstudio-config-hint">
-        内置 skill（如有）随插件分发且只读；上传的 skill 由插件托管，可编辑或删除。启停会立即写入配置并持久化。
-      </p>
-      <p className="devstudio-config-hint">
-        上传时选择整个 skill 文件夹，文件夹内必须包含 <code>SKILL.md</code>；其余脚本、模板和参考资料会按原目录结构保留。
-        frontmatter 必填 <code>name</code>（小写字母、数字、连字符）和非空 <code>description</code>，校验不通过不会写入任何文件。
-      </p>
+      </summary>
+      <div className="devstudio-config-advanced-body">
+        <p className="devstudio-config-hint">
+          内置 skill（如有）随插件分发且只读；上传的 skill 由插件托管，可编辑或删除。启停会立即写入配置并持久化。
+        </p>
+        <p className="devstudio-config-hint">
+          上传时选择整个 skill 文件夹，文件夹内必须包含 <code>SKILL.md</code>；其余脚本、模板和参考资料会按原目录结构保留。
+          frontmatter 必填 <code>name</code>（小写字母、数字、连字符）和非空 <code>description</code>，校验不通过不会写入任何文件。
+        </p>
 
-      {catalog.status === 'loading' ? (
-        <div className="devstudio-config-notice">正在读取 skill 目录…</div>
-      ) : null}
-      {catalog.status === 'error' ? (
-        <div className="devstudio-config-error">无法读取 skill 目录，请确认插件已正常加载。</div>
-      ) : null}
-      {catalog.status === 'ready' && skills.length === 0 ? (
-        <div className="devstudio-config-skill-empty">
-          <div className="devstudio-config-skill-empty-title">还没有 skill</div>
-          <div>插件当前未内置 skill。点击「上传文件夹」选择一个包含 SKILL.md 的 skill 文件夹。</div>
-        </div>
-      ) : null}
-
-      {uploadErrors.length > 0 ? (
-        <div className="devstudio-config-error devstudio-config-skill-errors">
-          <strong>以下文件未导入：</strong>
-          <ul>
-            {uploadErrors.map((item, index) => (
-              <li key={`${item.filename}:${index}`}>
-                <code>{item.filename}</code>：{item.reason}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
-      {conflict ? (
-        <div className="devstudio-config-skill-conflict">
-          <div>
-            以下 skill 已存在：<strong>{conflict.items.map((item) => item.name).join('、')}</strong>。
-            覆盖会整目录替换托管文件，旧文件不会残留；同名内置 skill 会被托管版本遮蔽，但仍保持只读。
+        {catalog.status === 'loading' ? (
+          <div className="devstudio-config-notice">正在读取 skill 目录…</div>
+        ) : null}
+        {catalog.status === 'error' ? (
+          <div className="devstudio-config-error">无法读取 skill 目录，请确认插件已正常加载。</div>
+        ) : null}
+        {catalog.status === 'ready' && skills.length === 0 ? (
+          <div className="devstudio-config-skill-empty">
+            <div className="devstudio-config-skill-empty-title">还没有 skill</div>
+            <div>插件当前未内置 skill。点击「上传文件夹」选择一个包含 SKILL.md 的 skill 文件夹。</div>
           </div>
-          <div className="devstudio-config-skill-conflict-actions">
-            <button type="button" className="devstudio-config-save" disabled={uploading} onClick={() => void sendUpload(conflict.files, 'overwrite')}>
-              覆盖
-            </button>
-            <button type="button" className="devstudio-config-reset" disabled={uploading} onClick={() => void sendUpload(conflict.files, 'skip')}>
-              跳过同名
-            </button>
-            <button type="button" className="devstudio-config-reset" disabled={uploading} onClick={() => setConflict(null)}>
-              取消
-            </button>
-          </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      <ul className="devstudio-config-skills">
-        {skills.map((skill) => {
-          const key = skillKey(skill)
-          const enabled = !disabledNames.includes(skill.name)
-          const state = enabled
-            ? { tone: 'on', text: '已启用' }
-            : { tone: 'off', text: '已停用' }
-          const expanded = openKey === key
-          return (
-            <li key={key} className={enabled ? 'devstudio-config-skill' : 'devstudio-config-skill is-off'}>
-              <div className="devstudio-config-skill-head">
-                <span className="devstudio-config-skill-name">{skill.name}</span>
-                <span className={`devstudio-config-skill-state is-${state.tone}`}>{state.text}</span>
-                <span className="devstudio-config-skill-source">
-                  来源：{sourceLabel(skill.source)}{skill.readonly ? '（只读）' : ''}
-                </span>
-                <span className="devstudio-spacer" />
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={enabled}
-                  aria-label={`${enabled ? '停用' : '启用'} ${skill.name}`}
-                  className={enabled ? 'devstudio-config-switch is-on' : 'devstudio-config-switch'}
-                  disabled={busy || pending !== null || uploading || !snapshot.writable}
-                  onClick={() => void toggle(skill)}
-                >
-                  {pending === skill.name ? '保存中…' : enabled ? '停用' : '启用'}
-                </button>
-              </div>
-              <div className="devstudio-config-skill-desc">{skill.description}</div>
-              {skill.whenToUse ? (
-                <div className="devstudio-config-skill-when">何时使用：{skill.whenToUse}</div>
-              ) : null}
-              <div className="devstudio-config-skill-meta">{skill.path}</div>
-              {skill.files.length > 0 ? (
-                <details className="devstudio-config-skill-files">
-                  <summary>附带文件 {skill.files.length} 个</summary>
-                  <ul>
-                    {skill.files.map((file) => (
-                      <li key={file.path}>
-                        <code>{file.path}</code>
-                        <span>{formatFileSize(file.size)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ) : (
-                <div className="devstudio-config-skill-when">仅 SKILL.md，无附带文件</div>
-              )}
-              <div className="devstudio-config-skill-actions">
-                <button
-                  type="button"
-                  className="devstudio-config-reset"
-                  aria-expanded={expanded}
-                  onClick={() => setOpenKey(expanded ? null : key)}
-                >
-                  {expanded ? '收起正文' : '查看全文'}
-                </button>
-                <button type="button" className="devstudio-config-reset" onClick={() => void copyDocument(skill)}>
-                  {copied === key ? '已复制' : '复制全文'}
-                </button>
-                {skill.editable ? (
+        {uploadErrors.length > 0 ? (
+          <div className="devstudio-config-error devstudio-config-skill-errors">
+            <strong>以下文件未导入：</strong>
+            <ul>
+              {uploadErrors.map((item, index) => (
+                <li key={`${item.filename}:${index}`}>
+                  <code>{item.filename}</code>：{item.reason}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        {conflict ? (
+          <div className="devstudio-config-skill-conflict">
+            <div>
+              以下 skill 已存在：<strong>{conflict.items.map((item) => item.name).join('、')}</strong>。
+              覆盖会整目录替换托管文件，旧文件不会残留；同名内置 skill 会被托管版本遮蔽，但仍保持只读。
+            </div>
+            <div className="devstudio-config-skill-conflict-actions">
+              <button type="button" className="devstudio-config-save" disabled={uploading} onClick={() => void sendUpload(conflict.files, 'overwrite')}>
+                覆盖
+              </button>
+              <button type="button" className="devstudio-config-reset" disabled={uploading} onClick={() => void sendUpload(conflict.files, 'skip')}>
+                跳过同名
+              </button>
+              <button type="button" className="devstudio-config-reset" disabled={uploading} onClick={() => setConflict(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <ul className="devstudio-config-skills">
+          {skills.map((skill) => {
+            const key = skillKey(skill)
+            const enabled = !disabledNames.includes(skill.name)
+            const state = enabled
+              ? { tone: 'on', text: '已启用' }
+              : { tone: 'off', text: '已停用' }
+            const expanded = openKey === key
+            return (
+              <li key={key} className={enabled ? 'devstudio-config-skill' : 'devstudio-config-skill is-off'}>
+                <div className="devstudio-config-skill-head">
+                  <span className="devstudio-config-skill-name">{skill.name}</span>
+                  <span className={`devstudio-config-skill-state is-${state.tone}`}>{state.text}</span>
+                  <span className="devstudio-config-skill-source">
+                    来源：{sourceLabel(skill.source)}{skill.readonly ? '（只读）' : ''}
+                  </span>
+                  <span className="devstudio-spacer" />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={enabled}
+                    aria-label={`${enabled ? '停用' : '启用'} ${skill.name}`}
+                    className={enabled ? 'devstudio-config-switch is-on' : 'devstudio-config-switch'}
+                    disabled={busy || pending !== null || uploading || !snapshot.writable}
+                    onClick={() => void toggle(skill)}
+                  >
+                    {pending === skill.name ? '保存中…' : enabled ? '停用' : '启用'}
+                  </button>
+                </div>
+                <div className="devstudio-config-skill-desc">{skill.description}</div>
+                {skill.whenToUse ? (
+                  <div className="devstudio-config-skill-when">何时使用：{skill.whenToUse}</div>
+                ) : null}
+                <div className="devstudio-config-skill-meta">{skill.path}</div>
+                {skill.files.length > 0 ? (
+                  <details className="devstudio-config-skill-files">
+                    <summary>附带文件 {skill.files.length} 个</summary>
+                    <ul>
+                      {skill.files.map((file) => (
+                        <li key={file.path}>
+                          <code>{file.path}</code>
+                          <span>{formatFileSize(file.size)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : (
+                  <div className="devstudio-config-skill-when">仅 SKILL.md，无附带文件</div>
+                )}
+                <div className="devstudio-config-skill-actions">
                   <button
                     type="button"
                     className="devstudio-config-reset"
-                    onClick={() => {
-                      setEditor({ key, name: skill.name, content: skill.document })
-                      setEditorError(null)
-                      setOpenKey(null)
-                    }}
+                    aria-expanded={expanded}
+                    onClick={() => setOpenKey(expanded ? null : key)}
                   >
-                    编辑
+                    {expanded ? '收起正文' : '查看全文'}
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="devstudio-config-reset devstudio-config-skill-delete"
-                  disabled={!skill.deletable || deleting}
-                  title={skill.deletable ? `删除 ${skill.name}` : '插件内置 skill 只读，不能删除'}
-                  onClick={() => setDeleteTarget(skill)}
-                >
-                  删除
-                </button>
-                {skill.readonly ? <span className="devstudio-config-hint">内置只读</span> : null}
-                {!enabled ? <span className="devstudio-config-hint">停用后模型无法发现或加载该 skill。</span> : null}
-              </div>
-              {deleteTarget !== null && skillKey(deleteTarget) === key ? (
-                <div className="devstudio-config-skill-confirm">
-                  <span>
-                    确认删除 <strong>{deleteTarget.name}</strong>？托管文件会被移除，模型目录会立即同步。
-                  </span>
-                  <button type="button" className="devstudio-config-save devstudio-config-skill-delete" disabled={deleting} onClick={() => void removeSkill()}>
-                    {deleting ? '删除中…' : '确认删除'}
+                  <button type="button" className="devstudio-config-reset" onClick={() => void copyDocument(skill)}>
+                    {copied === key ? '已复制' : '复制全文'}
                   </button>
-                  <button type="button" className="devstudio-config-reset" disabled={deleting} onClick={() => setDeleteTarget(null)}>
-                    取消
-                  </button>
-                </div>
-              ) : null}
-              {editor !== null && editor.key === key ? (
-                <div className="devstudio-config-skill-edit">
-                  <textarea
-                    className="devstudio-config-skill-editor"
-                    value={editor.content}
-                    spellCheck={false}
-                    onChange={(event) => setEditor({ ...editor, content: event.target.value })}
-                  />
-                  {editorError ? <div className="devstudio-config-error">{editorError}</div> : null}
-                  <div className="devstudio-config-skill-edit-actions">
-                    <button type="button" className="devstudio-config-save" disabled={savingEdit} onClick={() => void saveEdit()}>
-                      {savingEdit ? '保存中…' : '保存'}
+                  {skill.editable ? (
+                    <button
+                      type="button"
+                      className="devstudio-config-reset"
+                      onClick={() => {
+                        setEditor({ key, name: skill.name, content: skill.document })
+                        setEditorError(null)
+                        setOpenKey(null)
+                      }}
+                    >
+                      编辑
                     </button>
-                    <button type="button" className="devstudio-config-reset" disabled={savingEdit} onClick={() => setEditor(null)}>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="devstudio-config-reset devstudio-config-skill-delete"
+                    disabled={!skill.deletable || deleting}
+                    title={skill.deletable ? `删除 ${skill.name}` : '插件内置 skill 只读，不能删除'}
+                    onClick={() => setDeleteTarget(skill)}
+                  >
+                    删除
+                  </button>
+                  {skill.readonly ? <span className="devstudio-config-hint">内置只读</span> : null}
+                  {!enabled ? <span className="devstudio-config-hint">停用后模型无法发现或加载该 skill。</span> : null}
+                </div>
+                {deleteTarget !== null && skillKey(deleteTarget) === key ? (
+                  <div className="devstudio-config-skill-confirm">
+                    <span>
+                      确认删除 <strong>{deleteTarget.name}</strong>？托管文件会被移除，模型目录会立即同步。
+                    </span>
+                    <button type="button" className="devstudio-config-save devstudio-config-skill-delete" disabled={deleting} onClick={() => void removeSkill()}>
+                      {deleting ? '删除中…' : '确认删除'}
+                    </button>
+                    <button type="button" className="devstudio-config-reset" disabled={deleting} onClick={() => setDeleteTarget(null)}>
                       取消
                     </button>
                   </div>
-                </div>
-              ) : expanded ? (
-                <pre className="devstudio-config-skill-body" tabIndex={0}>{skill.document || '（正文为空）'}</pre>
-              ) : null}
-            </li>
-          )
-        })}
-      </ul>
-    </section>
+                ) : null}
+                {editor !== null && editor.key === key ? (
+                  <div className="devstudio-config-skill-edit">
+                    <textarea
+                      className="devstudio-config-skill-editor"
+                      value={editor.content}
+                      spellCheck={false}
+                      onChange={(event) => setEditor({ ...editor, content: event.target.value })}
+                    />
+                    {editorError ? <div className="devstudio-config-error">{editorError}</div> : null}
+                    <div className="devstudio-config-skill-edit-actions">
+                      <button type="button" className="devstudio-config-save" disabled={savingEdit} onClick={() => void saveEdit()}>
+                        {savingEdit ? '保存中…' : '保存'}
+                      </button>
+                      <button type="button" className="devstudio-config-reset" disabled={savingEdit} onClick={() => setEditor(null)}>
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                ) : expanded ? (
+                  <pre className="devstudio-config-skill-body" tabIndex={0}>{skill.document || '（正文为空）'}</pre>
+                ) : null}
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+    </details>
   )
 }
 

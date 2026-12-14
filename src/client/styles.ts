@@ -1392,13 +1392,33 @@ export const configCss = `
   border-radius: var(--dsw-radius-sm);
   padding: 10px 12px;
 }
-.devstudio-config-advanced summary {
+.devstudio-config-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   font-weight: 600;
+  list-style: none;
   cursor: pointer;
 }
+.devstudio-config-advanced > summary::-webkit-details-marker { display: none; }
+.devstudio-config-advanced > summary::before {
+  content: '▸';
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 1;
+}
+.devstudio-config-advanced[open] > summary::before { content: '▾'; }
+/* Stays visible while collapsed, so the header itself tells how much is inside. */
+.devstudio-config-advanced-meta {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
 .devstudio-config-advanced-body { padding-top: 12px; }
+.devstudio-config-advanced-body > p:first-child { margin-top: 0; }
 .devstudio-config-actions {
   display: flex;
   align-items: center;
