@@ -254,7 +254,7 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.equal(issueSections().length, 1)
     assert.match(issueSections()[0].text, /^Project name: devstudio-demo$/m)
     assert.match(issueSections()[0].text, /^Issue type: REQUIREMENT$/m)
-    assert.match(issueSections()[0].text, /^Issue ID: 101$/m)
+    assert.match(issueSections()[0].text, /^Issue code: 101$/m)
     assert.match(issueSections()[0].text, /The current CODING issue is as follows/)
     assert.doesNotMatch(issueSections()[0].text, /请使用|请查询|coding_open_api/)
     assert.doesNotMatch(issueSections()[0].text, /一键打开常驻对话/)
@@ -280,7 +280,7 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
       source: 'resume',
     })
     assert.equal(issueSections().length, 2)
-    assert.match(issueSections()[1].text, /^Issue ID: 101$/m)
+    assert.match(issueSections()[1].text, /^Issue code: 101$/m)
 
     const session = await invoke(route, `/devstudio/api/sessions/${sessionId}`)
     assert.equal(session.json.data.sessionId, sessionId)
@@ -301,7 +301,7 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.equal(injected[0].source.kind, 'devstudio')
     assert.equal(injected[0].source.form, 'snapshot')
     assert.equal(injected[0].source.sections[0].text, injected[0].text)
-    assert.match(injected[0].text, /^Issue ID: 102$/m)
+    assert.match(injected[0].text, /^Issue code: 102$/m)
     assert.doesNotMatch(injected[0].text, /请使用|请查询|coding_open_api/)
     promptService = { section: (section) => promptSections.push(section) }
 

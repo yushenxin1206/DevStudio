@@ -201,7 +201,7 @@ Mock 和真实客户端都使用文档中的 `Response.Error.Code`：
 - 工作区：创建后调用 `ctx.workspaceRegistry.create(root).attachSession(sessionId)`，
   让原生 Chat 能看到并打开该会话；未提供的宿主（如单测）会跳过这一步。
 - 上下文：创建 Agent 后按会话注册一条系统提示段落（`agent.ctx` 作用域，
-  `devstudio.issue-context`），只含「项目名称」「事项类型」和「事项 ID」。它不进入
+  `devstudio.issue-context`），只含「项目名称」「事项类型」和「事项编号（Issue code）」。它不进入
   对话记录、不唤醒回合，也不写标题、描述、评论或关联；文本只陈述事实，不要求模型
   立即查询。宿主没有 `systemPrompt` 服务时退化为一则来源为
   `{ kind: 'devstudio', form: 'snapshot', sections }` 的上下文消息，Web 端按上下文
@@ -209,7 +209,7 @@ Mock 和真实客户端都使用文档中的 `Response.Error.Code`：
 - 工具：只注册一个 `coding_open_api`，入参是 `{ Action, params }`。`params` 是
   JSON 字符串，解析成对象后原样透传给 CODING，不改名、不补齐；解析失败或结果不是
   对象时直接报参数错误。缺少业务参数时按上游错误返回，由模型根据注入的项目名称、
-  事项类型和事项 ID 自行组装。
+  事项类型和事项编号自行组装。
 - Git：另注册只读工具 `coding_git`，支持 clone/fetch/pull/ls-remote/status/log/
   branch/checkout/switch；不支持 push 或任何写远端操作。它只在 `gitHost` 匹配时
   由服务端注入用户名和令牌，地址与输出都不含凭据，且所有仓库必须位于 `gitRoot` 下。

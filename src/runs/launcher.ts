@@ -61,7 +61,7 @@ export function renderIssueContext(input: { project: string; code: number; type:
     'The current CODING issue is as follows:',
     `Project name: ${input.project}`,
     `Issue type: ${input.type}`,
-    `Issue ID: ${input.code}`,
+    `Issue code: ${input.code}`,
   ].join('\n')
 }
 
