@@ -991,17 +991,26 @@ function SkillsSection({
   const [copied, setCopied] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  // The switch follows the catalog: `enabled` is the state the skill provider
+  // applies, so the label stays correct after a reload even when the settings
+  // snapshot has not caught up with this page's write.
   const disabledNames = useMemo(() => {
+    const listed = catalog.value?.skills
+    if (listed !== undefined) {
+      return [...new Set(listed.filter((skill) => !skill.enabled).map((skill) => skill.name))]
+    }
     const value = getPath(snapshot.value, ['skills', 'disabled'])
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
-  }, [snapshot.value])
+  }, [catalog.value, snapshot.value])
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<SkillCatalogView | undefined> => {
     try {
       const result = await api.skills()
       setCatalog({ status: 'ready', value: result.data })
+      return result.data
     } catch {
       setCatalog({ status: 'error' })
+      return undefined
     }
   }, [])
 
@@ -1032,13 +1041,23 @@ function SkillsSection({
         onNotice({ kind: 'error', text: `部署没有接受这次 Skill 更改。宿主原因：${summary.message}` })
         return
       }
+      // Read the applied state back instead of trusting the write: the switch
+      // must show what the provider does, not what this page asked for.
+      const refreshed = await load()
+      const applied = refreshed?.skills.find((entry) => entry.name === skill.name)?.enabled
+      if (applied === enabled) {
+        onNotice({
+          kind: 'error',
+          text: `配置已保存，但 ${skill.name} 的运行状态没有变化；请刷新页面后确认。`,
+        })
+        return
+      }
       onNotice({
         kind: 'ok',
         text: enabled
           ? `已停用 ${skill.name}，模型目录将不再包含它。`
           : `已启用 ${skill.name}，模型目录会重新包含它。`,
       })
-      window.setTimeout(() => { void load() }, 250)
     } catch (error) {
       onNotice({ kind: 'error', text: `Skill 状态保存失败：${String((error as Error)?.message ?? error)}` })
     } finally {
