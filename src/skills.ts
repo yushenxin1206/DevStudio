@@ -167,9 +167,7 @@ export interface SkillRegistrationView {
 /**
  * Host-wide catalog observation. The host merges every provider for the global
  * layer; `complete` is false when any provider failed or reported an incomplete
- * observation. On DSH ≤0.2.1 an incomplete observation suppresses the entire
- * model-facing catalog; 0.2.2 and later still serve the confirmed entries with
- * an incomplete notice.
+ * observation, so the merged list may be missing that provider's skills.
  */
 export interface SkillCatalogSnapshotView {
   /** The host exposes `skills.snapshot()`. */
@@ -535,13 +533,13 @@ interface InstrumentableRegistry extends SkillRegistryLike {
 /**
  * Observe the host's own model-side catalog reads without changing them.
  *
- * DSH ≤0.2.1's `tool-skill` builds the `<available_skills>` message from
- * `skills.snapshot({ scope: agent, cwd })` and drops the whole message when
- * `complete` is false. That call happens inside each agent preset, which the
- * plugin cannot trigger on its own, so the config page previously only ever saw
- * its own `snapshot({})` and could not tell whether an agent had pulled at all.
- * Wrapping the shared registry records every scoped read (completeness, count,
- * winning providers, and whether the `skill` tool resolved for that agent).
+ * The host's `tool-skill` builds the `<available_skills>` message from
+ * `skills.snapshot({ scope: agent, cwd })`. That call happens inside each agent
+ * preset, which the plugin cannot trigger on its own, so the config page
+ * previously only ever saw its own `snapshot({})` and could not tell whether an
+ * agent had pulled at all. Wrapping the shared registry records every scoped
+ * read (completeness, count, winning providers, and whether the `skill` tool
+ * resolved for that agent).
  *
  * The wrapper delegates and rethrows unchanged; failures while installing it are
  * confined to diagnostics.
@@ -663,8 +661,8 @@ export class BundledSkillCatalog {
 
   /**
    * Observe the host's global merged catalog. This is the same source the
-   * agent's catalog uses, so `complete: false` is the signal that DSH ≤0.2.1
-   * will drop the entire model-facing `<available_skills>` message.
+   * agent's catalog uses, so `complete: false` means some providers failed and
+   * their skills are missing from the merged list.
    */
   private async observeHostCatalog(): Promise<{
     view: SkillCatalogSnapshotView

@@ -115,14 +115,14 @@ export interface WebServerLike {
       | {
           kind: 'exact' | 'prefix'
           path: string
-          /** 0.3.0 route policy; defaults to `required` there and is ignored by 0.2.x. */
+          /** Route requires an admitted peer. */
           auth?: 'anonymous' | 'required' | 'deny'
           resource: (request: Request, peer?: unknown) => Promise<Response>
         }
       | {
           kind: 'exact' | 'prefix'
           path: string
-          /** 0.3.0 route policy; defaults to `required` there and is ignored by 0.2.x. */
+          /** Route requires an admitted peer. */
           auth?: 'anonymous' | 'required' | 'deny'
           handler: (request: any, response: any, peer?: unknown) => void | Promise<void>
         },
@@ -134,15 +134,9 @@ export interface PeerAdmissionLike {
   rejection?: 401 | 403 | 503
 }
 
-/**
- * Cross-generation host trust fence. 0.2.x exposes `requestRejection()`; 0.3.0
- * removed it and reports the same refusal through `admit()`.
- */
+/** 0.3.0 host trust fence: the admitted peer, or the status refusing the request. */
 export interface ConnectionLike {
-  /** Returns 401/403 when the browser request may not proceed (0.2.x). */
-  requestRejection?(request: { headers: unknown }): number | undefined
-  /** Returns the admitted peer or a rejection status (0.3.0). */
-  admit?(request: { headers: unknown }): PeerAdmissionLike | undefined
+  admit(request: { headers: unknown }): PeerAdmissionLike
 }
 
 export interface SkillInvocationPolicyLike {
@@ -208,7 +202,7 @@ export interface SkillRegistryLike {
 export interface Context {
   tools: {
     register(definition: ToolDefinitionLike, options?: unknown): unknown
-    /** Scoped lookup used by the host's own skill catalog (0.2.1+). */
+    /** Scoped lookup used by the host's own skill catalog. */
     get?(name: string, scope?: unknown): unknown
   }
   agents: {

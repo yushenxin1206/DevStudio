@@ -327,30 +327,16 @@ test('invalid issue code is rejected with 400', async () => {
 })
 
 test('trust fence rejection short-circuits with its status', async () => {
-  const connection = { requestRejection: () => 401 }
+  const connection = { admit: () => ({ rejection: 401 }) }
   const ctx = { get: (name) => (name === 'connection' ? connection : undefined) }
   const reply = await dispatch(ctx, makeService(), {}, config, logger, makeReq('/devstudio/api/projects'))
   assert.equal(reply.status, 401)
   assert.equal(reply.body.error.code, 'AUTH_REQUIRED')
 })
 
-test('0.3.0 admission rejection short-circuits through admit()', async () => {
-  const connection = { admit: () => ({ rejection: 403 }) }
-  const ctx = { get: (name) => (name === 'connection' ? connection : undefined) }
-  const reply = await dispatch(ctx, makeService(), {}, config, logger, makeReq('/devstudio/api/projects'))
-  assert.equal(reply.status, 403)
-  assert.equal(reply.body.error.code, 'FORBIDDEN')
-})
-
-test('0.3.0 admitted request continues to the route', async () => {
+test('admitted request continues to the route', async () => {
   const connection = { admit: () => ({ peer: {} }) }
   const ctx = { get: (name) => (name === 'connection' ? connection : undefined) }
-  const reply = await dispatch(ctx, makeService(), {}, config, logger, makeReq('/devstudio/api/health'))
-  assert.equal(reply.status, 200)
-})
-
-test('a connection without either fence method does not fail the route', async () => {
-  const ctx = { get: (name) => (name === 'connection' ? {} : undefined) }
   const reply = await dispatch(ctx, makeService(), {}, config, logger, makeReq('/devstudio/api/health'))
   assert.equal(reply.status, 200)
 })

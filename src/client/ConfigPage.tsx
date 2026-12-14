@@ -824,7 +824,7 @@ function agentCatalogText(observation: AgentSkillObservation): string {
   ]
   const tail = observation.complete
     ? ''
-    : ' DSH ≤0.2.1 遇到 complete=false 会整条不下发 skill 目录（已确认项也看不到）；0.2.2 及以后（含 0.3.x）才下发已确认项并标注不完整。'
+    : ' DSH 0.3.x 会下发已确认项，并在目录里标注发现不完整。'
   return `${fields.join('，')}。${tail}`
 }
 
@@ -836,7 +836,7 @@ function agentCatalogPluginText(observation: AgentSkillObservation, skills: Skil
   return `本插件在智能体目录中：${seen.length}/${enabled.length}${seen.length > 0 ? `（${seen.map((skill) => skill.name).join('、')}）` : '（无）'}。`
 }
 
-/** Describe the host's merged global catalog, including the ≤0.2.1 all-or-nothing state. */
+/** Describe the host's merged global catalog, including discovery completeness. */
 function hostCatalogText(snapshot: SkillCatalogSnapshotView): string {
   if (!snapshot.available) {
     return `宿主目录快照：拿不到（${snapshot.unavailable ?? '宿主 skills 注册表未暴露 snapshot()'}）。${snapshot.complete ? '' : '只能参考本插件 provider 的扫描结果。'}`
@@ -845,7 +845,7 @@ function hostCatalogText(snapshot: SkillCatalogSnapshotView): string {
   const total = `全局层共 ${snapshot.total} 个 skill`
   return snapshot.complete
     ? `宿主目录快照：${total}，发现完整（complete=true）。`
-    : `宿主目录快照：${total}，发现不完整（complete=false）。DSH ≤0.2.1 会因此整条不下发 skill 目录；0.2.2 及以后（含 0.3.x）会下发已确认项并标注不完整。`
+    : `宿主目录快照：${total}，发现不完整（complete=false）。DSH 0.3.x 会下发已确认项，并在目录里标注发现不完整。`
 }
 
 /** Describe the process serving this page so it can be compared with the agent host. */
@@ -896,7 +896,7 @@ function unrecognizedReason(
       return '原因：该会话没有可见的 skill 工具，宿主不会注入 skill 目录；请检查会话 preset 是否挂载了 tool-skill。'
     }
     if (!agentCatalog.complete) {
-      return '原因：智能体侧发现不完整（complete=false）。DSH ≤0.2.1 会整条不下发 skill 目录，所以该 skill 也没到达模型；修复上游 provider 或升级到 0.2.2 及以后（含 0.3.x）后重试。'
+      return '原因：智能体侧发现不完整（complete=false），该 skill 可能来自失败的 provider；修复上游 provider 后重试。'
     }
     const seen = agentCatalog.skills.some((entry) => entry.name === name)
     if (!seen) return '原因：该名称不在智能体侧合并目录中，可能被同名更高优先级的 skill 覆盖，或宿主注册表未返回它。'

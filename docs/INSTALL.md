@@ -6,7 +6,7 @@
 
 - Node.js >= 22.19（实测 v26.13.1）
 - npm（实测 v11.20.0）
-- DSH `0.2.2-rc.5` 或 `0.3.x`（插件要求 `>=0.2.0 <0.4.0`，0.2.0～0.3.x 均可运行）
+- DSH `0.3.x`（插件要求 `>=0.3.0-rc.1 <0.4.0`）
 
 ## 1. 安装依赖并构建插件
 
@@ -26,9 +26,9 @@ export DSH_RUNNER="$HOME/dsh-runner"
 mkdir -p "$DSH_RUNNER"
 cd "$DSH_RUNNER"
 npm init -y
-npm install --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5 pnpm@10.34.9
+npm install --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.1 pnpm@10.34.9
 export PATH="$DSH_RUNNER/node_modules/.bin:$PATH"
-dsh --version        # 应输出 0.2.2-rc.5
+dsh --version        # 应输出 0.3.0-rc.1
 ```
 
 `dsh plugin add` 会调用 pnpm，因此需要把 pnpm 一并装在同一个目录。
@@ -107,9 +107,7 @@ lsof -ti tcp:5181 | xargs kill
   连的实例和跑会话的实例不是同一个（同时开了两个 dsh web、桌面端另起了 runner、
   或 `DSH_HOME` / profile 不同），skill 不会出现在另一个实例的会话里。
 - `hostCatalog.complete=false` 表示宿主注册表本次发现不完整（任一 provider 报错或
-  返回 incomplete）。**DSH ≤0.2.1 在这种情况下会整条不下发 skill 目录**；0.2.2
-  及以后（含 0.3.x）会下发已确认的 skill 并在目录里标注“发现不完整”。升级到
-  0.2.2-rc.5 或 0.3.x 可以避免 0.2.1 的全有或全无行为。
+  返回 incomplete）。DSH 0.3.x 会下发已确认的 skill，并在目录里标注“发现不完整”。
 
 ### 现场快速判断“页面实例 ≠ agent 实例”
 

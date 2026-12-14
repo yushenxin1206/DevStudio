@@ -33,7 +33,7 @@ export function registerRoutes(
     const dispose = ctx.webServer.register({
       kind: 'prefix',
       path: '/devstudio',
-      // 0.3.0 defaults to `required`; spell it out so the intent survives a default change.
+      // Route handlers require an admitted peer (the 0.3.0 default, stated explicitly).
       auth: 'required',
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         const reply = await dispatch(ctx, service, runtime, config, logger, req, skills)
@@ -67,7 +67,7 @@ export async function dispatch(
   req: IncomingMessage,
   skills?: BundledSkillCatalog,
 ): Promise<Reply> {
-  const rejection = connectionRejection(ctx.get?.<ConnectionLike>('connection'), req.headers)
+  const rejection = ctx.get?.<ConnectionLike>('connection')?.admit({ headers: req.headers })?.rejection
   if (rejection) {
     const code = rejection === 401 ? 'AUTH_REQUIRED' : rejection === 403 ? 'FORBIDDEN' : 'UNAVAILABLE'
     return { status: rejection, body: { error: { code, message: '请求被拒绝' } } }
@@ -270,25 +270,6 @@ export async function dispatch(
     const payload = toErrorPayload(error)
     logger.warn(`${req.method} ${path} failed`, { code: (payload.body as any)?.error?.code })
     return { status: payload.status, body: payload.body }
-  }
-}
-
-/**
- * Host trust fence across DSH generations: 0.2.x exposes `requestRejection()`,
- * 0.3.0 removed it and reports the refusal as `admit().rejection`. This runs
- * outside the route `try`, so a host that changes shape must degrade to
- * "admitted" instead of failing every route with a 400.
- */
-function connectionRejection(
-  connection: ConnectionLike | undefined,
-  headers: IncomingMessage['headers'],
-): number | undefined {
-  try {
-    const rejected = connection?.requestRejection?.({ headers })
-    if (rejected !== undefined) return rejected
-    return connection?.admit?.({ headers })?.rejection
-  } catch {
-    return undefined
   }
 }
 
