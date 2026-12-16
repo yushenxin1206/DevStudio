@@ -28,6 +28,11 @@ export function resolveDevstudioHome(explicit?: string): string {
   return join(resolveDshHome(explicit), 'devstudio')
 }
 
+/** Plugin log directory: `<DSH_HOME>/devstudio/logs`, one file per day. */
+export function resolveLogDir(explicit?: string): string {
+  return join(resolveDevstudioHome(explicit), 'logs')
+}
+
 /** Host-provided profile home, when the deployment exposes a profile context. */
 export function profileHome(ctx: { get<T = unknown>(name: string): T | undefined }): string | undefined {
   try {

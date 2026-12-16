@@ -14,7 +14,7 @@ import {
   readBundledSkills,
 } from '../lib/index.js'
 
-const logger = { info() {}, warn() {}, error() {} }
+const logger = { info() {}, warn() {}, error() {}, op() {} }
 
 async function writeSkill(root, name, frontmatter, body = `# ${name}\n\nBody for ${name}.`) {
   const directory = join(root, name)

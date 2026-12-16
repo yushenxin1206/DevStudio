@@ -243,6 +243,12 @@ export async function dispatch(
         throw new CodingError('INVALID_ARGUMENT', 'issueCode 无效')
       }
       const result = await ensureIssueSession(ctx, service, runtime, config, { project, issueCode }, logger)
+      logger.op('issue conversation opened', {
+        project,
+        issueCode,
+        sessionId: result.sessionId,
+        created: result.created,
+      })
       return ok(result)
     }
 

@@ -1,5 +1,6 @@
 import { normalizeConfig } from './config.js'
-import { createLogger } from './logging.js'
+import { createFileSink, createLogger } from './logging.js'
+import { profileHome, resolveLogDir } from './paths.js'
 import { CodingService, registerWriteCacheInvalidation } from './service.js'
 import { registerRoutes } from './routes.js'
 import { registerIssueContextOnAgentCreate, SessionRuntime } from './runs/launcher.js'
@@ -28,7 +29,9 @@ export const inject = ['tools', 'agents', 'webServer', 'skills']
 
 export function apply(ctx: any, rawConfig: unknown): void {
   const config = normalizeConfig(rawConfig)
-  const logger = createLogger(ctx.get('logger'))
+  // Warnings, errors, and key operations also land in `<DSH_HOME>/devstudio/logs`
+  // so a user report can be diagnosed without the host console.
+  const logger = createLogger(ctx.get('logger'), () => [], createFileSink({ dir: resolveLogDir(profileHome(ctx)) }))
   const service = new CodingService(ctx, config, logger)
   const runtime = new SessionRuntime()
   const skillState = { disabled: new Set(config.skills.disabled) }
@@ -128,6 +131,8 @@ export {
   templatesForIssueType,
 } from './defaults.js'
 export { Config, normalizeConfig, resolveGateway } from './config.js'
+export { createFileSink, createLogger, redact } from './logging.js'
+export { resolveLogDir } from './paths.js'
 export { formatSettingsFailure, writeSettingsWithRetry } from './settings-write.js'
 export { buildConditions, encodeCredential, parseCredentialValue, CodingService } from './service.js'
 export { GitRunner, redactGitOutput } from './git/runner.js'

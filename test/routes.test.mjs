@@ -61,7 +61,7 @@ function makeService(overrides = {}) {
   }
 }
 
-const logger = { info() {}, warn() {}, error() {} }
+const logger = { info() {}, warn() {}, error() {}, op() {} }
 
 test('health route reports auth state', async () => {
   const reply = await dispatch({}, makeService(), {}, config, logger, makeReq('/devstudio/api/health'))

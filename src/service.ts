@@ -128,6 +128,14 @@ export class CodingService {
       }
       return { action, ...text }
     } catch (error) {
+      // Action name only: raw params may carry issue content and must stay out
+      // of the log file.
+      this.logger.warn('coding open api call failed', {
+        action,
+        ...(callId ? { callId } : {}),
+        ...(isCodingError(error) ? { code: error.code, requestId: error.requestId } : {}),
+        error: String((error as Error)?.message ?? error),
+      })
       throw toolError(error)
     }
   }
@@ -402,12 +410,22 @@ export class CodingService {
    * CODING URLs receive the same token as the OpenAPI client.
    */
   async fetchImage(source: string): Promise<{ contentType: string; data: Buffer }> {
-    const target = resolveCodingImageTarget(source, this.config)
-    if (isSignedUrlExpired(target.url)) {
-      throw new CodingError('AUTH_EXPIRED', '图片签名已过期，请刷新事项后重试')
+    try {
+      const target = resolveCodingImageTarget(source, this.config)
+      if (isSignedUrlExpired(target.url)) {
+        throw new CodingError('AUTH_EXPIRED', '图片签名已过期，请刷新事项后重试')
+      }
+      const result = await this.requestImage(target, true)
+      return { contentType: result.contentType, data: result.data }
+    } catch (error) {
+      // Host + code only: the source URL carries the presigned token.
+      this.logger.warn('image fetch failed', {
+        ...(imageHost(source) ? { host: imageHost(source) } : {}),
+        ...(isCodingError(error) ? { code: error.code } : {}),
+        error: String((error as Error)?.message ?? error),
+      })
+      throw error
     }
-    const result = await this.requestImage(target, true)
-    return { contentType: result.contentType, data: result.data }
   }
 
   /**
@@ -631,7 +649,16 @@ export class CodingService {
   }
 
   private async call<T>(action: string, body: Record<string, unknown> = {}): Promise<T> {
-    return readResponse(await this.client.call<T>(action, body))
+    try {
+      return readResponse(await this.client.call<T>(action, body))
+    } catch (error) {
+      this.logger.warn('coding gateway request failed', {
+        action,
+        ...(isCodingError(error) ? { code: error.code, requestId: error.requestId } : {}),
+        error: String((error as Error)?.message ?? error),
+      })
+      throw error
+    }
   }
 
   private async fetchProjects(): Promise<ProjectSummary[]> {
@@ -883,6 +910,15 @@ function cacheScopeFor(config: Config): string {
   return `${config.coding.mode}:${shortHash(
     [config.coding.gateway, config.coding.team, config.coding.authMode, config.coding.tokenRef].join('|'),
   )}`
+}
+
+/** Requested image host for diagnostics; undefined for a non-URL value. */
+function imageHost(source: string): string | undefined {
+  try {
+    return new URL(source).host
+  } catch {
+    return undefined
+  }
 }
 
 function dedupeBy<T>(items: T[], keyOf: (item: T) => string): T[] {

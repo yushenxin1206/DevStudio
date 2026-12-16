@@ -2,8 +2,8 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { Config } from '../config.js'
 import { CodingError } from '../coding/errors.js'
 import { GitRunner, type GitRootChoice, type GitRunInput } from '../git/runner.js'
-import { createLogger, type Logger } from '../logging.js'
-import { profileHome, resolveDevstudioHome, resolveDshHome } from '../paths.js'
+import { createFileSink, createLogger, type Logger } from '../logging.js'
+import { profileHome, resolveDevstudioHome, resolveDshHome, resolveLogDir } from '../paths.js'
 import type { CodingService } from '../service.js'
 import type { Context } from '../types.js'
 import { registerTool } from './registry.js'
@@ -21,7 +21,7 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
   // DSH home is fixed for the lifetime of the process; the roots are resolved
   // per call because the session workspace is only known at call time.
   const home = resolveDshHome(profileHome(ctx))
-  const logger = createLogger(ctx.get<Logger>('logger'))
+  const logger = createLogger(ctx.get<Logger>('logger'), () => [], createFileSink({ dir: resolveLogDir(profileHome(ctx)) }))
   const runner = new GitRunner({
     roots: (input) => gitRootsFor(ctx, home, logger, input),
     host: () => service.liveConfig.coding.gitHost,
@@ -95,7 +95,7 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
       }
       const sessionId = exec.agent?.id
       const session = exec.agent?.session
-      return runner.run({
+      const result = await runner.run({
         action,
         repo: String(args.repo ?? ''),
         ...(typeof args.branch === 'string' ? { branch: args.branch } : {}),
@@ -103,6 +103,17 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
         ...(sessionId ? { sessionId } : {}),
         ...(session ? { session } : {}),
       })
+      // The landing point is the fact users report when a clone "went somewhere
+      // else": repo, root kind, and absolute directory, never the credential.
+      logger.op('git sync', {
+        action: result.action,
+        repo: result.repo,
+        rootKind: result.rootKind,
+        gitRoot: result.gitRoot,
+        ...(result.directory ? { directory: result.directory } : {}),
+        exitCode: result.exitCode,
+      })
+      return result
     },
   })
 }

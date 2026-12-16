@@ -459,6 +459,12 @@ export class BundledSkillCatalog {
     outcome.warnings.push(...plan.warnings)
     if (conflict?.existing === 'managed') outcome.overwritten.push(plan.name)
     if (conflict?.existing === 'bundled') outcome.shadowedBundled.push(plan.name)
+    this.options.logger.op('skill uploaded', {
+      name: plan.name,
+      policy: normalizedPolicy,
+      files: files.length,
+      ...(conflict?.existing ? { replaces: conflict.existing } : {}),
+    })
     managedStore.invalidate()
     return outcome
   }
@@ -486,6 +492,7 @@ export class BundledSkillCatalog {
     const path = target.path
     await assertManagedTarget(managedStore.root, path)
     await writeFile(path, document, 'utf8')
+    this.options.logger.op('skill updated', { name, path })
     managedStore.invalidate()
     return { name, path }
   }
@@ -513,6 +520,7 @@ export class BundledSkillCatalog {
     } else {
       await unlink(target.path)
     }
+    this.options.logger.op('skill deleted', { name, path: target.path })
     managedStore.invalidate()
     return { name, path: target.path }
   }
