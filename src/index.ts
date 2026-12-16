@@ -167,7 +167,9 @@ export {
 export { getBinding, getBindingBySession, putBinding } from './runs/bindings.js'
 export { FileKV } from './kv.js'
 export {
+  applyIssueTitle,
   ensureIssueSession,
+  issueSessionTitle,
   makeContextMessage,
   registerIssueContextOnAgentCreate,
   registerIssuePrompt,

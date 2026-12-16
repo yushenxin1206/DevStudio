@@ -3,7 +3,7 @@ import type { Config } from '../config.js'
 import type { IssueBinding, IssueDetail } from '../domain.js'
 import { CodingError } from '../coding/errors.js'
 import { resolveRoot } from '../paths.js'
-import type { Agent, AgentHandle, Context, PromptRegistryLike, UserMessage } from '../types.js'
+import type { Agent, AgentHandle, Context, PromptRegistryLike, SessionTitleServiceLike, UserMessage } from '../types.js'
 import { bindingKey, getBinding, getBindingBySession, putBinding, sessionBindingKey } from './bindings.js'
 import type { CodingService } from '../service.js'
 
@@ -52,6 +52,44 @@ export function resolveWorkspaceRoot(config: Config, project: string): string {
 }
 
 /**
+ * Session title of one issue conversation: the issue identity in the repo's
+ * `[project#code]` form, then the issue's own title unchanged, so the host's
+ * session list reads like the issue it belongs to.
+ */
+export function issueSessionTitle(project: string, code: number, title: string): string {
+  return `[${project}#${code}] ${title}`
+}
+
+/**
+ * Name the conversation after its issue. Best effort: the title is only a
+ * label in the host session list, so a deployment without the session-title
+ * service, or a rejected rename, must not fail the conversation just opened.
+ * The accepted title is pinned against automatic generation.
+ * @returns false when the deployment exposes no session-title service.
+ */
+export function applyIssueTitle(
+  ctx: Context,
+  agent: Agent,
+  issue: { project: string; issueCode: number; title: string },
+  logger?: { warn(...args: unknown[]): void },
+): boolean {
+  let titles: SessionTitleServiceLike | undefined
+  try {
+    titles = ctx.get<SessionTitleServiceLike>('sessionTitle')
+  } catch {
+    return false
+  }
+  if (typeof titles?.rename !== 'function' || agent.session === undefined) return false
+  try {
+    titles.rename(agent.session, issueSessionTitle(issue.project, issue.issueCode, issue.title))
+    return true
+  } catch (error) {
+    logger?.warn('session title rename failed', { error: String((error as Error)?.message ?? error) })
+    return false
+  }
+}
+
+/**
  * Context for an opened issue. Facts only — project, type and id. The issue
  * panel already shows the details, so nothing here asks the model to fetch
  * anything; it calls `coding_open_api` only when a task needs them.
@@ -83,6 +121,8 @@ export function registerIssuePrompt(agent: Agent, text: string): boolean {
  * Re-register the facts whenever the host materializes a bound session in a new
  * agent (resume, clear, compaction): prompt sections are process-local, and a
  * freshly created agent has no binding yet, so that path registers directly.
+ * The title is re-applied here too, so reopening an older conversation or an
+ * issue retitled in CODING converges on the same name.
  */
 export function registerIssueContextOnAgentCreate(
   ctx: Context,
@@ -100,6 +140,7 @@ export function registerIssueContextOnAgentCreate(
         agent,
         renderIssueContext({ project: binding.project, code: binding.issueCode, type: binding.issueType }),
       )
+      applyIssueTitle(ctx, agent, binding, logger)
     } catch (error) {
       logger?.warn('issue context registration failed', { error: String((error as Error)?.message ?? error) })
     }
@@ -124,6 +165,10 @@ export async function ensureIssueSession(
   if (existing) {
     // Idempotent: makes sessions created before this workspace hook discoverable.
     await attachToWorkspace(ctx, resolveWorkspaceRoot(config, existing.project), existing.sessionId, false)
+    // A conversation that is already live keeps its name in step with the issue
+    // without waiting for the next resume.
+    const live = ctx.agents?.get?.(existing.sessionId)
+    if (live) applyIssueTitle(ctx, live, existing, logger)
     return {
       sessionId: existing.sessionId,
       created: false,
@@ -186,6 +231,7 @@ export async function ensureIssueSession(
   try {
     await attachToWorkspace(ctx, workspaceRoot, sessionId, true)
     await putBinding(service.kvStore, binding)
+    applyIssueTitle(ctx, handle.agent, binding, logger)
     const facts = renderIssueContext({ project: input.project, code: detail.code, type: detail.type })
     // Preferred: a per-agent prompt section, invisible to the transcript. Only a
     // host without a prompt registry falls back to a sourced context message.

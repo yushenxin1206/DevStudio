@@ -45,6 +45,15 @@ export interface PromptRegistryLike {
   section(section: { name: string; order: number; text: string }): unknown
 }
 
+/**
+ * Host session-title registry seam. `rename` appends a `session/title` event
+ * with the `user` source, which pins the title so automatic generation stops
+ * replacing it; the title never reaches the model.
+ */
+export interface SessionTitleServiceLike {
+  rename(session: unknown, title: string): unknown
+}
+
 export interface Agent {
   id: string
   /** Live session; `header.cwd` is the workspace the host recorded for it. */

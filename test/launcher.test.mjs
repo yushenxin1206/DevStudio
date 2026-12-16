@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  applyIssueTitle,
+  ensureIssueSession,
+  issueSessionTitle,
+  normalizeConfig,
+  putBinding,
+  registerIssueContextOnAgentCreate,
+  SessionRuntime,
+} from '../lib/index.js'
+
+const ISSUE = { code: 101, type: 'DEFECT', title: '登录失败' }
+
+/** In-memory KV so the binding paths run without touching the DSH home. */
+function memoryKV() {
+  const store = new Map()
+  return {
+    store,
+    get: async (key) => store.get(key),
+    set: async (key, value) => {
+      store.set(key, value)
+    },
+    delete: async (key) => {
+      store.delete(key)
+    },
+  }
+}
+
+/** Records every rename so the assertions read the exact title handed to the host. */
+function titleService(renames) {
+  return {
+    rename: (session, title) => {
+      renames.push({ session, title })
+      return { title }
+    },
+  }
+}
+
+function makeAgent(sessionId = 'session-1') {
+  const agent = {
+    id: sessionId,
+    session: { id: sessionId, header: { cwd: '/tmp/workspace' } },
+    injected: [],
+    followup() {},
+    steer() {},
+    inject(message) {
+      agent.injected.push(message)
+    },
+  }
+  return agent
+}
+
+function makeCtx({ sessionTitle, agent = makeAgent(), live, created = [] } = {}) {
+  return {
+    get(name) {
+      if (name === 'sessionTitle') return sessionTitle
+      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'chat' }) }
+      if (name === 'workspaceRegistry') return undefined
+      return undefined
+    },
+    agents: {
+      create: async (options) => {
+        created.push(options)
+        return { agent, dispose: async () => undefined }
+      },
+      get: (id) => (live?.session?.id === id ? live : undefined),
+    },
+  }
+}
+
+function makeService(issue = ISSUE) {
+  return {
+    authState: async () => ({ configured: true }),
+    getIssue: async () => ({ value: { ...issue }, stale: false, fetchedAt: 1 }),
+    kvStore: memoryKV(),
+  }
+}
+
+const silentLogger = { info() {}, warn() {}, error() {} }
+
+test('issue session titles lead with the project and issue code', () => {
+  assert.equal(issueSessionTitle('proj', 101, '登录失败'), '[proj#101] 登录失败')
+})
+
+test('applyIssueTitle pins the issue title on the live session', () => {
+  const renames = []
+  const session = { id: 'session-1', header: {} }
+  const ctx = { get: (name) => (name === 'sessionTitle' ? titleService(renames) : undefined) }
+
+  const applied = applyIssueTitle(
+    ctx,
+    { session },
+    { project: 'proj', issueCode: 101, title: '登录失败' },
+  )
+
+  assert.equal(applied, true)
+  assert.deepEqual(renames, [{ session, title: '[proj#101] 登录失败' }])
+})
+
+test('applyIssueTitle stays best effort without a usable title service', () => {
+  const warnings = []
+  const issue = { project: 'proj', issueCode: 101, title: '登录失败' }
+
+  assert.equal(applyIssueTitle({ get: () => undefined }, { session: { id: 's' } }, issue), false)
+  assert.equal(applyIssueTitle({ get: () => ({}) }, { session: { id: 's' } }, issue), false)
+  assert.equal(
+    applyIssueTitle(
+      { get: () => ({ rename: () => { throw new Error('boom') } }) },
+      { session: { id: 's' } },
+      issue,
+      { warn: (...args) => warnings.push(args) },
+    ),
+    false,
+  )
+  assert.equal(warnings.length, 1)
+})
+
+test('a new issue conversation is named after its issue', async () => {
+  const renames = []
+  const agent = makeAgent()
+  const created = []
+  const ctx = makeCtx({ sessionTitle: titleService(renames), agent, created })
+
+  const result = await ensureIssueSession(
+    ctx,
+    makeService(),
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101 },
+    silentLogger,
+  )
+
+  assert.equal(result.created, true)
+  assert.equal(created.length, 1)
+  assert.deepEqual(renames.map((entry) => entry.title), ['[proj#101] 登录失败'])
+  assert.equal(renames[0].session, agent.session)
+  // The model-facing facts still arrive: the title never replaces them.
+  assert.equal(agent.injected.length, 1)
+})
+
+test('reopening an issue retitles the conversation that is still live', async () => {
+  const service = makeService()
+  await putBinding(service.kvStore, {
+    sessionId: 'session-1',
+    team: '',
+    project: 'proj',
+    issueCode: 101,
+    issueType: 'DEFECT',
+    title: '登录失败',
+    updatedAt: Date.now(),
+  })
+  const renames = []
+  const live = makeAgent()
+  const ctx = makeCtx({ sessionTitle: titleService(renames), live })
+
+  const result = await ensureIssueSession(
+    ctx,
+    service,
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101 },
+    silentLogger,
+  )
+
+  assert.equal(result.created, false)
+  assert.deepEqual(renames.map((entry) => entry.title), ['[proj#101] 登录失败'])
+})
+
+test('a resumed bound conversation is retitled from its binding', async () => {
+  const service = makeService()
+  await putBinding(service.kvStore, {
+    sessionId: 'session-9',
+    team: '',
+    project: 'proj',
+    issueCode: 217,
+    issueType: 'REQUIREMENT',
+    title: '验收标准',
+    updatedAt: Date.now(),
+  })
+  const renames = []
+  const listeners = {}
+  const ctx = {
+    get: (name) => (name === 'sessionTitle' ? titleService(renames) : undefined),
+    on: (event, listener) => {
+      listeners[event] = listener
+    },
+  }
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  await listeners['agent/created']({ agent: makeAgent('session-9') })
+
+  assert.deepEqual(renames.map((entry) => entry.title), ['[proj#217] 验收标准'])
+})
