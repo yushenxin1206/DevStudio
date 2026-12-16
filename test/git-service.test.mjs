@@ -290,16 +290,11 @@ test('coding_git follows the working directory the host moved the session to', a
     assert.equal(result.gitRoot, join(workspace, '.devstudio', 'git'))
     assert.equal(result.directory, join(workspace, '.devstudio', 'git', 'repo'))
 
-    // The diagnostic line names every seam it asked and the root it chose.
-    const line = logs.find((entry) => entry.includes('git roots'))
-    assert.ok(line, 'git roots diagnostic logged')
-    assert.match(line, /\[devstudio\] git roots action=clone/)
-    assert.match(line, new RegExp(`workingDirectory=${workspace} \\[absolute=yes hostCwd=no\\]`))
-    assert.match(line, new RegExp(`session-header=${original} \\[absolute=yes hostCwd=no\\]`))
-    assert.match(line, new RegExp(`session-workspace=${workspace} source=workingDirectory`))
-    assert.match(line, new RegExp(`landing=${join(workspace, '.devstudio', 'git')} kind=workspace`))
-    assert.equal(line.includes(TOKEN), false)
-    assert.equal(line.includes(FALLBACK_USERNAME), false)
+    // Landing in a workspace is the normal path: it stays out of the log.
+    assert.deepEqual(
+      logs.filter((entry) => entry.includes('git roots')),
+      [],
+    )
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
@@ -324,11 +319,13 @@ test('coding_git ignores a session cwd that is only the host cwd', async (t) => 
     assert.equal(result.rootKind, 'default')
     assert.equal(result.gitRoot, join(home, 'devstudio', 'git'))
     assert.equal(result.directory, join(home, 'devstudio', 'git', 'repo'))
-    const line = logs.find((entry) => entry.includes('git roots'))
-    assert.ok(line, 'git roots diagnostic logged')
-    assert.match(line, /session-header=.* \[absolute=yes hostCwd=yes\]/)
-    assert.match(line, /session-workspace=\(none\) source=none/)
-    assert.match(line, /kind=default/)
+    // Only the fallback landing is logged, so the miss is still diagnosable.
+    const line = logs.find((entry) => entry.includes('git roots fallback'))
+    assert.ok(line, 'fallback warning logged')
+    assert.match(line, /session=git-landing-test/)
+    assert.ok(line.includes(`cwd=${process.cwd()} `), line)
+    assert.equal(line.includes(TOKEN), false)
+    assert.equal(line.includes(FALLBACK_USERNAME), false)
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous

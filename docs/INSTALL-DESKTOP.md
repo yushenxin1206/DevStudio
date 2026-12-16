@@ -78,24 +78,23 @@ DevStudio 卡片。
 
 ### clone 落点排查
 
-`coding_git` 每次调用都会通过宿主 logger 打一行 `[devstudio] git roots …`，记录它问过哪些工作区来源、
-每个来源的原始值和判定结果、以及最终落点。这行只含会话 id 与文件路径，不含令牌。
+`coding_git` 正常落到工作区时不打日志。只有**没找到工作区、退回共享目录 `~/.dsh/devstudio/git`** 时才会通过宿主
+logger 打一条 warning `[devstudio] git roots fallback session=… cwd=… workspace.root=…`。这行只含会话 id 与
+文件路径，不含令牌。
 
 日志位置：桌面端写进主进程日志目录（macOS 一般是 `~/Library/Logs/` 下以 DSH 桌面端命名的目录，以本机安装为准）；
 用 `dsh --profile …` 启动 web 端时就是该进程的标准输出（例如 `> /tmp/dsh-web.log` 的那个文件）。
 
-按下面的字样判断走了哪条分支：
+看到这条 warning 时按 `cwd` 判断：
 
 | 日志片段 | 含义 |
 | --- | --- |
-| `configured=/绝对路径` + `kind=configured` | 配置页填了「代码存放目录」，只用它 |
-| `source=workingDirectory` + `kind=workspace` | 用宿主给出的会话当前工作区（桌面端把会话移到别的目录也会跟随） |
-| `source=session-header` + `kind=workspace` | 宿主没有工作区服务，退到会话原始项目目录 |
-| `source=projectMap` + `kind=workspace` | 用绑定项目在 `projectMap` 里映射的目录 |
-| `source=workspace.root` + `kind=workspace` | 用配置里显式填写的 `workspace.root` |
-| `[absolute=yes hostCwd=yes]` | 该来源给的目录就是宿主进程 cwd（等于没有工作区），会被跳过 |
-| `[absolute=no …]` / `value=none` | 该来源给的是相对路径或没有值，会被跳过 |
-| `source=none` + `kind=default` | 所有来源都没有可用工作区，落到 `~/.dsh/devstudio/git` |
+| `cwd=/绝对路径`（不等于宿主进程 cwd）却没落到那里 | 异常，检查该路径是否和会话工作区一致 |
+| `cwd=` 宿主进程 cwd | 会话目录就是宿主 cwd（配置里 `workspace.root` 还是 `.`，或会话本来就没有工作区），按无工作区处理 |
+| `cwd=none` | 宿主没给出会话目录（没有挂工作目录服务，会话 header 也没有 `cwd`） |
+| `workspace.root=.` | 配置里没有显式指定工作区目录；填一个绝对路径即可固定落点 |
+
+显式配置了「代码存放目录」（`gitRoot`）时只认它，上表不适用。
 
 ## 5. 确认插件加载成功和 health 正常
 

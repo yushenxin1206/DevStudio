@@ -154,21 +154,21 @@ async function gitRootsFor(
   input: GitRunInput,
 ): Promise<GitRootChoice[]> {
   const config = service.liveConfig
-  const probes = probeSessionWorkspace(ctx, input)
-  const workspace = await sessionWorkspaceRoot(config, service, input.sessionId, probes)
+  const cwd = sessionWorkingDirectory(ctx, input.session)
+  const workspaceRoot = await sessionWorkspaceRoot(config, service, input.sessionId, cwd)
   const roots = resolveGitRoots(config, {
     home,
-    ...(workspace.root ? { workspaceRoot: workspace.root } : {}),
-    otherWorkspaces: knownWorkspaces(config, workspace.root),
+    ...(workspaceRoot ? { workspaceRoot } : {}),
+    otherWorkspaces: knownWorkspaces(config, workspaceRoot),
   })
-  logGitRoots(logger, config, input.action, probes, workspace, roots)
+  // Falling back to the shared DSH home is the one landing worth a log line: a
+  // session was seen but no workspace was found for it.
+  if (roots[0]!.kind === 'default') {
+    logger.warn(
+      `git roots fallback session=${input.sessionId ?? 'none'} cwd=${cwd ?? 'none'} workspace.root=${config.workspace.root || '(empty)'}`,
+    )
+  }
   return roots
-}
-
-/** One place the session's working directory may be exposed, and what it said. */
-interface WorkspaceProbe {
-  source: 'workingDirectory' | 'session-header' | 'session-store'
-  value?: string
 }
 
 /** Host service that owns the Session's current directory (follows Host moves). */
@@ -176,45 +176,23 @@ interface WorkingDirectoryLike {
   get?(session: unknown): string | undefined
 }
 
-/** Live session store; the Agent may be a projection that carries no session. */
-interface SessionStoreLike {
-  get?(sessionId: string): { header?: { cwd?: string } } | undefined
-}
-
 /**
- * Ask every host seam that can name the session's workspace. The working
- * directory service is authoritative — `session.header.cwd` keeps only the
- * session's original project and is not rewritten when the host moves the
- * session to another directory — so its value is listed first and every later
- * entry is a fallback for deployments that expose less.
+ * The session's current directory. The working-directory service is
+ * authoritative — `session.header.cwd` keeps only the session's original project
+ * and is not rewritten when the host moves the session elsewhere — and the header
+ * is only a fallback for deployments that do not mount that service.
  */
-function probeSessionWorkspace(ctx: Context, input: GitRunInput): WorkspaceProbe[] {
-  const probes: WorkspaceProbe[] = []
-  if (input.session !== undefined) {
-    const workingDirectory = ctx.get<WorkingDirectoryLike>('workingDirectory')
-    probes.push({ source: 'workingDirectory', value: attempt(() => workingDirectory?.get?.(input.session)) })
-    probes.push({ source: 'session-header', value: headerCwd(input.session) })
-  }
-  if (input.sessionId) {
-    const sessions = ctx.get<SessionStoreLike>('sessions')
-    probes.push({ source: 'session-store', value: attempt(() => sessions?.get?.(input.sessionId!)?.header?.cwd) })
-  }
-  return probes
-}
-
-function headerCwd(session: unknown): string | undefined {
-  const header = (session as { header?: { cwd?: unknown } } | undefined)?.header
-  return typeof header?.cwd === 'string' ? header.cwd : undefined
-}
-
-/** Optional host services must never turn a clone into a crash. */
-function attempt(read: () => unknown): string | undefined {
+function sessionWorkingDirectory(ctx: Context, session: unknown): string | undefined {
+  if (session === undefined) return undefined
+  const workingDirectory = ctx.get<WorkingDirectoryLike>('workingDirectory')
   try {
-    const value = read()
-    return typeof value === 'string' ? value : undefined
+    const current = workingDirectory?.get?.(session)
+    if (typeof current === 'string' && current) return current
   } catch {
-    return undefined
+    // Optional host service: a broken lookup must not fail the clone.
   }
+  const header = (session as { header?: { cwd?: unknown } }).header
+  return typeof header?.cwd === 'string' ? header.cwd : undefined
 }
 
 /**
@@ -230,31 +208,16 @@ async function sessionWorkspaceRoot(
   config: Config,
   service: CodingService,
   sessionId: string | undefined,
-  probes: WorkspaceProbe[],
-): Promise<{ root?: string; source?: string }> {
+  cwd: string | undefined,
+): Promise<string | undefined> {
   if (sessionId) {
     const binding = await getBindingBySession(service.kvStore, sessionId)
     const mapped = binding ? config.workspace.projectMap[binding.project] : undefined
-    if (mapped) return { root: resolveRoot(mapped), source: 'projectMap' }
+    if (mapped) return resolveRoot(mapped)
   }
-  for (const probe of probes) {
-    if (probe.value && isRealWorkspace(probe.value)) {
-      return { root: resolve(probe.value), source: probe.source }
-    }
-  }
+  if (cwd && isRealWorkspace(cwd)) return resolve(cwd)
   const root = config.workspace.root
-  if (root && normalize(root) !== '.') return { root: resolveRoot(root), source: 'workspace.root' }
-  return {}
-}
-
-/** Why one probed value was or was not accepted, for the diagnostic line. */
-function describeProbeValue(value: string | undefined): string {
-  if (!value) return 'value=none'
-  const path = value.trim()
-  if (!path) return 'value=empty'
-  const absolute = isAbsolute(path)
-  const hostCwd = !absolute ? 'n/a' : isRealWorkspace(path) ? 'no' : 'yes'
-  return `absolute=${absolute ? 'yes' : 'no'} hostCwd=${hostCwd}`
+  return root && normalize(root) !== '.' ? resolveRoot(root) : undefined
 }
 
 /** Absolute, and not the host cwd that the `.` workspace default resolves to. */
@@ -267,33 +230,6 @@ function isRealWorkspace(cwd: string): boolean {
   return process.platform === 'win32'
     ? resolved.toLowerCase() !== hostCwd.toLowerCase()
     : resolved !== hostCwd
-}
-
-/**
- * One `[devstudio] git roots` line per call: which seams were asked, each raw
- * value with its two judgements (absolute path? equal to the host cwd?), which
- * source won, and the root the call lands in. Values are filesystem paths only —
- * never credentials.
- */
-function logGitRoots(
-  logger: Logger,
-  config: Config,
-  action: string,
-  probes: WorkspaceProbe[],
-  workspace: { root?: string; source?: string },
-  roots: GitRootChoice[],
-): void {
-  const fields = [
-    `action=${action}`,
-    `configured=${config.coding.gitRoot.trim() || 'auto'}`,
-    `workspace.root=${config.workspace.root || '(empty)'}`,
-    ...probes.map((probe) => `${probe.source}=${probe.value ?? '(none)'} [${describeProbeValue(probe.value)}]`),
-    `session-workspace=${workspace.root ?? '(none)'} source=${workspace.source ?? 'none'}`,
-    `roots=${roots.map((root) => `${root.kind}:${root.path}`).join(',')}`,
-    `landing=${roots[0]!.path} kind=${roots[0]!.kind}`,
-    `hostCwd=${resolve(process.cwd())}`,
-  ]
-  logger.info(`git roots ${fields.join(' ')}`)
 }
 
 /** Remaining project workspaces, which only need to be searched by fetch/pull. */
