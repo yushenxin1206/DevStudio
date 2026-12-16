@@ -31,8 +31,6 @@ export interface CodingConfig {
   maxResultChars: number
   /** Only this git host may be cloned/fetched by the read-only git tool. */
   gitHost: string
-  /** Local directory (absolute) holding clones. */
-  gitRoot: string
 }
 
 export interface CacheConfig {
@@ -75,7 +73,6 @@ export const Config = z.object({
     actionWhitelist: z.array(z.string()).default([...DEFAULT_CODING.actionWhitelist]).volatile(),
     maxResultChars: z.number().step(1).min(1_000).max(10_000_000).default(DEFAULT_CODING.maxResultChars).volatile(),
     gitHost: z.string().default(DEFAULT_CODING.gitHost).volatile(),
-    gitRoot: z.string().default(DEFAULT_CODING.gitRoot).volatile(),
   }).default({}),
   cache: z.object({
     projectsTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(DEFAULT_CACHE.projectsTtlMs).volatile(),
@@ -116,7 +113,6 @@ export function normalizeConfig(raw: unknown): Config {
       actionWhitelist: normalizeActionWhitelist(readValue(coding.actionWhitelist)),
       maxResultChars: intOr(coding.maxResultChars, DEFAULT_CODING.maxResultChars),
       gitHost: stringOr(coding.gitHost, DEFAULT_CODING.gitHost),
-      gitRoot: stringOr(coding.gitRoot, DEFAULT_CODING.gitRoot),
     },
     cache: {
       projectsTtlMs: intOr(cache.projectsTtlMs, DEFAULT_CACHE.projectsTtlMs),

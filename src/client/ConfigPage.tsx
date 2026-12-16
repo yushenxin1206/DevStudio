@@ -115,13 +115,6 @@ const FIELDS: FieldDef[] = [
     hint: 'coding_git 只对该主机注入凭据；其它主机一律拒绝。',
   },
   {
-    path: ['coding', 'gitRoot'],
-    label: '代码存放目录',
-    kind: 'text',
-    placeholder: '留空自动选择',
-    hint: '从 CODING 拉取的代码默认存放在这里。留空自动选择：有会话工作区就放工作区的 .devstudio/git，没有就放用户目录下的 .dsh/devstudio/git（Windows 如 C:\\Users\\<用户名>\\.dsh\\devstudio\\git，macOS/Linux 如 ~/.dsh/devstudio/git）。',
-  },
-  {
     path: ['coding', 'pageSize'],
     label: '分页大小',
     kind: 'number',
@@ -215,7 +208,6 @@ const CONNECTION_FIELDS = FIELDS.filter((field) =>
     'coding.authMode',
     'coding.tokenRef',
     'coding.gitHost',
-    'coding.gitRoot',
   ].includes(field.path.join('.')),
 )
 const REQUEST_FIELDS = FIELDS.filter((field) =>
@@ -1570,16 +1562,6 @@ function validateDraft(draft: JsonRecord, unsupported: ReadonlySet<string> = new
       if (typeof value !== 'string') errors[key] = '请输入团队名称。'
       continue
     }
-    // Empty gitRoot is meaningful: auto-pick the session workspace or the
-    // user-directory default. Anything filled in must be absolute — relative
-    // values are rejected instead of being resolved against another base.
-    if (key === 'coding.gitRoot') {
-      const text = typeof value === 'string' ? value.trim() : ''
-      if (text && !isAbsolutePath(text)) {
-        errors[key] = '请填绝对路径：Windows 带盘符（如 C:\\repos），macOS/Linux 以 / 开头（如 /Users/me/repos）。'
-      }
-      continue
-    }
     if (typeof value !== 'string' || value.trim() === '') {
       errors[key] = '不能为空。'
       continue
@@ -1606,11 +1588,6 @@ function validateDraft(draft: JsonRecord, unsupported: ReadonlySet<string> = new
     errors['coding.tokenRef'] = '真实模式需要凭据引用。'
   }
   return errors
-}
-
-/** Windows drive/UNC path or a POSIX root; relative values are not accepted. */
-function isAbsolutePath(value: string): boolean {
-  return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\') || value.startsWith('/')
 }
 
 function normalizeFieldValue(field: FieldDef, value: unknown): unknown {

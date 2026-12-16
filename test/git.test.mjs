@@ -5,7 +5,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { GitRunner, normalizeConfig, redactGitOutput, resolveGitRoots } from '../lib/index.js'
+import { GitRunner, redactGitOutput, resolveGitRoots } from '../lib/index.js'
 
 const USERNAME = 'alice'
 const TOKEN = 'secret-token'
@@ -209,32 +209,21 @@ test('git output redaction removes tokens and URL userinfo', () => {
   assert.match(redacted, /https:\/\/\*\*\*@example\.test/)
 })
 
-test('clone roots prefer the session workspace, then the user directory, unless gitRoot is set', () => {
+test('clone roots prefer the session workspace over the shared user directory', () => {
   const home = join(tmpdir(), 'devstudio-dsh-home')
   const workspace = join(tmpdir(), 'devstudio-workspace')
-  const absolute = join(tmpdir(), 'abs-clones')
   const other = join(tmpdir(), 'other-project')
 
-  assert.deepEqual(resolveGitRoots(normalizeConfig({}), { home }), [
+  assert.deepEqual(resolveGitRoots({ home }), [
     { kind: 'default', path: join(home, 'devstudio', 'git') },
   ])
-  assert.deepEqual(resolveGitRoots(normalizeConfig({}), { home, workspaceRoot: workspace }), [
+  assert.deepEqual(resolveGitRoots({ home, workspaceRoot: workspace }), [
     { kind: 'workspace', path: join(workspace, '.devstudio', 'git') },
     { kind: 'default', path: join(home, 'devstudio', 'git') },
   ])
-  // An explicit absolute gitRoot beats every workspace.
-  assert.deepEqual(
-    resolveGitRoots(normalizeConfig({ coding: { gitRoot: absolute } }), { home, workspaceRoot: workspace }),
-    [{ kind: 'configured', path: absolute }],
-  )
-  // Relative values are rejected instead of being resolved against a base.
-  assert.throws(
-    () => resolveGitRoots(normalizeConfig({ coding: { gitRoot: 'repos' } }), { home, workspaceRoot: workspace }),
-    /必须是绝对路径/,
-  )
   // Other project workspaces are appended for lookup only.
   assert.deepEqual(
-    resolveGitRoots(normalizeConfig({}), { home, workspaceRoot: workspace, otherWorkspaces: [other] })[2],
+    resolveGitRoots({ home, workspaceRoot: workspace, otherWorkspaces: [other] })[2],
     { kind: 'workspace', path: join(other, '.devstudio', 'git') },
   )
 })

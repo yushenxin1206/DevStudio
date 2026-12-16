@@ -57,11 +57,10 @@ DevStudio 卡片。
    - **网关地址**：默认 `http://tpl.coding.udp.cntaiping.com/open-api`，通常保持默认；走公有云再改成 `https://{team}.coding.net/open-api`
    - **鉴权方式**：Token
    - **凭据引用**：保留 `CODING_ACCESS_TOKEN`，或改成你们约定的名称
-   - **Git 主机 / 代码存放目录**：`coding_git` 的凭据注入主机，以及从 CODING
-     拉取的代码默认存放目录（留空自动：有会话工作区就放工作区的
-     `.devstudio/git`，没有就放用户目录下的 `.dsh/devstudio/git`，如 Windows 的
-     `C:\Users\<用户名>\.dsh\devstudio\git`、macOS/Linux 的
-     `~/.dsh/devstudio/git`；填写时只接受绝对路径，填相对路径会直接报错）
+   - **Git 主机**：`coding_git` 只对该主机注入凭据；从 CODING 拉取的代码位置不用配，
+     自动跟着会话工作区走（有工作区就放工作区的 `.devstudio/git`，没有就放用户目录下的
+     `.dsh/devstudio/git`，如 Windows 的 `C:\Users\<用户名>\.dsh\devstudio\git`、
+     macOS/Linux 的 `~/.dsh/devstudio/git`）
    - **令牌用户名**：与访问令牌配套使用；真实模式必填，Mock 模式可留空
    - **访问令牌**：粘贴 CODING 访问令牌
    - **Action 白名单 / 返回字符上限**：一般保持默认；白名单默认包含 12 个 Action
@@ -92,8 +91,6 @@ logger 打一条 warning `[devstudio] git roots fallback session=… cwd=…`。
 | `cwd=/绝对路径`（不等于宿主进程 cwd）却没落到那里 | 异常，检查该路径是否和会话工作区一致 |
 | `cwd=` 宿主进程 cwd | 会话没有工作区（落到了宿主默认目录），按无工作区处理 |
 | `cwd=none` | 宿主没给出会话目录（没有挂工作目录服务，会话 header 也没有 `cwd`） |
-
-显式配置了「代码存放目录」（`gitRoot`）时只认它，上表不适用。
 
 ## 5. 确认插件加载成功和 health 正常
 

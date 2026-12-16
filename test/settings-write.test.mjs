@@ -28,9 +28,9 @@ test('host validation messages keep their field paths', () => {
 
 test('host volatility messages name the rejected field', () => {
   const summary = formatSettingsFailure({
-    message: 'Config field "coding.gitRoot" is not volatile',
+    message: 'Config field "coding.gitHost" is not volatile',
   })
-  assert.deepEqual(summary.fields, ['coding.gitRoot'])
+  assert.deepEqual(summary.fields, ['coding.gitHost'])
   assert.equal(summary.code, 'settings/rejected')
 })
 
@@ -60,7 +60,7 @@ test('a stale revision is re-read and retried once with the same ops', async () 
       return { ok: true, value: { revision } }
     },
   }
-  const ops = [{ op: 'set', path: ['coding', 'gitRoot'], value: '/Users/me/repos' }]
+  const ops = [{ op: 'set', path: ['coding', 'gitHost'], value: 'e.coding.udp.cntaiping.com' }]
   const result = await writeSettingsWithRetry(remote, 'devstudio', ops, 3)
   assert.equal(result.ok, true)
   assert.deepEqual(revisions, [3, 7])
@@ -89,16 +89,16 @@ test('non-conflict refusals are returned verbatim without a retry', async () => 
   assert.equal(result.error.code, 'settings/rejected')
 })
 
-test('the host schema accepts an internal git host and every documented gitRoot shape', () => {
+test('the host schema accepts the documented git host shapes and has no clone-root setting', () => {
   const cases = [
-    { gitHost: 'e.coding.udp.cntaiping.com', gitRoot: '' },
-    { gitHost: 'e.coding.udp.cntaiping.com:8443', gitRoot: '/Users/me/repos' },
-    { gitHost: 'https://e.coding.udp.cntaiping.com:8443', gitRoot: 'repos' },
+    { gitHost: 'e.coding.udp.cntaiping.com' },
+    { gitHost: 'e.coding.udp.cntaiping.com:8443' },
+    { gitHost: 'https://e.coding.udp.cntaiping.com:8443' },
   ]
   for (const coding of cases) {
     const result = Config['~standard'].validate({ coding })
     assert.equal(result.issues, undefined, JSON.stringify(coding))
   }
-  assert.equal(normalizeConfig({ coding: { gitRoot: '' } }).coding.gitRoot, '')
-  assert.equal(normalizeConfig({ coding: { gitRoot: '/Users/me/repos' } }).coding.gitRoot, '/Users/me/repos')
+  // The clone root is never configured: it follows the session workspace.
+  assert.equal('gitRoot' in normalizeConfig({ coding: { gitRoot: '/Users/me/repos' } }).coding, false)
 })

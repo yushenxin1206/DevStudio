@@ -35,7 +35,7 @@ export interface GitRunInput {
 }
 
 /** Why a root was chosen, so the tool result can say where the clone lives. */
-export type GitRootKind = 'configured' | 'workspace' | 'default'
+export type GitRootKind = 'workspace' | 'default'
 
 export interface GitRootChoice {
   kind: GitRootKind
@@ -52,7 +52,7 @@ export interface GitRunResult {
   directory?: string
   /** Root that received (or holds) the repository. */
   gitRoot: string
-  /** `configured`: explicit gitRoot; `workspace`: session workspace; `default`: DSH home. */
+  /** `workspace`: session workspace; `default`: DSH home. */
   rootKind: GitRootKind
   exitCode: number
   stdout: string

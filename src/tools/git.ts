@@ -19,11 +19,11 @@ const SUPPORTED = ['clone', 'fetch', 'pull', 'ls-remote'] as const
  */
 export function registerGitTool(ctx: Context, service: CodingService, _config: Config): void {
   // DSH home is fixed for the lifetime of the process; the roots are resolved
-  // per call because `gitRoot` and workspace settings are volatile config.
+  // per call because the session workspace is only known at call time.
   const home = resolveDshHome(profileHome(ctx))
   const logger = createLogger(ctx.get<Logger>('logger'))
   const runner = new GitRunner({
-    roots: (input) => gitRootsFor(ctx, service, home, logger, input),
+    roots: (input) => gitRootsFor(ctx, home, logger, input),
     host: () => service.liveConfig.coding.gitHost,
     credential: () => service.gitCredential(),
   })
@@ -38,9 +38,9 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
       'pull：获取并快进合并远端更新；',
       'ls-remote：查看远端引用，不克隆；',
       'repo：clone 和 ls-remote 填完整 http(s) 仓库地址，fetch/pull 填本地仓库名。',
-      'clone 落点优先级：显式配置的 gitRoot（只接受绝对路径）> 当前会话的工作区（<工作区>/.devstudio/git）> 用户目录下的 .dsh/devstudio/git。',
+      'clone 落点：当前会话的工作区（<工作区>/.devstudio/git）；会话没有工作区时落到用户目录下的 .dsh/devstudio/git。',
       'fetch/pull 会按仓库名在候选根目录中查找已 clone 的仓库。',
-      '返回字段：url 是原始仓库地址（clone/ls-remote），repo 是本地仓库名，directory 是仓库绝对目录，gitRoot 是所在根目录，rootKind 是落点类型（configured/workspace/default）；后续 fetch/pull 用 repo。',
+      '返回字段：url 是原始仓库地址（clone/ls-remote），repo 是本地仓库名，directory 是仓库绝对目录，gitRoot 是所在根目录，rootKind 是落点类型（workspace/default）；后续 fetch/pull 用 repo。',
     ].join(''),
     parameters: {
       type: 'object',
@@ -75,7 +75,7 @@ export function registerGitTool(ctx: Context, service: CodingService, _config: C
         gitRoot: { type: 'string', description: '仓库所在根目录的绝对路径。' },
         rootKind: {
           type: 'string',
-          description: '落点类型：configured（显式 gitRoot）、workspace（会话工作区）、default（用户目录）。',
+          description: '落点类型：workspace（会话工作区）、default（用户目录）。',
         },
         exitCode: { type: 'number' },
         stdout: { type: 'string' },
@@ -116,23 +116,11 @@ export interface GitRootOptions {
 }
 
 /**
- * Ordered roots for one call. An explicit `gitRoot` is the only root, so the
- * configured location never silently loses to a workspace; it must be absolute
- * and is never resolved against another base. Otherwise the session workspace is
- * the clone target, the shared DSH root is the next candidate, and other known
- * workspaces follow for fetch/pull lookups.
+ * Ordered roots for one call: the session workspace when it has a real one, then
+ * the shared DSH root. Other known workspaces follow so fetch/pull can still find
+ * earlier clones.
  */
-export function resolveGitRoots(config: Config, options: GitRootOptions = {}): GitRootChoice[] {
-  const configured = config.coding.gitRoot.trim()
-  if (configured) {
-    if (!isAbsolute(configured)) {
-      throw new CodingError(
-        'INVALID_ARGUMENT',
-        `代码存放目录必须是绝对路径（Windows 以盘符开头，如 C:\\Users\\<用户名>\\repos；macOS/Linux 以 / 开头），当前值：${configured}`,
-      )
-    }
-    return [{ kind: 'configured', path: resolve(configured) }]
-  }
+export function resolveGitRoots(options: GitRootOptions = {}): GitRootChoice[] {
   const roots: GitRootChoice[] = []
   if (options.workspaceRoot) {
     roots.push({ kind: 'workspace', path: join(resolve(options.workspaceRoot), '.devstudio', 'git') })
@@ -147,15 +135,13 @@ export function resolveGitRoots(config: Config, options: GitRootOptions = {}): G
 /** Live roots for the session behind one tool call. */
 async function gitRootsFor(
   ctx: Context,
-  service: CodingService,
   home: string,
   logger: Logger,
   input: GitRunInput,
 ): Promise<GitRootChoice[]> {
-  const config = service.liveConfig
   const cwd = sessionWorkingDirectory(ctx, input.session)
   const workspaceRoot = sessionWorkspaceRoot(cwd)
-  const roots = resolveGitRoots(config, {
+  const roots = resolveGitRoots({
     home,
     ...(workspaceRoot ? { workspaceRoot } : {}),
     otherWorkspaces: hostWorkspaces(ctx, workspaceRoot),

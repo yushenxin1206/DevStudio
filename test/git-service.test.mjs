@@ -80,7 +80,7 @@ async function setupRepos() {
   return { root, repos }
 }
 
-function makeHarness({ storedCredential, host, gitRoot, workingDirectoryCwd, logs }) {
+function makeHarness({ storedCredential, host, workingDirectoryCwd, logs }) {
   const tools = new Map()
   const credentials = {
     resolve: async () =>
@@ -130,20 +130,22 @@ function makeHarness({ storedCredential, host, gitRoot, workingDirectoryCwd, log
       mode: 'mock',
       tokenRef: 'CODING_ACCESS_TOKEN',
       gitHost: host,
-      ...(gitRoot === undefined ? {} : { gitRoot }),
     },
   })
   return tools
 }
 
 async function cloneOnce({ storedCredential, repos, port, root }) {
-  const gitRoot = join(root, `clones-${Math.random().toString(36).slice(2)}`)
-  const tools = makeHarness({ storedCredential, host: `127.0.0.1:${port}`, gitRoot })
+  const tools = makeHarness({
+    storedCredential,
+    host: `127.0.0.1:${port}`,
+    workingDirectoryCwd: root,
+  })
   const tool = tools.get('coding_git')
   assert.ok(tool, 'coding_git registered')
   return tool.execute(
     { action: 'clone', repo: `http://127.0.0.1:${port}/repo.git` },
-    { agent: { id: 'git-service-test' } },
+    { agent: { id: 'git-service-test', session: { id: 'git-service-test' } } },
   )
 }
 
@@ -326,41 +328,6 @@ test('coding_git ignores a session cwd that is only the host cwd', async (t) => 
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
   }
-})
-
-test('coding_git uses an explicit gitRoot before any workspace', async (t) => {
-  if (!hasGit(t)) return
-  const workspace = await mkdtemp(join(tmpdir(), 'devstudio-git-workspace-'))
-  const pinned = await mkdtemp(join(tmpdir(), 'devstudio-git-pinned-'))
-  const result = await cloneLanding(
-    {
-      storedCredential: LANDING_CREDENTIAL,
-      host: '127.0.0.1:1',
-      gitRoot: pinned,
-    },
-    { sessionCwd: workspace },
-  )
-  assert.notEqual(result.exitCode, 0)
-  assert.equal(result.rootKind, 'configured')
-  assert.equal(result.gitRoot, pinned)
-  assert.equal(result.directory, join(pinned, 'repo'))
-})
-
-test('coding_git rejects a relative gitRoot instead of resolving it', async () => {
-  const tools = makeHarness({
-    storedCredential: LANDING_CREDENTIAL,
-    host: '127.0.0.1:1',
-    gitRoot: 'repos',
-  })
-  const tool = tools.get('coding_git')
-  assert.ok(tool, 'coding_git registered')
-  await assert.rejects(
-    tool.execute(
-      { action: 'clone', repo: 'http://127.0.0.1:1/repo.git' },
-      { agent: { id: 'git-relative-test' } },
-    ),
-    /必须是绝对路径/,
-  )
 })
 
 test('coding_git clones with a token + username credential', async (t) => {

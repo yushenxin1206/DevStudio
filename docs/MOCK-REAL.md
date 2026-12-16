@@ -17,8 +17,7 @@
 | `pageSize` | `50` | 否 | 迭代、事项列表的分页大小 |
 | `maxPages` | `10` | 否 | 列表最多翻页数 |
 | `timeoutMs` | `15000` | 否 | 单次网关请求超时，单位毫秒 |
-| `gitHost` | `e.coding.udp.cntaiping.com` | 否 | `coding_git` 只对该主机注入凭据，其它主机一律拒绝 |
-| `gitRoot` | 空（自动） | 否 | 从 CODING 拉取的代码的默认存放目录，只接受绝对路径。留空：有会话工作区时用 `<工作区>/.devstudio/git`，否则用用户目录下的 `.dsh/devstudio/git`（Windows `C:\Users\<用户名>\.dsh\devstudio\git`，macOS/Linux `~/.dsh/devstudio/git`）；填相对路径会直接报错 |
+| `gitHost` | `e.coding.udp.cntaiping.com` | 否 | `coding_git` 只对该主机注入凭据，其它主机一律拒绝；clone 落点不配置，自动跟着会话工作区走（有工作区用 `<工作区>/.devstudio/git`，否则用用户目录下的 `.dsh/devstudio/git`，即 Windows `C:\Users\<用户名>\.dsh\devstudio\git`、macOS/Linux `~/.dsh/devstudio/git`） |
 
 ### `cache`
 
@@ -205,7 +204,8 @@ Mock 和真实客户端都使用文档中的 `Response.Error.Code`：
   事项类型和事项编号自行组装。
 - Git：另注册只读工具 `coding_git`，支持 clone/fetch/pull/ls-remote/status/log/
   branch/checkout/switch；不支持 push 或任何写远端操作。它只在 `gitHost` 匹配时
-  由服务端注入用户名和令牌，地址与输出都不含凭据，且所有仓库必须位于 `gitRoot` 下。
+  由服务端注入用户名和令牌，地址与输出都不含凭据，且所有仓库都落在会话工作区（或用户目录
+  下的共享根）里。
 - Action 白名单：配置项 `coding.actionWhitelist`，默认是第 5 节的 12 个 Action。
   可在插件配置页逐行编辑；不在白名单中的 Action 会在发请求前直接拒绝。
 - 返回值：统一为 `{ action, data, truncated? }`；`data` 是 CODING 原始 `Response`
