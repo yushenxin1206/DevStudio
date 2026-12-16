@@ -37,6 +37,28 @@ function titleService(renames) {
   }
 }
 
+/** Title service with the host's read side, so a reset title is observable. */
+function trackingTitleService() {
+  const renames = []
+  const titles = new Map()
+  return {
+    renames,
+    titles,
+    rename(session, title) {
+      renames.push({ session, title })
+      titles.set(session, { title, source: { kind: 'user' } })
+      return { title }
+    },
+    get(session) {
+      return titles.get(session)
+    },
+    /** Stand-in for the host replacing the title with generated text. */
+    lose(session, title, kind = 'fallback') {
+      titles.set(session, { title, source: { kind } })
+    },
+  }
+}
+
 function makeAgent(sessionId = 'session-1') {
   const agent = {
     id: sessionId,
@@ -64,8 +86,22 @@ function makeHostWorkspace(path = '/tmp/host-workspace') {
   return workspace
 }
 
-function makeCtx({ sessionTitle, agent = makeAgent(), live, created = [], workspace, registry, persistence } = {}) {
+function makeCtx({
+  sessionTitle,
+  agent = makeAgent(),
+  live,
+  created = [],
+  workspace,
+  registry,
+  persistence,
+  listeners = {},
+  sessions,
+} = {}) {
   return {
+    on(event, listener) {
+      listeners[event] = listener
+    },
+    sessions: sessions ?? { get: () => undefined },
     get(name) {
       if (name === 'sessionTitle') return sessionTitle
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'chat' }) }
@@ -264,6 +300,148 @@ test('a resumed bound conversation is retitled from its binding', async () => {
   await listeners['agent/created']({ agent: makeAgent('session-9') })
 
   assert.deepEqual(renames.map((entry) => entry.title), ['[proj#217] 验收标准'])
+})
+
+/** Bind one issue conversation and return the host's Session-shaped object. */
+async function boundSession(service, sessionId = 'session-1') {
+  await putBinding(service.kvStore, {
+    sessionId,
+    team: '',
+    project: 'proj',
+    issueCode: 101,
+    issueType: 'DEFECT',
+    title: '登录失败',
+    updatedAt: Date.now(),
+  })
+  return { id: sessionId, header: { cwd: '/tmp/host-workspace' } }
+}
+
+test('moving a bound conversation to another workspace restores its issue title', async () => {
+  const service = makeService()
+  const session = await boundSession(service)
+  const titles = trackingTitleService()
+  titles.lose(session, '登录失败', 'fallback')
+  const listeners = {}
+  const ctx = makeCtx({
+    sessionTitle: titles,
+    listeners,
+    sessions: { get: (id) => (id === session.id ? session : undefined) },
+  })
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  await listeners['session/event'](session, { type: 'workspace-root/change', data: { cwd: '/tmp/other-workspace' } })
+
+  assert.deepEqual(titles.renames, [{ session, title: '[proj#101] 登录失败' }])
+})
+
+test('an automatic title after the move never replaces the issue title', async () => {
+  const service = makeService()
+  const session = await boundSession(service)
+  const titles = trackingTitleService()
+  const listeners = {}
+  const ctx = makeCtx({
+    sessionTitle: titles,
+    listeners,
+    sessions: { get: (id) => (id === session.id ? session : undefined) },
+  })
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  // The host's title provider generates from the first message after a move.
+  titles.lose(session, '登录失败', 'provider')
+  await listeners['session/event'](session, { type: 'session/title', data: { source: { kind: 'provider' } } })
+
+  assert.deepEqual(titles.renames, [{ session, title: '[proj#101] 登录失败' }])
+})
+
+test('the first message after a move converges on the issue title', async () => {
+  const service = makeService()
+  const session = await boundSession(service)
+  const titles = trackingTitleService()
+  const listeners = {}
+  const ctx = makeCtx({
+    sessionTitle: titles,
+    listeners,
+    sessions: { get: (id) => (id === session.id ? session : undefined) },
+  })
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  titles.lose(session, '登录失败', 'fallback')
+  await listeners['session/event'](session, { type: 'user/message', data: { source: { kind: 'user' } } })
+
+  assert.deepEqual(titles.renames, [{ session, title: '[proj#101] 登录失败' }])
+})
+
+test('a prompt with the correct title is left alone', async () => {
+  const service = makeService()
+  const session = await boundSession(service)
+  const titles = trackingTitleService()
+  titles.titles.set(session, { title: '[proj#101] 登录失败', source: { kind: 'user' } })
+  const listeners = {}
+  const ctx = makeCtx({ sessionTitle: titles, listeners })
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  await listeners['session/event'](session, { type: 'user/message', data: { source: { kind: 'user' } } })
+
+  assert.deepEqual(titles.renames, [])
+})
+
+test('an explicit user rename is not fought by the bound title', async () => {
+  const service = makeService()
+  const session = await boundSession(service)
+  const titles = trackingTitleService()
+  const listeners = {}
+  const ctx = makeCtx({ sessionTitle: titles, listeners })
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  titles.lose(session, '我的名字', 'user')
+  await listeners['session/event'](session, { type: 'session/title', data: { source: { kind: 'user' } } })
+
+  assert.deepEqual(titles.renames, [])
+})
+
+test('a rebuilt agent retitles the exact live session, not a stale one', async () => {
+  const service = makeService()
+  const stale = makeAgent('session-9')
+  const liveSession = { id: 'session-9', header: { cwd: '/tmp/host-workspace' } }
+  const titles = trackingTitleService()
+  const listeners = {}
+  const ctx = makeCtx({
+    sessionTitle: titles,
+    listeners,
+    sessions: { get: (id) => (id === liveSession.id ? liveSession : undefined) },
+  })
+  await putBinding(service.kvStore, {
+    sessionId: 'session-9',
+    team: '',
+    project: 'proj',
+    issueCode: 217,
+    issueType: 'REQUIREMENT',
+    title: '验收标准',
+    updatedAt: Date.now(),
+  })
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  await listeners['agent/created']({ agent: stale })
+
+  assert.deepEqual(titles.renames, [{ session: liveSession, title: '[proj#217] 验收标准' }])
+})
+
+test('a move that kept the issue title does not append a duplicate', async () => {
+  const service = makeService()
+  const session = await boundSession(service)
+  const titles = trackingTitleService()
+  titles.titles.set(session, { title: '[proj#101] 登录失败', source: { kind: 'user' } })
+  const listeners = {}
+  const ctx = makeCtx({
+    sessionTitle: titles,
+    listeners,
+    sessions: { get: (id) => (id === session.id ? session : undefined) },
+  })
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  await listeners['session/event'](session, { type: 'workspace-root/change', data: { cwd: '/tmp/other-workspace' } })
+
+  assert.deepEqual(titles.renames, [])
 })
 
 test('opening a new conversation logs every node of the chain', async () => {

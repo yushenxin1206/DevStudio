@@ -127,6 +127,31 @@ export function issueSessionTitle(project: string, code: number, title: string):
 }
 
 /**
+ * The exact live Session for an identity. A moved or rebuilt conversation can
+ * hand this plugin an Agent whose Session object is no longer the one the host
+ * store publishes; `sessionTitle.rename` accepts only that exact object.
+ */
+function liveSessionOf(ctx: Context, sessionId: string | undefined, fallback: unknown): unknown {
+  if (typeof sessionId !== 'string' || sessionId === '') return fallback
+  const sessions = ctx.sessions as { get?(id: string): unknown } | undefined
+  try {
+    return sessions?.get?.(sessionId) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
+/** Latest accepted title of one live Session, when the host can report it. */
+function currentSessionTitle(titles: SessionTitleServiceLike, session: unknown): string | undefined {
+  if (typeof titles.get !== 'function') return undefined
+  try {
+    return titles.get(session)?.title
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Name the conversation after its issue. Best effort: the title is only a
  * label in the host session list, so a deployment without the session-title
  * service, or a rejected rename, must not fail the conversation just opened.
@@ -139,19 +164,60 @@ export function applyIssueTitle(
   issue: { project: string; issueCode: number; title: string },
   logger?: Pick<SessionLogger, 'warn'>,
 ): boolean {
+  return applyIssueTitleToSession(
+    ctx,
+    liveSessionOf(ctx, agent.session?.id, agent.session),
+    issue,
+    logger,
+  )
+}
+
+function applyIssueTitleToSession(
+  ctx: Context,
+  session: unknown,
+  issue: { project: string; issueCode: number; title: string },
+  logger?: Pick<SessionLogger, 'warn'>,
+): boolean {
+  if (session === undefined || session === null) return false
   let titles: SessionTitleServiceLike | undefined
   try {
     titles = ctx.get<SessionTitleServiceLike>('sessionTitle')
   } catch {
     return false
   }
-  if (typeof titles?.rename !== 'function' || agent.session === undefined) return false
+  if (typeof titles?.rename !== 'function') return false
+  const title = issueSessionTitle(issue.project, issue.issueCode, issue.title)
+  // Retitling is event-driven, so a move or rebuild can reach here repeatedly.
+  // Skip the append when the log already says the same thing.
+  if (currentSessionTitle(titles, session) === title) return true
   try {
-    titles.rename(agent.session, issueSessionTitle(issue.project, issue.issueCode, issue.title))
+    titles.rename(session, title)
     return true
   } catch (error) {
     logger?.warn('session title rename failed', { error: String((error as Error)?.message ?? error) })
     return false
+  }
+}
+
+/**
+ * Restore the issue title of one bound Session from its durable binding. The
+ * title can fall back to host-generated text when the Session moves to another
+ * workspace or its Agent is rebuilt, so these events re-derive it instead of
+ * trusting the earlier rename.
+ */
+async function retitleBoundSession(
+  ctx: Context,
+  service: CodingService,
+  sessionId: string,
+  session: unknown,
+  logger?: Pick<SessionLogger, 'warn'>,
+): Promise<void> {
+  try {
+    const binding = await getBindingBySession(service.kvStore, sessionId)
+    if (!binding) return
+    applyIssueTitleToSession(ctx, liveSessionOf(ctx, sessionId, session), binding, logger)
+  } catch (error) {
+    logger?.warn('issue session title restore failed', { error: String((error as Error)?.message ?? error) })
   }
 }
 
@@ -170,6 +236,12 @@ export function renderIssueContext(input: { project: string; code: number; type:
 }
 
 export const ISSUE_CONTEXT_SECTION = 'devstudio.issue-context'
+
+/** The event fields this plugin reads from the host's `session/event` feed. */
+interface SessionEventLike {
+  type?: string
+  data?: { source?: { kind?: string } }
+}
 
 /**
  * Register the facts as a system-prompt section scoped to one agent, so they
@@ -209,6 +281,34 @@ export function registerIssueContextOnAgentCreate(
       applyIssueTitle(ctx, agent, binding, logger)
     } catch (error) {
       logger?.warn('issue context registration failed', { error: String((error as Error)?.message ?? error) })
+    }
+  })
+
+  // Moving a Session to another workspace, and sending the first message after
+  // that move, can reset its title: the host rebuilds the Agent, or its title
+  // service replaces the pinned title with a fallback/provider one. Both events
+  // carry the durable Session identity, so derive the issue title again from the
+  // binding instead of relying on the earlier rename.
+  ctx.on?.('session/event', (session: { id?: string }, event: SessionEventLike) => {
+    const sessionId = session?.id
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    if (event.type === 'workspace-root/change') {
+      return retitleBoundSession(ctx, service, sessionId, session, logger)
+    }
+    if (event.type === 'session/title' && event.data?.source?.kind !== 'user') {
+      return retitleBoundSession(ctx, service, sessionId, session, logger)
+    }
+    // The first prompt after a move can be the moment the host swaps in a
+    // generated title. Re-check here, but only where the host can report the
+    // current title, so an unchanged title never appends an event per prompt.
+    if (event.type === 'user/message' && event.data?.source?.kind === 'user') {
+      let readable = false
+      try {
+        readable = typeof ctx.get<SessionTitleServiceLike>('sessionTitle')?.get === 'function'
+      } catch {
+        readable = false
+      }
+      if (readable) return retitleBoundSession(ctx, service, sessionId, session, logger)
     }
   })
 }

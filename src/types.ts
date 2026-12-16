@@ -52,6 +52,8 @@ export interface PromptRegistryLike {
  */
 export interface SessionTitleServiceLike {
   rename(session: unknown, title: string): unknown
+  /** Latest accepted title; optional so a deployment without it stays usable. */
+  get?(session: unknown): { title?: string; source?: { kind?: string } } | undefined
 }
 
 export interface Agent {
@@ -188,8 +190,8 @@ export interface Context {
   credentials?: CredentialProviderLike
   storage: unknown
   webServer: WebServerLike
-  /** Cordis event listener registration (waterfall capable). */
-  on?(event: string, listener: (payload: any, next: () => Promise<any>) => any): unknown
+  /** Cordis event listener registration (waterfall capable, event-specific arity). */
+  on?(event: string, listener: (...args: any[]) => any): unknown
   /** Cordis synchronous event broadcast. */
   emit?(event: string, ...args: any[]): void
   /** Cordis awaited event broadcast (all listener promises settle). */
