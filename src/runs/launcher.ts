@@ -2,9 +2,17 @@ import { randomUUID } from 'node:crypto'
 import type { Config } from '../config.js'
 import type { IssueBinding, IssueDetail } from '../domain.js'
 import { CodingError } from '../coding/errors.js'
+import type { Logger } from '../logging.js'
 import type { Agent, AgentHandle, Context, PromptRegistryLike, SessionTitleServiceLike, UserMessage } from '../types.js'
 import { bindingKey, getBinding, getBindingBySession, putBinding, sessionBindingKey } from './bindings.js'
 import type { CodingService } from '../service.js'
+
+/**
+ * Logger seam for session orchestration: warnings, plus the key-operation
+ * channel the daily log file keeps. Structurally satisfied by the plugin
+ * logger; a test stub may pass only `warn`.
+ */
+type SessionLogger = Pick<Logger, 'warn' | 'op'>
 
 /**
  * Model-facing context for an opened issue, attributed to this plugin instead
@@ -74,15 +82,17 @@ interface WorkspaceControllerLike {
  * Workspace the sidebar lists first. The default lookup can create that
  * Workspace on an installation that never opened the sidebar, which is exactly
  * what the host does on its own first session; otherwise it is a pure read.
- * @returns undefined when this deployment has no Workspace registry, so there
- *   is no grouping to join and the session keeps the host's own directory.
+ * `source` is recorded in the log so a report can tell which branch produced the
+ * landing directory.
+ * @returns `workspace` undefined when this deployment has no Workspace registry,
+ *   so there is no grouping to join and the session keeps the host's own directory.
  */
 async function resolveHostWorkspace(
   ctx: Context,
-  logger?: { warn(...args: unknown[]): void },
-): Promise<WorkspaceLike | undefined> {
+  logger?: Pick<SessionLogger, 'warn'>,
+): Promise<{ workspace?: WorkspaceLike; source: 'default' | 'registry-head' | 'none' }> {
   const registry = ctx.get<WorkspaceRegistryLike>('workspaceRegistry')
-  if (typeof registry?.list !== 'function') return undefined
+  if (typeof registry?.list !== 'function') return { source: 'none' }
   let controller: WorkspaceControllerLike | undefined
   try {
     controller = ctx.get<WorkspaceControllerLike>('workspaceController')
@@ -94,15 +104,16 @@ async function resolveHostWorkspace(
       const initial = await controller.initializeDefault(new AbortController().signal)
       const id = initial?.workspace?.workspaceId
       const entity = typeof id === 'string' ? registry.get?.(id) : undefined
-      if (entity) return entity
+      if (entity) return { workspace: entity, source: 'default' }
     } catch (error) {
       logger?.warn('default workspace lookup failed', { error: errorMessage(error) })
     }
   }
   try {
-    return registry.list()[0]
+    const head = registry.list()[0]
+    return head === undefined ? { source: 'none' } : { workspace: head, source: 'registry-head' }
   } catch {
-    return undefined
+    return { source: 'none' }
   }
 }
 
@@ -126,7 +137,7 @@ export function applyIssueTitle(
   ctx: Context,
   agent: Agent,
   issue: { project: string; issueCode: number; title: string },
-  logger?: { warn(...args: unknown[]): void },
+  logger?: Pick<SessionLogger, 'warn'>,
 ): boolean {
   let titles: SessionTitleServiceLike | undefined
   try {
@@ -182,7 +193,7 @@ export function registerIssuePrompt(agent: Agent, text: string): boolean {
 export function registerIssueContextOnAgentCreate(
   ctx: Context,
   service: CodingService,
-  logger?: { warn(...args: unknown[]): void },
+  logger?: SessionLogger,
 ): void {
   ctx.on?.('agent/created', async (payload: { agent?: Agent }) => {
     try {
@@ -205,8 +216,12 @@ export function registerIssueContextOnAgentCreate(
 /**
  * Create or reuse the single long-lived conversation for one issue. Reopening
  * an issue never creates a second session; a new session is only created when
- * no durable binding exists. There is no demo agent: an unavailable model is
- * reported explicitly instead of fabricating a response.
+ * no durable binding exists, or when the bound session is gone from the host
+ * store. There is no demo agent: an unavailable model is reported explicitly
+ * instead of fabricating a response.
+ *
+ * The chain logs its key nodes (`op`) and its failing stage (`warn`) so a
+ * "nothing happened" report can be diagnosed from `<DSH_HOME>/devstudio/logs`.
  */
 export async function ensureIssueSession(
   ctx: Context,
@@ -214,98 +229,197 @@ export async function ensureIssueSession(
   runtime: SessionRuntime,
   config: Config,
   input: { project: string; issueCode: number },
-  logger?: { warn(...args: unknown[]): void },
+  logger?: SessionLogger,
 ): Promise<{ sessionId: string; created: boolean; issue: { code: number; type: string; title: string } }> {
-  const existing = await getBinding(service.kvStore, config.coding.team, input.project, input.issueCode)
-  if (existing) {
-    // A conversation that is already live keeps its name in step with the issue
-    // without waiting for the next resume.
-    const live = ctx.agents?.get?.(existing.sessionId)
-    if (live) applyIssueTitle(ctx, live, existing, logger)
-    return {
-      sessionId: existing.sessionId,
-      created: false,
-      issue: { code: existing.issueCode, type: existing.issueType, title: existing.title },
-    }
-  }
+  let stage = 'binding'
+  try {
+    logger?.op('issue conversation open', {
+      project: input.project,
+      issueCode: input.issueCode,
+      team: config.coding.team,
+      mode: config.coding.mode,
+    })
 
-  if (config.coding.mode === 'real') {
-    const auth = await service.authState()
-    if (!auth.configured) {
+    const existing = await getBinding(service.kvStore, config.coding.team, input.project, input.issueCode)
+    if (existing) {
+      stage = 'binding-verify'
+      const stored = await storedSessionExists(ctx, existing.sessionId)
+      if (stored !== false) {
+        // A conversation that is already live keeps its name in step with the
+        // issue without waiting for the next resume.
+        const live = ctx.agents?.get?.(existing.sessionId)
+        if (live) applyIssueTitle(ctx, live, existing, logger)
+        logger?.op('issue conversation reused', {
+          project: input.project,
+          issueCode: input.issueCode,
+          sessionId: existing.sessionId,
+          live: live !== undefined,
+          verified: stored === true,
+        })
+        return {
+          sessionId: existing.sessionId,
+          created: false,
+          issue: { code: existing.issueCode, type: existing.issueType, title: existing.title },
+        }
+      }
+      // The bound conversation no longer exists (deleted by the user, or a
+      // wiped history). Handing its id back would make the client open nothing
+      // at all, forever; dropping the binding lets this click heal the issue.
+      logger?.op('stale issue conversation binding dropped', {
+        project: input.project,
+        issueCode: input.issueCode,
+        sessionId: existing.sessionId,
+      })
+      await service.kvStore.delete(bindingKey(config.coding.team, input.project, input.issueCode))
+      await service.kvStore.delete(sessionBindingKey(existing.sessionId))
+    }
+
+    stage = 'auth'
+    if (config.coding.mode === 'real') {
+      const auth = await service.authState()
+      if (!auth.configured) {
+        throw new CodingError(
+          'AUTH_REQUIRED',
+          `真实 CODING 模式缺少令牌：请为凭据 ${config.coding.tokenRef} 配置访问令牌。`,
+        )
+      }
+    }
+
+    stage = 'issue'
+    const detail = (await service.getIssue(input.project, input.issueCode)).value
+    // The host decides where a conversation lives: join the Workspace it would
+    // use itself, so the session is grouped exactly like a sidebar-created one.
+    stage = 'workspace'
+    const resolution = await resolveHostWorkspace(ctx, logger)
+    const workspace = resolution.workspace
+    logger?.op('session workspace resolved', {
+      project: input.project,
+      issueCode: input.issueCode,
+      source: resolution.source,
+      ...(workspace === undefined ? {} : { workspaceId: workspace.id, path: workspace.path }),
+    })
+    const sessionId = `ds-${randomUUID()}`
+    const binding: IssueBinding = {
+      sessionId,
+      team: config.coding.team,
+      project: input.project,
+      issueCode: detail.code,
+      issueType: detail.type,
+      title: detail.title,
+      updatedAt: Date.now(),
+    }
+
+    if (!ctx.agents?.create) {
+      throw new CodingError('DSH_UNAVAILABLE', '当前 DSH 未提供 Agent 服务，无法启动真实 Agent')
+    }
+    stage = 'model'
+    const model = requireDefaultModel(ctx)
+    stage = 'preset'
+    const composition = await composeDefaultPreset(ctx, logger)
+
+    stage = 'agent-create'
+    let handle: AgentHandle
+    try {
+      handle = await ctx.agents.create({
+        sessionId,
+        agentOptions: {
+          provider: model.provider,
+          model: model.model,
+          ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
+        },
+        meta: {
+          ...(workspace === undefined ? {} : { cwd: workspace.path }),
+          ...(composition === undefined ? {} : { agentPreset: composition.agentPreset }),
+        },
+        ...(composition === undefined ? {} : { setup: composition.setup }),
+      })
+    } catch (error) {
       throw new CodingError(
-        'AUTH_REQUIRED',
-        `真实 CODING 模式缺少令牌：请为凭据 ${config.coding.tokenRef} 配置访问令牌。`,
+        'DSH_UNAVAILABLE',
+        `无法创建 Agent 会话：${errorMessage(error)}。请在 DSH 中配置可用模型后重试。`,
       )
     }
-  }
-
-  const detail = (await service.getIssue(input.project, input.issueCode)).value
-  // The host decides where a conversation lives: join the Workspace it would
-  // use itself, so the session is grouped exactly like a sidebar-created one.
-  const workspace = await resolveHostWorkspace(ctx, logger)
-  const sessionId = `ds-${randomUUID()}`
-  const binding: IssueBinding = {
-    sessionId,
-    team: config.coding.team,
-    project: input.project,
-    issueCode: detail.code,
-    issueType: detail.type,
-    title: detail.title,
-    updatedAt: Date.now(),
-  }
-
-  if (!ctx.agents?.create) {
-    throw new CodingError('DSH_UNAVAILABLE', '当前 DSH 未提供 Agent 服务，无法启动真实 Agent')
-  }
-  const model = requireDefaultModel(ctx)
-  const composition = await composeDefaultPreset(ctx, logger)
-
-  let handle: AgentHandle
-  try {
-    handle = await ctx.agents.create({
+    logger?.op('issue conversation created', {
+      project: input.project,
+      issueCode: input.issueCode,
       sessionId,
-      agentOptions: {
-        provider: model.provider,
-        model: model.model,
-        ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
-      },
-      meta: {
-        ...(workspace === undefined ? {} : { cwd: workspace.path }),
-        ...(composition === undefined ? {} : { agentPreset: composition.agentPreset }),
-      },
-      ...(composition === undefined ? {} : { setup: composition.setup }),
+      ...(workspace === undefined ? {} : { workspaceId: workspace.id }),
     })
-  } catch (error) {
-    throw new CodingError(
-      'DSH_UNAVAILABLE',
-      `无法创建 Agent 会话：${errorMessage(error)}。请在 DSH 中配置可用模型后重试。`,
-    )
-  }
 
-  runtime.track(sessionId, handle)
+    runtime.track(sessionId, handle)
+    try {
+      // Same two steps the host performs for `session.create({ workspaceId })`:
+      // the Workspace path becomes the session cwd, then membership is written.
+      stage = 'workspace-attach'
+      if (workspace !== undefined) await attachSession(workspace, sessionId)
+      stage = 'binding-write'
+      await putBinding(service.kvStore, binding)
+      stage = 'title'
+      const titled = applyIssueTitle(ctx, handle.agent, binding, logger)
+      logger?.op('issue session title written', {
+        project: input.project,
+        issueCode: input.issueCode,
+        sessionId,
+        applied: titled,
+        title: issueSessionTitle(binding.project, binding.issueCode, binding.title),
+      })
+      stage = 'context'
+      const facts = renderIssueContext({ project: input.project, code: detail.code, type: detail.type })
+      // Preferred: a per-agent prompt section, invisible to the transcript. Only a
+      // host without a prompt registry falls back to a sourced context message.
+      if (!registerIssuePrompt(handle.agent, facts)) handle.agent.inject(makeContextMessage(facts))
+    } catch (error) {
+      await service.kvStore.delete(bindingKey(config.coding.team, input.project, input.issueCode))
+      await service.kvStore.delete(sessionBindingKey(sessionId))
+      await handle.dispose().catch(() => undefined)
+      // A workspace-attach rejection already names its own failure.
+      if (error instanceof CodingError) throw error
+      throw new CodingError('DSH_UNAVAILABLE', `Agent 会话已创建但写入事项上下文失败：${errorMessage(error)}`)
+    }
+
+    return {
+      sessionId,
+      created: true,
+      issue: { code: detail.code, type: detail.type, title: detail.title },
+    }
+  } catch (error) {
+    logger?.warn('issue conversation open failed', {
+      stage,
+      project: input.project,
+      issueCode: input.issueCode,
+      ...(error instanceof CodingError ? { code: error.code } : {}),
+      error: errorMessage(error),
+    })
+    throw error
+  }
+}
+
+/**
+ * Host persistence seam (`@deepseek-ai/dsh-session-persistence`): a header-only
+ * observation that does not read the event log or take write ownership.
+ */
+interface SessionPersistenceLike {
+  stat?(id: string): Promise<unknown | undefined>
+}
+
+/**
+ * Whether the host still stores one session. `undefined` means this deployment
+ * cannot answer (no persistence service, or the probe failed), and an
+ * unverifiable binding is always kept: dropping a live conversation would be
+ * worse than a stale id.
+ */
+async function storedSessionExists(ctx: Context, sessionId: string): Promise<boolean | undefined> {
+  let persistence: SessionPersistenceLike | undefined
   try {
-    // Same two steps the host performs for `session.create({ workspaceId })`:
-    // the Workspace path becomes the session cwd, then membership is written.
-    if (workspace !== undefined) await attachSession(workspace, sessionId)
-    await putBinding(service.kvStore, binding)
-    applyIssueTitle(ctx, handle.agent, binding, logger)
-    const facts = renderIssueContext({ project: input.project, code: detail.code, type: detail.type })
-    // Preferred: a per-agent prompt section, invisible to the transcript. Only a
-    // host without a prompt registry falls back to a sourced context message.
-    if (!registerIssuePrompt(handle.agent, facts)) handle.agent.inject(makeContextMessage(facts))
-  } catch (error) {
-    await service.kvStore.delete(bindingKey(config.coding.team, input.project, input.issueCode))
-    await service.kvStore.delete(sessionBindingKey(sessionId))
-    await handle.dispose().catch(() => undefined)
-    // A workspace-attach rejection already names its own failure.
-    if (error instanceof CodingError) throw error
-    throw new CodingError('DSH_UNAVAILABLE', `Agent 会话已创建但写入事项上下文失败：${errorMessage(error)}`)
+    persistence = ctx.get<SessionPersistenceLike>('sessionPersistence')
+  } catch {
+    return undefined
   }
-
-  return {
-    sessionId,
-    created: true,
-    issue: { code: detail.code, type: detail.type, title: detail.title },
+  if (typeof persistence?.stat !== 'function') return undefined
+  try {
+    return (await persistence.stat(sessionId)) !== undefined
+  } catch {
+    return undefined
   }
 }
 

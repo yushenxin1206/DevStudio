@@ -36,7 +36,7 @@ export function apply(ctx: any): void {
         key: PANEL_ID,
         order: 20,
         inject: () => ({
-          openSession: (sessionId: string) => ctx.uiWorkspace.openSession(sessionId),
+          openSession: (sessionId: string) => openSessionInChat(ctx, sessionId),
         }),
       },
       Workbench,
@@ -95,6 +95,49 @@ export function apply(ctx: any): void {
       ),
     'devstudio: config page',
   )
+}
+
+const OPEN_SESSION_RETRIES = 3
+const OPEN_SESSION_RETRY_MS = 250
+
+/**
+ * Hand one session to the native chat. `uiWorkspace.openSession()` throws
+ * synchronously for an id the client Session catalog has not listed yet — the
+ * conversation this plugin just created, or one outside the loaded list pages —
+ * and that throw used to disappear inside the async click handler, so the panel
+ * never moved. Pull the catalog and retry, then let the caller report the
+ * failure instead of swallowing it.
+ */
+async function openSessionInChat(ctx: any, sessionId: string): Promise<void> {
+  let lastError: unknown
+  for (let attempt = 0; attempt <= OPEN_SESSION_RETRIES; attempt += 1) {
+    try {
+      // Awaited on purpose: the host's call is synchronous today, but awaiting
+      // also catches a rejected promise if a future host makes it async.
+      await ctx.uiWorkspace.openSession(sessionId)
+      return
+    } catch (error) {
+      lastError = error
+      if (!isUnknownSession(error) || attempt === OPEN_SESSION_RETRIES) break
+      await refreshSessionCatalog(ctx)
+      await new Promise((resolve) => setTimeout(resolve, OPEN_SESSION_RETRY_MS * (attempt + 1)))
+    }
+  }
+  throw lastError
+}
+
+/** The host's `sessions.retain: unknown session <id>` refusal. */
+function isUnknownSession(error: unknown): boolean {
+  return /unknown session/i.test(String((error as Error)?.message ?? error))
+}
+
+/** Best effort: force one Session-list pull so a just-created id becomes known. */
+async function refreshSessionCatalog(ctx: any): Promise<void> {
+  try {
+    await ctx.get?.('sessions')?.refresh?.()
+  } catch {
+    // The retry still runs; the caller reports the original failure.
+  }
 }
 
 function missingSettingsReason(): { code: string; message: string } {

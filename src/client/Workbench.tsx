@@ -16,6 +16,7 @@ import {
   openConversation,
   openRelated,
   refreshCurrent,
+  reportOpenFailure,
   retryRelations,
   selectIssue,
   selectIteration,
@@ -29,7 +30,8 @@ import {
 import { workspaceCss } from './styles.js'
 
 export interface WorkbenchProps {
-  openSession: (sessionId: string) => void
+  /** Hand a session to the native chat; it may reject when DSH cannot open the id. */
+  openSession: (sessionId: string) => void | Promise<void>
 }
 
 const SCOPE_PANE_ID = 'devstudio-scope-pane'
@@ -81,7 +83,14 @@ export function Workbench({ openSession }: WorkbenchProps) {
 
   const onOpenConversation = async () => {
     const sessionId = await openConversation()
-    if (sessionId) openSession(sessionId)
+    if (!sessionId) return
+    try {
+      await openSession(sessionId)
+    } catch (error) {
+      // Without this the rejection died in the click handler and the panel
+      // looked unresponsive.
+      reportOpenFailure(error)
+    }
   }
 
   return (

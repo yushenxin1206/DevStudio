@@ -64,7 +64,7 @@ function makeHostWorkspace(path = '/tmp/host-workspace') {
   return workspace
 }
 
-function makeCtx({ sessionTitle, agent = makeAgent(), live, created = [], workspace, registry } = {}) {
+function makeCtx({ sessionTitle, agent = makeAgent(), live, created = [], workspace, registry, persistence } = {}) {
   return {
     get(name) {
       if (name === 'sessionTitle') return sessionTitle
@@ -76,6 +76,7 @@ function makeCtx({ sessionTitle, agent = makeAgent(), live, created = [], worksp
           : { get: (id) => (id === workspace.id ? workspace : undefined), list: () => [workspace] }
       }
       if (name === 'workspaceController') return undefined
+      if (name === 'sessionPersistence') return persistence
       return undefined
     },
     agents: {
@@ -96,7 +97,24 @@ function makeService(issue = ISSUE) {
   }
 }
 
-const silentLogger = { info() {}, warn() {}, error() {} }
+const silentLogger = { info() {}, warn() {}, error() {}, op() {} }
+
+/** Collects the orchestration log so the chain's nodes can be asserted. */
+function captureLogger() {
+  const entries = []
+  const record = (level) => (message, ...args) => entries.push({ level, message, args })
+  return {
+    entries,
+    info: record('info'),
+    warn: record('warn'),
+    error: record('error'),
+    op: record('op'),
+  }
+}
+
+function node(logger, message) {
+  return logger.entries.find((entry) => entry.message === message)
+}
 
 test('issue session titles lead with the project and issue code', () => {
   assert.equal(issueSessionTitle('proj', 101, '登录失败'), '[proj#101] 登录失败')
@@ -246,4 +264,131 @@ test('a resumed bound conversation is retitled from its binding', async () => {
   await listeners['agent/created']({ agent: makeAgent('session-9') })
 
   assert.deepEqual(renames.map((entry) => entry.title), ['[proj#217] 验收标准'])
+})
+
+test('opening a new conversation logs every node of the chain', async () => {
+  const logger = captureLogger()
+  const created = []
+  const workspace = makeHostWorkspace('/tmp/host-workspace')
+  const ctx = makeCtx({ created, workspace })
+
+  const result = await ensureIssueSession(
+    ctx,
+    makeService(),
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101 },
+    logger,
+  )
+
+  assert.deepEqual(
+    logger.entries.filter((entry) => entry.level === 'op').map((entry) => entry.message),
+    [
+      'issue conversation open',
+      'session workspace resolved',
+      'issue conversation created',
+      'issue session title written',
+    ],
+  )
+  const resolved = node(logger, 'session workspace resolved').args[0]
+  assert.equal(resolved.source, 'registry-head')
+  assert.equal(resolved.path, workspace.path)
+  assert.equal(resolved.workspaceId, workspace.id)
+  assert.equal(node(logger, 'issue conversation created').args[0].sessionId, result.sessionId)
+  const titled = node(logger, 'issue session title written').args[0]
+  assert.equal(titled.applied, false)
+  assert.equal(titled.title, '[proj#101] 登录失败')
+})
+
+test('a failed open names the stage and the reason', async () => {
+  const logger = captureLogger()
+  const ctx = makeCtx({})
+  const get = ctx.get
+  // No model selection: the open must fail before any agent is created.
+  ctx.get = (name) => (name === 'agentDefaultModel' ? undefined : get(name))
+
+  await assert.rejects(
+    ensureIssueSession(
+      ctx,
+      makeService(),
+      new SessionRuntime(),
+      normalizeConfig({}),
+      { project: 'proj', issueCode: 101 },
+      logger,
+    ),
+    /未配置模型/,
+  )
+  const failure = node(logger, 'issue conversation open failed').args[0]
+  assert.equal(failure.stage, 'model')
+  assert.equal(failure.code, 'DSH_UNAVAILABLE')
+  assert.equal(failure.project, 'proj')
+})
+
+test('a binding the host still stores is reused without a live agent', async () => {
+  const service = makeService()
+  await putBinding(service.kvStore, {
+    sessionId: 'session-1',
+    team: '',
+    project: 'proj',
+    issueCode: 101,
+    issueType: 'DEFECT',
+    title: '登录失败',
+    updatedAt: Date.now(),
+  })
+  const logger = captureLogger()
+  const created = []
+  const ctx = makeCtx({ created, persistence: { stat: async () => ({ header: { id: 'session-1' } }) } })
+
+  const result = await ensureIssueSession(
+    ctx,
+    service,
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101 },
+    logger,
+  )
+
+  assert.equal(result.created, false)
+  assert.equal(result.sessionId, 'session-1')
+  assert.equal(created.length, 0)
+  const reused = node(logger, 'issue conversation reused').args[0]
+  assert.equal(reused.sessionId, 'session-1')
+  assert.equal(reused.verified, true)
+  assert.equal(reused.live, false)
+})
+
+test('a binding whose session is gone from the host store is replaced', async () => {
+  const service = makeService()
+  await putBinding(service.kvStore, {
+    sessionId: 'session-gone',
+    team: '',
+    project: 'proj',
+    issueCode: 101,
+    issueType: 'DEFECT',
+    title: '登录失败',
+    updatedAt: Date.now(),
+  })
+  const logger = captureLogger()
+  const created = []
+  const ctx = makeCtx({
+    created,
+    persistence: { stat: async (id) => (id === 'session-gone' ? undefined : { header: { id } }) },
+  })
+
+  const result = await ensureIssueSession(
+    ctx,
+    service,
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101 },
+    logger,
+  )
+
+  assert.equal(result.created, true)
+  assert.notEqual(result.sessionId, 'session-gone')
+  assert.equal(created.length, 1)
+  assert.ok(node(logger, 'stale issue conversation binding dropped'))
+  assert.equal(await service.kvStore.get('devstudio.binding.session:session-gone'), undefined)
+  const binding = await service.kvStore.get('devstudio.binding.issue::proj:101')
+  assert.equal(binding.sessionId, result.sessionId)
 })

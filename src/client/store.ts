@@ -684,6 +684,22 @@ export async function openConversation(): Promise<string | undefined> {
   }
 }
 
+/**
+ * The conversation exists but the native chat refused to open it — typically a
+ * session id the client catalog does not list. Shown in the detail panel, so a
+ * click can never look like a dead button again.
+ */
+export function reportOpenFailure(error: unknown): void {
+  setError(
+    'open',
+    new ApiError(
+      0,
+      'DSH_UNAVAILABLE',
+      `会话已创建，但 DSH 没有打开它：${String((error as Error)?.message ?? error)}`,
+    ),
+  )
+}
+
 function scheduleIssueLoad(immediate: boolean): void {
   if (!state.project) return
   if (filterTimer) {
