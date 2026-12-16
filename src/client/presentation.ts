@@ -117,6 +117,46 @@ export function pickDefaultIteration(iterations: IterationSummary[]): IterationS
   return best
 }
 
+/** One iteration pick, plus the default iteration it was validated against. */
+export interface IterationChoice {
+  code?: string
+  /** `pickDefaultIteration` result when `code` was picked. */
+  defaultCode?: string
+}
+
+/**
+ * Decide which iteration to show when a project's list arrives.
+ *
+ * A remembered pick wins over the default, so reopening the panel or refreshing
+ * the data keeps the user's place. The memory is not absolute: once the default
+ * rule points at a different iteration — a newer iteration was created, or the
+ * running iteration was replaced — the default takes over again, so an old pick
+ * never pins the panel to an iteration the project has moved past. A remembered
+ * code that disappeared from the payload also falls back to the default.
+ *
+ * The returned `defaultCode` is the default for this payload; callers persist it
+ * next to the pick so the next load can tell "user chose this" apart from "the
+ * default moved on".
+ */
+export function resolveIterationSelection(
+  iterations: IterationSummary[],
+  remembered: IterationChoice = {},
+): IterationChoice {
+  const defaultCode = pickDefaultIteration(iterations)?.code
+  const code = remembered.code
+  if (code === undefined || !iterations.some((item) => item.code === code)) {
+    return { code: defaultCode, defaultCode }
+  }
+  if (
+    remembered.defaultCode !== undefined &&
+    defaultCode !== undefined &&
+    remembered.defaultCode !== defaultCode
+  ) {
+    return { code: defaultCode, defaultCode }
+  }
+  return { code, defaultCode }
+}
+
 /** Positive when `left` was created later; 0 keeps the caller's order. */
 function compareCreation(left: IterationSummary, right: IterationSummary): number {
   const leftTime = creationTime(left)

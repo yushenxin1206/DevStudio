@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeIterations, pickDefaultIteration } from '../lib/index.js'
+import { normalizeIterations, pickDefaultIteration, resolveIterationSelection } from '../lib/index.js'
 
 /** Minimal normalized iteration; `createdAt` is ISO text as returned by normalizeIterations. */
 function iteration(code, status, createdAt) {
@@ -80,4 +80,60 @@ test('normalizeIterations 保留 CreatedAt 的毫秒精度，哨兵与缺失值�
   )
   assert.equal(iterations[2].createdAt, undefined)
   assert.equal(iterations[3].createdAt, undefined)
+})
+
+test('没有历史选择时按默认规则，并返回当前默认供下次持久化', () => {
+  const iterations = [
+    iteration('2601', 'WAIT_PROCESS', '2026-12-15T00:00:00.000Z'),
+    iteration('2602', 'PROCESSING', '2026-12-10T00:00:00.000Z'),
+  ]
+  assert.deepEqual(resolveIterationSelection(iterations), { code: '2602', defaultCode: '2602' })
+  assert.deepEqual(resolveIterationSelection(iterations, { defaultCode: '2602' }), {
+    code: '2602',
+    defaultCode: '2602',
+  })
+})
+
+test('历史选择还在且默认迭代未变时保留用户选择', () => {
+  const iterations = [
+    iteration('2601', 'PROCESSING', '2026-11-30T00:00:00.000Z'),
+    iteration('2602', 'PROCESSING', '2026-12-10T00:00:00.000Z'),
+  ]
+  // 用户手动选了较旧的 2601；重开面板/刷新时默认仍是 2602，应保留 2601。
+  assert.deepEqual(resolveIterationSelection(iterations, { code: '2601', defaultCode: '2602' }), {
+    code: '2601',
+    defaultCode: '2602',
+  })
+  // 新出现一个未开始的迭代不会改变默认规则，也就不该打断用户的选择。
+  const withWaiting = [...iterations, iteration('2701', 'WAIT_PROCESS', '2026-12-15T00:00:00.000Z')]
+  assert.equal(
+    resolveIterationSelection(withWaiting, { code: '2601', defaultCode: '2602' }).code,
+    '2601',
+  )
+})
+
+test('默认迭代变了（出现更新的进行中迭代）时改用默认，不固定在旧迭代', () => {
+  const iterations = [
+    iteration('2601', 'PROCESSING', '2026-11-30T00:00:00.000Z'),
+    iteration('2602', 'PROCESSING', '2026-12-10T00:00:00.000Z'),
+    iteration('2603', 'PROCESSING', '2026-12-15T00:00:00.000Z'),
+  ]
+  assert.deepEqual(resolveIterationSelection(iterations, { code: '2602', defaultCode: '2602' }), {
+    code: '2603',
+    defaultCode: '2603',
+  })
+})
+
+test('历史迭代已不在列表或列表为空时回默认', () => {
+  assert.equal(
+    resolveIterationSelection([iteration('2602', 'PROCESSING', '2026-12-10T00:00:00.000Z')], {
+      code: '2599',
+      defaultCode: '2599',
+    }).code,
+    '2602',
+  )
+  assert.deepEqual(resolveIterationSelection([], { code: '2601', defaultCode: '2601' }), {
+    code: undefined,
+    defaultCode: undefined,
+  })
 })

@@ -2,6 +2,7 @@ import { ConfigPage } from './ConfigPage.js'
 import type { ConfigFormLike, PathOp, SettingsWriteResult } from './ConfigPage.js'
 import { IssueTemplates } from './IssueTemplates.js'
 import { Workbench } from './Workbench.js'
+import { clearSelectionMemory } from './store.js'
 import { writeSettingsWithRetry, type SettingsRemoteLike } from '../settings-write.js'
 
 /** Mirrors DSH's branded `MainPanelId`; `main` is keyed by this id. */
@@ -75,6 +76,10 @@ export function apply(ctx: any): void {
     dispose: () => form.dispose?.(),
   }
   ctx.effect(() => () => { void form.dispose?.() }, 'devstudio: config form')
+
+  // Deactivating or uninstalling the plugin must not leave the last pick
+  // behind. Quitting the app already clears it: the memory is session-scoped.
+  ctx.effect(() => () => clearSelectionMemory(), 'devstudio: selection memory')
   ctx.effect(
     () =>
       ctx.configForms.whileServed([CONFIG_NAMESPACE], () =>

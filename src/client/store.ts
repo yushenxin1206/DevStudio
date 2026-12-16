@@ -1,5 +1,5 @@
 import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary } from '../domain.js'
-import { assigneeOptionsFrom, pickDefaultIteration } from './presentation.js'
+import { assigneeOptionsFrom, pickDefaultIteration, resolveIterationSelection } from './presentation.js'
 import { ApiError, api } from './api.js'
 
 export type Scope = 'projects' | 'iterations' | 'issues' | 'detail' | 'relations' | 'open' | 'health'
@@ -92,7 +92,7 @@ export interface ViewState {
   refreshing: boolean
 }
 
-const SELECTION_KEY = 'devstudio.selection.v1'
+const SELECTION_KEY = 'devstudio.selection.v2'
 const LAYOUT_KEY = 'devstudio.layout.v2'
 const FILTERS_KEY = 'devstudio.filters.v1'
 const ITERATION_FILTER_KEY = 'devstudio.iteration-filter.v1'
@@ -104,6 +104,22 @@ const TRAIL_KEY = 'devstudio.trail.v1'
  * `state` because `restoreFilters()` runs while the initial state is built.
  */
 let optionScope = ''
+
+/** Last project/iteration pick; `sessionStorage`-backed, see `persistSelection`. */
+interface SelectionMemory {
+  project?: string
+  iteration?: string
+  /** Default iteration when `iteration` was picked, so a newer default can win. */
+  defaultIteration?: string
+}
+
+/**
+ * Session-scoped selection memory. A page refresh and panel remounts keep it,
+ * quitting the app clears it, and deactivating the plugin drops it explicitly
+ * through `clearSelectionMemory`. Declared before `state` because the initial
+ * state and `restoreFilters()` read it.
+ */
+let memory: SelectionMemory = readSelection()
 
 const initial: ViewState = {
   layout: { collapsed: { scope: false, issues: false } },
@@ -241,10 +257,14 @@ export async function loadProjects(refresh: boolean): Promise<void> {
     const project = result.data.some((item) => item.name === state.project)
       ? state.project
       : result.data[0]?.name
-    const pathInvalid = state.trail.length > 0 && project !== state.project
+    const projectChanged = project !== state.project
+    const pathInvalid = state.trail.length > 0 && projectChanged
     set({
       projects: result.data,
       project,
+      // A project that vanished falls back to the first one; its iteration must
+      // not leak into the new project.
+      ...(projectChanged ? { iteration: undefined } : {}),
       ...(pathInvalid
         ? { trail: [], trailIndex: 0, issueCode: undefined, detail: undefined, comments: [], relations: [] }
         : {}),
@@ -264,9 +284,13 @@ export async function loadIterations(project: string, refresh: boolean): Promise
   clearError('iterations')
   try {
     const result = await api.iterations(project, refresh)
-    // Recomputed on every load: refresh, reopen and project switches must not
-    // resurrect an iteration the user picked earlier.
-    const iteration = pickDefaultIteration(result.data)?.code
+    // Reopen and refresh keep the remembered pick; the default rule only takes
+    // over when nothing was picked, the pick disappeared, or a newer default
+    // iteration replaced it (see `resolveIterationSelection`).
+    const remembered =
+      memory.project === project ? { code: memory.iteration, defaultCode: memory.defaultIteration } : {}
+    const choice = resolveIterationSelection(result.data, remembered)
+    const iteration = choice.code
     const pathInvalid = state.trail.length > 0 && iteration !== state.iteration
     set({
       iterations: result.data,
@@ -863,26 +887,82 @@ function toTrailNode(value: unknown): TrailNode[] {
 }
 
 /**
- * Only the project is remembered across page loads. The iteration is always
- * recomputed from the list (see `loadIterations`), and the issue path is kept
- * per iteration in `TRAIL_KEY`, so neither belongs in this payload.
+ * Persist the project and iteration pick in `sessionStorage`, next to the
+ * default iteration the pick was validated against. The issue path lives in
+ * `TRAIL_KEY`; filters and layout have their own keys.
  */
 function persistSelection(): void {
+  const defaultCode =
+    state.iterations.length > 0
+      ? pickDefaultIteration(state.iterations)?.code
+      : memory.iteration === state.iteration
+        ? memory.defaultIteration
+        : undefined
+  const payload: SelectionMemory = {
+    ...(state.project !== undefined ? { project: state.project } : {}),
+    ...(state.iteration !== undefined
+      ? {
+          iteration: state.iteration,
+          ...(defaultCode !== undefined ? { defaultIteration: defaultCode } : {}),
+        }
+      : {}),
+  }
+  memory = payload
   try {
-    localStorage.setItem(SELECTION_KEY, JSON.stringify({ project: state.project }))
+    sessionStorage.setItem(SELECTION_KEY, JSON.stringify(payload))
   } catch {
     // storage may be unavailable
   }
 }
 
-function restoreSelection(): Partial<ViewState> {
+function readSelection(): SelectionMemory {
   try {
-    const raw = localStorage.getItem(SELECTION_KEY)
+    const raw = sessionStorage.getItem(SELECTION_KEY)
     if (!raw) return {}
-    const parsed = JSON.parse(raw) as { project?: string }
-    return typeof parsed.project === 'string' ? { project: parsed.project } : {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const selection: SelectionMemory = {}
+    if (typeof parsed.project === 'string') selection.project = parsed.project
+    if (typeof parsed.iteration === 'string') selection.iteration = parsed.iteration
+    if (typeof parsed.defaultIteration === 'string') selection.defaultIteration = parsed.defaultIteration
+    return selection
   } catch {
     return {}
+  }
+}
+
+function restoreSelection(): Partial<ViewState> {
+  const selection: Partial<ViewState> = {}
+  if (memory.project !== undefined) selection.project = memory.project
+  if (memory.iteration !== undefined) selection.iteration = memory.iteration
+  return selection
+}
+
+/**
+ * Drop the remembered project/iteration/issue. Called when the plugin is
+ * deactivated or uninstalled; quitting the app clears the same storage by
+ * itself because the memory lives in `sessionStorage`.
+ */
+export function clearSelectionMemory(): void {
+  memory = {}
+  sessionStarted = false
+  state = {
+    ...state,
+    project: undefined,
+    iterations: [],
+    iteration: undefined,
+    issues: [],
+    issueCode: undefined,
+    detail: undefined,
+    comments: [],
+    relations: [],
+    trail: [],
+    trailIndex: 0,
+  }
+  try {
+    sessionStorage.removeItem(SELECTION_KEY)
+    sessionStorage.removeItem(TRAIL_KEY)
+  } catch {
+    // storage may be unavailable
   }
 }
 
