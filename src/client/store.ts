@@ -88,6 +88,8 @@ export interface ViewState {
   errors: Partial<Record<Scope, ApiErrorView>>
   meta: Partial<Record<Scope, { stale: boolean; fetchedAt: number }>>
   opening: boolean
+  /** True while a manual "refresh all" sweep runs; the panel stays read-only until it ends. */
+  refreshing: boolean
 }
 
 const SELECTION_KEY = 'devstudio.selection.v1'
@@ -122,6 +124,7 @@ const initial: ViewState = {
   errors: {},
   meta: {},
   opening: false,
+  refreshing: false,
 }
 
 let state: ViewState = {
@@ -624,11 +627,18 @@ export function clearIssueFilters(): void {
   scheduleIssueLoad(true)
 }
 
+/** Refresh every visible scope; the flag keeps the panel locked until the sweep ends. */
 export async function refreshCurrent(): Promise<void> {
-  await loadProjects(true)
-  if (state.project) await loadIterations(state.project, true)
-  if (state.project && state.iteration) await loadIssues(state.project, state.iteration, true)
-  if (state.project && state.issueCode) await loadDetail(state.project, state.issueCode)
+  if (state.refreshing) return
+  set({ refreshing: true })
+  try {
+    await loadProjects(true)
+    if (state.project) await loadIterations(state.project, true)
+    if (state.project && state.iteration) await loadIssues(state.project, state.iteration, true)
+    if (state.project && state.issueCode) await loadDetail(state.project, state.issueCode)
+  } finally {
+    set({ refreshing: false })
+  }
 }
 
 /**

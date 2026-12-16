@@ -136,7 +136,16 @@ export const workspaceCss = `
   background: var(--ds-green);
   box-shadow: 0 0 0 3px var(--ds-green-soft);
 }
+.ds-refresh-state {
+  color: var(--ds-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.devstudio-root.is-narrow .ds-refresh-state { display: none; }
 .ds-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 30px;
   padding: 0 11px;
   border: 1px solid var(--ds-line);
@@ -149,9 +158,15 @@ export const workspaceCss = `
 }
 .ds-ghost-btn:hover { border-color: var(--ds-line-strong); background: var(--ds-surface-2); }
 .ds-ghost-btn:disabled { opacity: .55; cursor: not-allowed; }
+.ds-ghost-btn.is-busy { color: var(--ds-accent); border-color: var(--ds-accent-line); }
+.ds-refresh-icon { display: inline-flex; }
+.ds-refresh-icon.is-spinning { animation: ds-spin .9s linear infinite; }
+@keyframes ds-spin { to { transform: rotate(360deg); } }
 
 /* panes */
-.ds-body { flex: 1; min-height: 0; display: flex; }
+.ds-body { flex: 1; min-height: 0; display: flex; transition: opacity .15s ease; }
+/* The whole body is inert while "refresh all" runs; dim it so the state is obvious. */
+.ds-body[aria-busy='true'] { opacity: .6; pointer-events: none; }
 .ds-pane {
   display: flex;
   flex-direction: column;

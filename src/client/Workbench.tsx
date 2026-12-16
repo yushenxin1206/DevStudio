@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ColumnRail } from './ColumnRail.js'
+import { RefreshIcon } from './Icons.js'
 import { IssueDetail } from './IssueDetail.js'
 import { IssueList } from './IssueList.js'
 import { formatIterationLabel } from './presentation.js'
@@ -73,7 +74,8 @@ export function Workbench({ openSession }: WorkbenchProps) {
   const project = state.projects.find((item) => item.name === state.project)
   const projectLabel = project?.displayName || state.project || '选择项目'
   const iterationLabel = formatIterationLabel(state.iterations, state.iteration)
-  const refreshing = Boolean(
+  const refreshing = state.refreshing
+  const loading = Boolean(
     state.loading.projects || state.loading.iterations || state.loading.issues || state.loading.detail,
   )
 
@@ -103,17 +105,24 @@ export function Workbench({ openSession }: WorkbenchProps) {
           <span className="ds-pulse" />
           {healthLabel(state.health)}
         </span>
+        <span className="ds-refresh-state" role="status" aria-live="polite">
+          {refreshing ? '正在更新…' : ''}
+        </span>
         <button
           type="button"
-          className="ds-ghost-btn"
-          disabled={refreshing}
+          className={`ds-ghost-btn${refreshing ? ' is-busy' : ''}`}
+          disabled={refreshing || loading}
+          aria-busy={refreshing}
           onClick={() => void refreshCurrent()}
         >
-          全部刷新
+          <span className={`ds-refresh-icon${refreshing ? ' is-spinning' : ''}`} aria-hidden="true">
+            <RefreshIcon />
+          </span>
+          {refreshing ? '更新中…' : '全部刷新'}
         </button>
       </div>
 
-      <div className="ds-body">
+      <div className="ds-body" aria-busy={refreshing} inert={refreshing}>
         <section
           id={SCOPE_PANE_ID}
           className={`ds-pane ds-scope-pane${collapsed.scope ? ' is-collapsed' : ''}`}
