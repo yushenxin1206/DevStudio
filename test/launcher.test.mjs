@@ -51,12 +51,31 @@ function makeAgent(sessionId = 'session-1') {
   return agent
 }
 
-function makeCtx({ sessionTitle, agent = makeAgent(), live, created = [] } = {}) {
+/** Fake host Workspace surface: one default Workspace plus its membership writes. */
+function makeHostWorkspace(path = '/tmp/host-workspace') {
+  const workspace = {
+    id: 'workspace-1',
+    path,
+    attached: [],
+    async attachSession(sessionId) {
+      workspace.attached.push(sessionId)
+    },
+  }
+  return workspace
+}
+
+function makeCtx({ sessionTitle, agent = makeAgent(), live, created = [], workspace, registry } = {}) {
   return {
     get(name) {
       if (name === 'sessionTitle') return sessionTitle
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'chat' }) }
-      if (name === 'workspaceRegistry') return undefined
+      if (name === 'workspaceRegistry') {
+        if (registry !== undefined) return registry
+        return workspace === undefined
+          ? undefined
+          : { get: (id) => (id === workspace.id ? workspace : undefined), list: () => [workspace] }
+      }
+      if (name === 'workspaceController') return undefined
       return undefined
     },
     agents: {
@@ -137,6 +156,42 @@ test('a new issue conversation is named after its issue', async () => {
   assert.equal(renames[0].session, agent.session)
   // The model-facing facts still arrive: the title never replaces them.
   assert.equal(agent.injected.length, 1)
+})
+
+test('a new issue conversation joins the workspace the host would use', async () => {
+  const workspace = makeHostWorkspace('/tmp/documents/default-workspace')
+  const created = []
+  const ctx = makeCtx({ workspace, created })
+
+  const result = await ensureIssueSession(
+    ctx,
+    makeService(),
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101 },
+    silentLogger,
+  )
+
+  // cwd and membership follow the host Workspace, never plugin configuration.
+  assert.equal(created[0].meta.cwd, workspace.path)
+  assert.deepEqual(workspace.attached, [result.sessionId])
+})
+
+test('a deployment without workspaces leaves cwd to the host', async () => {
+  const created = []
+  const ctx = makeCtx({ created })
+
+  const result = await ensureIssueSession(
+    ctx,
+    makeService(),
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101 },
+    silentLogger,
+  )
+
+  assert.equal(result.created, true)
+  assert.equal('cwd' in created[0].meta, false)
 })
 
 test('reopening an issue retitles the conversation that is still live', async () => {

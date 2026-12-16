@@ -19,6 +19,3 @@
           issuesTtlMs: 120000
           detailTtlMs: 60000
           relationsTtlMs: 300000
-        workspace:
-          root: '.'
-          projectMap: {}

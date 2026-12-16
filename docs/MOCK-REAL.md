@@ -32,13 +32,6 @@
 | `detailTtlMs` | `60000`（1 分钟） |
 | `relationsTtlMs` | `300000`（5 分钟） |
 
-### `workspace`
-
-| 字段 | 默认值 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `root` | `.` | 否 | 本地工作区根目录，用于确定打开会话时的工作区。缓存与会话绑定不跟随它，固定存放在 `$DSH_HOME/devstudio/cache`（默认 `~/.dsh/devstudio/cache`） |
-| `projectMap` | `{}` | 否 | CODING 项目名到本地目录的映射，用于多项目工作区 |
-
 ### 顶层
 
 | 字段 | 默认值 | 必填 | 说明 |

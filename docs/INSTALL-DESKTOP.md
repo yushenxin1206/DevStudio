@@ -79,7 +79,7 @@ DevStudio 卡片。
 ### clone 落点排查
 
 `coding_git` 正常落到工作区时不打日志。只有**没找到工作区、退回共享目录 `~/.dsh/devstudio/git`** 时才会通过宿主
-logger 打一条 warning `[devstudio] git roots fallback session=… cwd=… workspace.root=…`。这行只含会话 id 与
+logger 打一条 warning `[devstudio] git roots fallback session=… cwd=…`。这行只含会话 id 与
 文件路径，不含令牌。
 
 日志位置：桌面端写进主进程日志目录（macOS 一般是 `~/Library/Logs/` 下以 DSH 桌面端命名的目录，以本机安装为准）；
@@ -90,9 +90,8 @@ logger 打一条 warning `[devstudio] git roots fallback session=… cwd=… wor
 | 日志片段 | 含义 |
 | --- | --- |
 | `cwd=/绝对路径`（不等于宿主进程 cwd）却没落到那里 | 异常，检查该路径是否和会话工作区一致 |
-| `cwd=` 宿主进程 cwd | 会话目录就是宿主 cwd（配置里 `workspace.root` 还是 `.`，或会话本来就没有工作区），按无工作区处理 |
+| `cwd=` 宿主进程 cwd | 会话没有工作区（落到了宿主默认目录），按无工作区处理 |
 | `cwd=none` | 宿主没给出会话目录（没有挂工作目录服务，会话 header 也没有 `cwd`） |
-| `workspace.root=.` | 配置里没有显式指定工作区目录；填一个绝对路径即可固定落点 |
 
 显式配置了「代码存放目录」（`gitRoot`）时只认它，上表不适用。
 

@@ -31,7 +31,7 @@ export interface CodingConfig {
   maxResultChars: number
   /** Only this git host may be cloned/fetched by the read-only git tool. */
   gitHost: string
-  /** Local directory (absolute, or relative to workspace.root) holding clones. */
+  /** Local directory (absolute) holding clones. */
   gitRoot: string
 }
 
@@ -43,11 +43,6 @@ export interface CacheConfig {
   relationsTtlMs: number
 }
 
-export interface WorkspaceConfig {
-  root: string
-  projectMap: Record<string, string>
-}
-
 export interface SkillConfig {
   /** Names of bundled skills the user switched off in the plugin config page. */
   disabled: string[]
@@ -57,7 +52,6 @@ export interface Config {
   version: string
   coding: CodingConfig
   cache: CacheConfig
-  workspace: WorkspaceConfig
   skills: SkillConfig
   /** Composer instruction templates, keyed by issue type. */
   templates: InstructionTemplateMap
@@ -90,10 +84,6 @@ export const Config = z.object({
     detailTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(DEFAULT_CACHE.detailTtlMs).volatile(),
     relationsTtlMs: z.number().step(1).min(1_000).max(604_800_000).default(DEFAULT_CACHE.relationsTtlMs).volatile(),
   }).default({}),
-  workspace: z.object({
-    root: z.string().default('.'),
-    projectMap: z.dict(z.string()).default({}),
-  }).default({}),
   skills: z.object({
     disabled: z.array(z.string()).default([]).volatile(),
   }).default({}),
@@ -110,7 +100,6 @@ export function normalizeConfig(raw: unknown): Config {
   const input = (raw ?? {}) as Record<string, any>
   const coding = (input.coding ?? {}) as Record<string, any>
   const cache = (input.cache ?? {}) as Record<string, any>
-  const workspace = (input.workspace ?? {}) as Record<string, any>
   const skills = (input.skills ?? {}) as Record<string, any>
 
   return {
@@ -135,10 +124,6 @@ export function normalizeConfig(raw: unknown): Config {
       issuesTtlMs: intOr(cache.issuesTtlMs, DEFAULT_CACHE.issuesTtlMs),
       detailTtlMs: intOr(cache.detailTtlMs, DEFAULT_CACHE.detailTtlMs),
       relationsTtlMs: intOr(cache.relationsTtlMs, DEFAULT_CACHE.relationsTtlMs),
-    },
-    workspace: {
-      root: stringOr(workspace.root, '.'),
-      projectMap: isRecord(workspace.projectMap) ? workspace.projectMap : {},
     },
     skills: {
       disabled: normalizeSkillNames(readValue(skills.disabled)),
@@ -168,10 +153,6 @@ function stringOr(value: unknown, fallback: string): string {
 function intOr(value: unknown, fallback: number): number {
   const resolved = readValue(value)
   return typeof resolved === 'number' && Number.isFinite(resolved) ? Math.trunc(resolved) : fallback
-}
-
-function isRecord(value: unknown): value is Record<string, string> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function normalizeSkillNames(value: unknown): string[] {

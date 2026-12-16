@@ -140,7 +140,7 @@ test('Config schema exposes volatile coding/cache fields and resolves defaults',
   assert.equal(typeof resolved.coding.actionWhitelist?.get, 'function')
   assert.equal(typeof resolved.coding.maxResultChars?.get, 'function')
   assert.equal(typeof resolved.cache.issuesTtlMs?.get, 'function')
-  assert.equal(resolved.workspace.root, '.')
+  assert.equal('workspace' in resolved, false)
 
   const normalized = normalizeConfig(resolved)
   assert.equal(normalized.coding.mode, 'real')

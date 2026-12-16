@@ -379,7 +379,7 @@ const ctx = {
     snapshot: async () => ({ skills: [], complete: true }),
   },
 }
-apply(ctx, { workspace: { root: await mkdtemp(join(tmpdir(), 'devstudio-tools-')) } })
+apply(ctx, {})
 const config = normalizeConfig({})
 console.log(JSON.stringify({ tools: [...tools.keys()], version: config.version, gateway: config.coding.gateway }))
 `

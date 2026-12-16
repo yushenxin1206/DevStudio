@@ -97,6 +97,16 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
   let promptService = { section: (section) => promptSections.push(section) }
   const listeners = new Map()
   const presetMounts = []
+  // Host Workspace surface: the plugin must join the host's own Workspace
+  // instead of inventing a directory of its own.
+  const hostWorkspace = {
+    id: 'ws-default',
+    path: join(root, 'host-default-workspace'),
+    attached: [],
+    attachSession: async (sessionId) => {
+      hostWorkspace.attached.push(sessionId)
+    },
+  }
   const presetRegistry = {
     resolve: async (id) => ({ id: id ?? 'standard' }),
     mount: async (agentCtx, id) => {
@@ -111,6 +121,15 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
       if (name === 'systemPrompt') return promptService
       if (name === 'agentPresets') return presetRegistry
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-model' }) }
+      if (name === 'workspaceRegistry') {
+        return {
+          get: (id) => (id === hostWorkspace.id ? hostWorkspace : undefined),
+          list: () => [hostWorkspace],
+        }
+      }
+      if (name === 'workspaceController') {
+        return { initializeDefault: async () => ({ workspace: { workspaceId: hostWorkspace.id } }) }
+      }
       if (name === 'permissionPresets') return { current: () => preset }
       if (name === 'approval') {
         return { overrideOf: () => undefined, request: async () => 'allowed-once', config: { policy: 'ask' } }
@@ -258,6 +277,10 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     // receives no skill catalog at all (the host-created path does the same).
     const createOptions = ctx.agents.options[0]
     assert.equal(createOptions.meta.agentPreset, 'standard')
+    // The host Workspace decides the directory, and the session joins it, so the
+    // conversation is grouped exactly like one created from the sidebar.
+    assert.equal(createOptions.meta.cwd, hostWorkspace.path)
+    assert.deepEqual(hostWorkspace.attached, [opened.json.data.sessionId])
     assert.equal(typeof createOptions.setup, 'function')
     await createOptions.setup({ scope: 'agent' })
     assert.deepEqual(presetMounts, [{ id: 'standard', agentCtx: { scope: 'agent' } }])

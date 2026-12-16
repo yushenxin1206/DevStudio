@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import type { Config } from '../config.js'
 import type { IssueBinding, IssueDetail } from '../domain.js'
 import { CodingError } from '../coding/errors.js'
-import { resolveRoot } from '../paths.js'
 import type { Agent, AgentHandle, Context, PromptRegistryLike, SessionTitleServiceLike, UserMessage } from '../types.js'
 import { bindingKey, getBinding, getBindingBySession, putBinding, sessionBindingKey } from './bindings.js'
 import type { CodingService } from '../service.js'
@@ -46,9 +45,65 @@ export class SessionRuntime {
   }
 }
 
-export function resolveWorkspaceRoot(config: Config, project: string): string {
-  const mapped = config.workspace.projectMap[project]
-  return resolveRoot(mapped ?? config.workspace.root)
+/** Host workspace entity seam: stable id, canonical directory, membership write. */
+interface WorkspaceLike {
+  readonly id: string
+  readonly path: string
+  attachSession(sessionId: string): Promise<void>
+}
+
+/** Host workspace registry (`@deepseek-ai/dsh-workspace`). */
+interface WorkspaceRegistryLike {
+  get?(id: string): WorkspaceLike | undefined
+  list?(): WorkspaceLike[]
+}
+
+/**
+ * Host workspace Remote (`@deepseek-ai/dsh-api-workspace-controller`). It owns
+ * the first-use directory policy (Documents directory) and remembers the
+ * default Workspace identity once one was created.
+ */
+interface WorkspaceControllerLike {
+  initializeDefault?(signal: AbortSignal): Promise<{ workspace?: { workspaceId?: string } } | undefined>
+}
+
+/**
+ * The Workspace the host itself would put a new conversation in: its first-use
+ * default Workspace when one was ever created — the row the sidebar labels as
+ * the default — otherwise the head of the registry order, which is the
+ * Workspace the sidebar lists first. The default lookup can create that
+ * Workspace on an installation that never opened the sidebar, which is exactly
+ * what the host does on its own first session; otherwise it is a pure read.
+ * @returns undefined when this deployment has no Workspace registry, so there
+ *   is no grouping to join and the session keeps the host's own directory.
+ */
+async function resolveHostWorkspace(
+  ctx: Context,
+  logger?: { warn(...args: unknown[]): void },
+): Promise<WorkspaceLike | undefined> {
+  const registry = ctx.get<WorkspaceRegistryLike>('workspaceRegistry')
+  if (typeof registry?.list !== 'function') return undefined
+  let controller: WorkspaceControllerLike | undefined
+  try {
+    controller = ctx.get<WorkspaceControllerLike>('workspaceController')
+  } catch {
+    controller = undefined
+  }
+  if (typeof controller?.initializeDefault === 'function') {
+    try {
+      const initial = await controller.initializeDefault(new AbortController().signal)
+      const id = initial?.workspace?.workspaceId
+      const entity = typeof id === 'string' ? registry.get?.(id) : undefined
+      if (entity) return entity
+    } catch (error) {
+      logger?.warn('default workspace lookup failed', { error: errorMessage(error) })
+    }
+  }
+  try {
+    return registry.list()[0]
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -163,8 +218,6 @@ export async function ensureIssueSession(
 ): Promise<{ sessionId: string; created: boolean; issue: { code: number; type: string; title: string } }> {
   const existing = await getBinding(service.kvStore, config.coding.team, input.project, input.issueCode)
   if (existing) {
-    // Idempotent: makes sessions created before this workspace hook discoverable.
-    await attachToWorkspace(ctx, resolveWorkspaceRoot(config, existing.project), existing.sessionId, false)
     // A conversation that is already live keeps its name in step with the issue
     // without waiting for the next resume.
     const live = ctx.agents?.get?.(existing.sessionId)
@@ -187,7 +240,9 @@ export async function ensureIssueSession(
   }
 
   const detail = (await service.getIssue(input.project, input.issueCode)).value
-  const workspaceRoot = resolveWorkspaceRoot(config, input.project)
+  // The host decides where a conversation lives: join the Workspace it would
+  // use itself, so the session is grouped exactly like a sidebar-created one.
+  const workspace = await resolveHostWorkspace(ctx, logger)
   const sessionId = `ds-${randomUUID()}`
   const binding: IssueBinding = {
     sessionId,
@@ -215,7 +270,7 @@ export async function ensureIssueSession(
         ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
       },
       meta: {
-        cwd: workspaceRoot,
+        ...(workspace === undefined ? {} : { cwd: workspace.path }),
         ...(composition === undefined ? {} : { agentPreset: composition.agentPreset }),
       },
       ...(composition === undefined ? {} : { setup: composition.setup }),
@@ -229,7 +284,9 @@ export async function ensureIssueSession(
 
   runtime.track(sessionId, handle)
   try {
-    await attachToWorkspace(ctx, workspaceRoot, sessionId, true)
+    // Same two steps the host performs for `session.create({ workspaceId })`:
+    // the Workspace path becomes the session cwd, then membership is written.
+    if (workspace !== undefined) await attachSession(workspace, sessionId)
     await putBinding(service.kvStore, binding)
     applyIssueTitle(ctx, handle.agent, binding, logger)
     const facts = renderIssueContext({ project: input.project, code: detail.code, type: detail.type })
@@ -240,6 +297,8 @@ export async function ensureIssueSession(
     await service.kvStore.delete(bindingKey(config.coding.team, input.project, input.issueCode))
     await service.kvStore.delete(sessionBindingKey(sessionId))
     await handle.dispose().catch(() => undefined)
+    // A workspace-attach rejection already names its own failure.
+    if (error instanceof CodingError) throw error
     throw new CodingError('DSH_UNAVAILABLE', `Agent 会话已创建但写入事项上下文失败：${errorMessage(error)}`)
   }
 
@@ -293,30 +352,16 @@ async function composeDefaultPreset(
   }
 }
 
-interface WorkspaceRegistryLike {
-  create(path: string, title?: string): Promise<WorkspaceHandle>
-}
-
 /**
- * Attach the conversation to a DSH workspace so the web UI can list and open
- * it. `attachSession` re-validates the session header cwd, so the agent must
- * have been created with the same resolved workspace root.
+ * Record the conversation as a member of the resolved Workspace. `attachSession`
+ * re-validates the session header cwd against the Workspace path, so the agent
+ * must have been created with that same path.
  */
-async function attachToWorkspace(
-  ctx: Context,
-  path: string,
-  sessionId: string,
-  required: boolean,
-): Promise<void> {
-  const registry = ctx.get<WorkspaceRegistryLike>('workspaceRegistry')
-  if (!registry?.create) return
+async function attachSession(workspace: WorkspaceLike, sessionId: string): Promise<void> {
   try {
-    const workspace = await registry.create(path)
     await workspace.attachSession(sessionId)
   } catch (error) {
-    if (required) {
-      throw new CodingError('DSH_UNAVAILABLE', `无法将会话加入 DSH 工作区：${errorMessage(error)}`)
-    }
+    throw new CodingError('DSH_UNAVAILABLE', `无法将会话加入 DSH 工作区：${errorMessage(error)}`)
   }
 }
 

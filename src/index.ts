@@ -174,7 +174,6 @@ export {
   registerIssueContextOnAgentCreate,
   registerIssuePrompt,
   renderIssueContext,
-  resolveWorkspaceRoot,
   SessionRuntime,
 } from './runs/launcher.js'
 export { normalizeComments, normalizeCurrentUser, normalizeIssueDetail, normalizeIssues, normalizeIssueStatuses, normalizeIterations, normalizeProjects, normalizeRelations } from './coding/normalize.js'

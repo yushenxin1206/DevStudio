@@ -1,10 +1,9 @@
-import { isAbsolute, join, normalize, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import type { Config } from '../config.js'
 import { CodingError } from '../coding/errors.js'
 import { GitRunner, type GitRootChoice, type GitRunInput } from '../git/runner.js'
 import { createLogger, type Logger } from '../logging.js'
-import { profileHome, resolveDevstudioHome, resolveDshHome, resolveRoot } from '../paths.js'
-import { getBindingBySession } from '../runs/bindings.js'
+import { profileHome, resolveDevstudioHome, resolveDshHome } from '../paths.js'
 import type { CodingService } from '../service.js'
 import type { Context } from '../types.js'
 import { registerTool } from './registry.js'
@@ -155,18 +154,16 @@ async function gitRootsFor(
 ): Promise<GitRootChoice[]> {
   const config = service.liveConfig
   const cwd = sessionWorkingDirectory(ctx, input.session)
-  const workspaceRoot = await sessionWorkspaceRoot(config, service, input.sessionId, cwd)
+  const workspaceRoot = sessionWorkspaceRoot(cwd)
   const roots = resolveGitRoots(config, {
     home,
     ...(workspaceRoot ? { workspaceRoot } : {}),
-    otherWorkspaces: knownWorkspaces(config, workspaceRoot),
+    otherWorkspaces: hostWorkspaces(ctx, workspaceRoot),
   })
   // Falling back to the shared DSH home is the one landing worth a log line: a
   // session was seen but no workspace was found for it.
   if (roots[0]!.kind === 'default') {
-    logger.warn(
-      `git roots fallback session=${input.sessionId ?? 'none'} cwd=${cwd ?? 'none'} workspace.root=${config.workspace.root || '(empty)'}`,
-    )
+    logger.warn(`git roots fallback session=${input.sessionId ?? 'none'} cwd=${cwd ?? 'none'}`)
   }
   return roots
 }
@@ -196,31 +193,16 @@ function sessionWorkingDirectory(ctx: Context, session: unknown): string | undef
 }
 
 /**
- * The session's own workspace, in order of specificity: the mapped directory of
- * its bound project, the host's answer for the session's current directory, and
- * an explicitly configured `workspace.root`. The `.` default is not a workspace —
- * it resolves to the host cwd (the profile directory on desktop), which is the
- * location this tool deliberately stopped writing into, and a session the launcher
- * opened from that default carries the very same cwd, so it is not a workspace
- * either.
+ * The session's own workspace: the host's answer for its current directory.
+ * The host cwd is not a workspace — a session opened without a Workspace keeps
+ * that directory, which is where this tool deliberately stopped writing into —
+ * so it falls back to the shared DSH root instead.
  */
-async function sessionWorkspaceRoot(
-  config: Config,
-  service: CodingService,
-  sessionId: string | undefined,
-  cwd: string | undefined,
-): Promise<string | undefined> {
-  if (sessionId) {
-    const binding = await getBindingBySession(service.kvStore, sessionId)
-    const mapped = binding ? config.workspace.projectMap[binding.project] : undefined
-    if (mapped) return resolveRoot(mapped)
-  }
-  if (cwd && isRealWorkspace(cwd)) return resolve(cwd)
-  const root = config.workspace.root
-  return root && normalize(root) !== '.' ? resolveRoot(root) : undefined
+function sessionWorkspaceRoot(cwd: string | undefined): string | undefined {
+  return cwd && isRealWorkspace(cwd) ? resolve(cwd) : undefined
 }
 
-/** Absolute, and not the host cwd that the `.` workspace default resolves to. */
+/** Absolute, and not the host cwd that a Workspaceless session keeps. */
 function isRealWorkspace(cwd: string): boolean {
   const path = cwd.trim()
   if (!path || !isAbsolute(path)) return false
@@ -232,9 +214,15 @@ function isRealWorkspace(cwd: string): boolean {
     : resolved !== hostCwd
 }
 
-/** Remaining project workspaces, which only need to be searched by fetch/pull. */
-function knownWorkspaces(config: Config, exclude?: string): string[] {
-  return Object.values(config.workspace.projectMap)
-    .map((value) => resolveRoot(value))
-    .filter((value) => value !== exclude)
+/** Host Workspace directories, searched only so earlier clones stay findable. */
+function hostWorkspaces(ctx: Context, exclude?: string): string[] {
+  const registry = ctx.get<{ list?(): Array<{ path?: unknown }> }>('workspaceRegistry')
+  try {
+    return (registry?.list?.() ?? [])
+      .map((workspace) => workspace.path)
+      .filter((path): path is string => typeof path === 'string' && path !== exclude)
+      .map((path) => resolve(path))
+  } catch {
+    return []
+  }
 }
