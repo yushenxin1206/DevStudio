@@ -69,7 +69,7 @@ export function IssueDetail(props: {
           <div className="ds-empty-icon">
             <InboxIcon />
           </div>
-          <strong>详情加载失败</strong>
+          <strong>{props.error.kind === 'not_found' ? '事项不存在或已被删除' : '详情加载失败'}</strong>
           <p>{props.error.message}</p>
         </div>
       </>

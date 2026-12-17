@@ -711,7 +711,7 @@ export async function revealIssue(project: string, issueCode: number): Promise<v
     detailSeq += 1
     set({ issueCode, detail: undefined, comments: [], relations: [], trail: [], trailIndex: 0 })
     setLoading('detail', false)
-    setError('detail', error)
+    reportRevealFailure(project, issueCode, error)
     return
   }
 
@@ -724,6 +724,25 @@ export async function revealIssue(project: string, issueCode: number): Promise<v
     await selectIteration(iteration)
   }
   await selectIssue(issueCode)
+}
+
+/**
+ * Explain a reveal whose detail could not be read. A deleted issue is a normal
+ * outcome (the conversation can outlive it), so the detail pane must say what
+ * the button tried to open instead of staying on a loading placeholder.
+ */
+function reportRevealFailure(project: string, issueCode: number, error: unknown): void {
+  const notFound = error instanceof ApiError && error.code === 'NOT_FOUND'
+  const code = error instanceof ApiError ? error.code : 'UPSTREAM_ERROR'
+  const message = notFound
+    ? `目标事项（${project}#${issueCode}）不存在或已被删除，可能已在 CODING 中删除或无权访问。`
+    : `无法加载事项（${project}#${issueCode}）：${String((error as Error)?.message ?? error)}`
+  set({
+    errors: {
+      ...state.errors,
+      detail: { scope: 'detail', code, message, kind: notFound ? 'not_found' : errorKind(code) },
+    },
+  })
 }
 
 /** Apply the issue a bound conversation asked to reveal, once per click. */

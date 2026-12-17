@@ -128,6 +128,20 @@ test('绑定会话定位事项时按项目 → 迭代 → 事项落地', async (
   assert.deepEqual(snapshot.trail.map((node) => node.code), [200])
 })
 
+test('事项不存在时详情面板给出明确说明而不是停在加载中', async () => {
+  const store = await fresh('missing')
+  await store.hydrate()
+  await store.revealIssue('P', 404)
+
+  const snapshot = store.getSnapshot()
+  assert.equal(snapshot.project, 'P')
+  assert.equal(snapshot.loading.detail, false)
+  assert.equal(snapshot.detail, undefined)
+  assert.equal(snapshot.errors.detail?.kind, 'not_found')
+  assert.match(snapshot.errors.detail.message, /P#404/)
+  assert.match(snapshot.errors.detail.message, /不存在或已被删除/)
+})
+
 test('跨项目定位会从当前项目切到事项所属项目', async () => {
   const store = await fresh('project', { project: 'Q' })
   await store.hydrate()
