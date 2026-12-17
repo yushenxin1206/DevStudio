@@ -1700,6 +1700,39 @@ export const configCss = `
 
 
 export const templateCss = `
+.devstudio-handoff {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.devstudio-handoff-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-state-business-primary);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-state-business-tertiary);
+  color: var(--dsw-alias-state-business-primary);
+  font-family: var(--dsw-font-family);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.devstudio-handoff-btn:hover {
+  background: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-label-on-color, #fff);
+}
+.devstudio-handoff-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.devstudio-handoff-error {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
 .devstudio-template-btn {
   display: inline-flex;
   align-items: center;

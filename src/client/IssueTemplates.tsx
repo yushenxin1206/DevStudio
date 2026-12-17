@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   templatesForIssueType,
   type InstructionTemplate,
   type InstructionTemplateMap,
 } from '../defaults.js'
 import { api, type IssueSessionView } from './api.js'
+import { pendingIssueOffer, subscribeIssueOffer } from './handoff.js'
 import { templateCss } from './styles.js'
 
 interface TemplateProps {
@@ -36,6 +37,10 @@ export function IssueTemplates(props: TemplateProps) {
   const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const containerRef = useRef<HTMLSpanElement | null>(null)
+  // Accepting a hand-off binds this very conversation after it mounted, so the
+  // menu must re-read the binding when an offer goes away instead of waiting
+  // for the next Session change.
+  const offer = useSyncExternalStore(subscribeIssueOffer, pendingIssueOffer, pendingIssueOffer)
 
   useEffect(() => {
     let cancelled = false
@@ -63,7 +68,7 @@ export function IssueTemplates(props: TemplateProps) {
     return () => {
       cancelled = true
     }
-  }, [props.sessionId])
+  }, [props.sessionId, offer])
 
   // Re-read the templates each time the menu opens so a config-page save is
   // reflected without reloading the chat.

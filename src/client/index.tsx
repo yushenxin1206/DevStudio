@@ -1,14 +1,7 @@
 import { ConfigPage } from './ConfigPage.js'
 import type { ConfigFormLike, PathOp, SettingsWriteResult } from './ConfigPage.js'
-import { api } from './api.js'
-import {
-  clearSessionMove,
-  forgetIssueHandoff,
-  noteSessionMove,
-  pendingIssueHandoff,
-  rememberIssueHandoff,
-  takeSessionMove,
-} from './handoff.js'
+import { dropUsedHandoff, noteMainSessionChange } from './handoff.js'
+import { IssueHandoff } from './IssueHandoff.js'
 import { IssueTemplates } from './IssueTemplates.js'
 import { Workbench } from './Workbench.js'
 import { clearSelectionMemory } from './store.js'
@@ -53,17 +46,27 @@ export function apply(ctx: any): void {
   )
 
   // Common instruction templates next to the native chat input. The component
-  // hides itself unless the session is bound to a DevStudio issue.
-  ctx.slots.inject('conversation.input.left', () =>
-    ctx.slots.register(
+  // hides itself unless the session is bound to a DevStudio issue; the hand-off
+  // action next to it hides itself unless the Host just opened a blank
+  // conversation by switching Workspace away from the issue's own.
+  ctx.slots.inject('conversation.input.left', function* () {
+    yield ctx.slots.register(
+      {
+        name: 'conversation.input.left',
+        id: 'devstudio-handoff',
+        order: 20,
+      },
+      IssueHandoff,
+    )
+    yield ctx.slots.register(
       {
         name: 'conversation.input.left',
         id: 'devstudio-templates',
         order: 30,
       },
       IssueTemplates,
-    ),
-  )
+    )
+  })
 
   // The bundle detail page in the DSH Plugins module. `devstudio` is this
   // bundle's profile entry id; the page only appears while the Host serves its
@@ -89,9 +92,10 @@ export function apply(ctx: any): void {
   // Deactivating or uninstalling the plugin must not leave the last pick
   // behind. Quitting the app already clears it: the memory is session-scoped.
   ctx.effect(() => () => clearSelectionMemory(), 'devstudio: selection memory')
-  // The Workspace chip in a blank conversation opens a *different* Session, so
-  // the issue only stays attached while this watcher hands it over. Watching the
-  // chip itself is what keeps every other new blank conversation out of it.
+  // A Workspace switch opens a *different* Session, so the issue can only be
+  // carried over by asking the person to accept it. This watcher records the
+  // blank conversation the switch opened; it never selects, renames or adopts
+  // anything by itself.
   ctx.effect(() => followIssueHandoff(ctx), 'devstudio: issue conversation handoff')
   ctx.effect(
     () =>
@@ -114,153 +118,42 @@ const OPEN_SESSION_RETRIES = 3
 const OPEN_SESSION_RETRY_MS = 250
 
 /**
- * Keep the issue attached to the conversation the user is about to start.
+ * Watch the main-Session selection and record a hand-off offer.
  *
  * Picking another Workspace in the hero does not move the conversation: the
- * host resolves a blank member of that Workspace or asks for a new Session
- * (`createInWorkspace`), and the Session this plugin opened stays where it was.
- * The new one is reached only through this selection change, and it carries no
- * identity shared with the old one, so the panel reports it to the host while
- * both sides are still pre-send.
+ * host resolves a blank member of that Workspace or asks for a new Session,
+ * and the Session this plugin opened stays where it was. Nothing in the Host
+ * says whether that pick meant "continue this issue there" or "start something
+ * new", and the plugin must not guess — so this watcher only records *that* a
+ * blank conversation replaced the issue's own, and the composer action
+ * `IssueHandoff` asks the person to confirm.
  *
- * The same shape is produced by the sidebar's New Session, its Workspace rows
- * and the shortcuts, none of which is this conversation. `watchWorkspaceChip`
- * therefore marks the one navigation that carries the conversation's own draft;
- * adopting is limited to it whenever that marking is available.
+ * A conversation that started a turn stops the offer: the issue belongs to a
+ * pre-send hand-off only. Host-native conversations are never touched; the
+ * action is rendered inside their composer and does nothing until clicked.
  * @returns the disposer of both subscriptions; undefined when this client
  *   exposes no main-Session source.
  */
 function followIssueHandoff(ctx: any): (() => void) | undefined {
   const current = ctx.get?.('uiSession')?.adapter?.current
   if (typeof current?.getSnapshot !== 'function' || typeof current.subscribe !== 'function') return undefined
-  const chip = watchWorkspaceChip(ctx)
+  const list = ctx.get?.('sessions')?.list
+  const blankOf = (sessionId: string): boolean | undefined =>
+    list?.getSnapshot?.()?.byId?.[sessionId]?.blank
   let previous: string | undefined = current.getSnapshot()?.key
-  const unsubscribe = current.subscribe(() => {
+  const unsubscribeCurrent = current.subscribe(() => {
     const next: string | undefined = current.getSnapshot()?.key
     if (next === previous) return
     const from = previous
     previous = next
-    void adoptMovedIssue(ctx, from, next, chip.chipOnly)
+    noteMainSessionChange(from, next, blankOf)
   })
+  // Sending the first message in either conversation settles the offer without
+  // any selection change, so the same blank flag also retires it here.
+  const unsubscribeList = list?.subscribe?.(() => dropUsedHandoff(blankOf))
   return () => {
-    unsubscribe()
-    chip.dispose()
-  }
-}
-
-/** Wrappers over the two Workspace navigation entries that open a conversation. */
-interface ChipWatch {
-  /** Whether a navigation can be told apart from the chip's; false leaves the older rule. */
-  readonly chipOnly: boolean
-  dispose(): void
-}
-
-/**
- * Mark the Workspace chip's navigation, and only that one.
- *
- * `openWorkspace` receives the conversation's own draft adopter (`beforeOpen`)
- * exactly when the hero carries the composition into another Workspace. Every
- * other entry — the sidebar's New Session, a Workspace row, a shortcut — either
- * passes none or reaches `openWorkspace` from `startSession`, whose own draft
- * initialization is a new conversation, not this one.
- *
- * DSH emits no event for a Workspace switch, so this is the only exact signal;
- * the wrappers restore the original methods when the plugin unloads. When the
- * service cannot be patched the watcher falls back to the previous rule instead
- * of losing the hand-off.
- */
-function watchWorkspaceChip(ctx: any): ChipWatch {
-  const navigation = ctx.get?.('uiWorkspace')
-  const open = navigation?.openWorkspace
-  if (typeof open !== 'function') return { chipOnly: false, dispose: () => {} }
-  const originals: Array<{ name: string; own: boolean; value: unknown }> = []
-  const restoreAll = (): void => {
-    for (const entry of originals.reverse()) {
-      try {
-        if (entry.own) navigation[entry.name] = entry.value
-        else delete navigation[entry.name]
-      } catch {
-        // The service is going away with this client; nothing to restore.
-      }
-    }
-  }
-  const shadow = (name: string, value: unknown): void => {
-    originals.push({ name, own: Object.hasOwn(navigation, name), value })
-  }
-  const originalOpen = open.bind(navigation)
-  const start = navigation.startSession
-  let starting = false
-  if (typeof start === 'function') {
-    const originalStart = start.bind(navigation)
-    navigation.startSession = (...args: any[]) => {
-      starting = true
-      try {
-        return originalStart(...args)
-      } finally {
-        starting = false
-      }
-    }
-    shadow('startSession', start)
-  }
-  navigation.openWorkspace = (...args: any[]) => {
-    const token = noteSessionMove(args[1] !== undefined && !starting ? 'workspace-chip' : 'other')
-    const opening = originalOpen(...args)
-    // The picked Session is published before this call settles; anything still
-    // pending afterwards belongs to a navigation that selected nothing.
-    void Promise.resolve(opening).then(
-      () => { setTimeout(() => clearSessionMove(token), 0) },
-      () => { setTimeout(() => clearSessionMove(token), 0) },
-    )
-    return opening
-  }
-  shadow('openWorkspace', open)
-  if (!Object.hasOwn(navigation, 'openWorkspace')) {
-    // The service refused the shadow; nothing was marked, so the older rule runs.
-    restoreAll()
-    return { chipOnly: false, dispose: () => {} }
-  }
-  return { chipOnly: true, dispose: restoreAll }
-}
-
-/**
- * Hand the issue to the conversation the selection just moved to.
- *
- * Only a pre-send move counts: the conversation left behind must not have
- * started a turn, and the one picked up must be blank too. An unknown row falls
- * through to the host, which refuses a target that already holds a conversation.
- * A successful hand-off keeps following, so switching Workspace twice keeps the
- * issue with the conversation that continues.
- */
-async function adoptMovedIssue(
-  ctx: any,
-  from: string | undefined,
-  to: string | undefined,
-  chipOnly: boolean,
-): Promise<void> {
-  const movedBy = takeSessionMove()
-  const handoff = pendingIssueHandoff()
-  if (handoff === undefined) return
-  const byId = ctx.get?.('sessions')?.list?.getSnapshot?.()?.byId
-  if (byId?.[handoff.sessionId]?.blank === false) {
-    // The conversation was used, so it stopped being a pre-send hand-off.
-    forgetIssueHandoff()
-    return
-  }
-  // A conversation opened by any other entry is a new conversation of its own,
-  // never this issue: leave it alone.
-  if (chipOnly && movedBy !== 'workspace-chip') return
-  if (from !== handoff.sessionId) return
-  if (to === undefined || to === handoff.sessionId) return
-  if (byId?.[to] !== undefined && byId[to].blank !== true) {
-    forgetIssueHandoff()
-    return
-  }
-  try {
-    await api.adoptSession(to, handoff.project, handoff.issueCode)
-    rememberIssueHandoff({ ...handoff, sessionId: to })
-  } catch {
-    // The host refuses a conversation it cannot adopt, and logs the reason.
-    forgetIssueHandoff()
+    unsubscribeCurrent()
+    unsubscribeList?.()
   }
 }
 
