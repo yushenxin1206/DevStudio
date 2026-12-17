@@ -159,8 +159,6 @@ let detailSeq = 0
 let relationsSeq = 0
 let filterTimer: ReturnType<typeof setTimeout> | undefined
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
-/** False until the first panel mount of this page load; distinguishes refresh from remount. */
-let sessionStarted = false
 
 export function subscribe(listener: () => void): () => void {
   listeners.add(listener)
@@ -228,10 +226,8 @@ function setMeta(scope: Scope, meta: { stale?: boolean; fetchedAt?: number } | u
 }
 
 export async function hydrate(): Promise<void> {
-  // A page refresh restores the stack from sessionStorage; reopening the panel
-  // inside the same page collapses it back to the current issue.
-  if (sessionStarted) collapseTrail()
-  else sessionStarted = true
+  // Panel remounts and page refreshes both keep the restored path stack: the
+  // active node stays selected and its ancestors stay in the breadcrumb.
   try {
     const health = await api.health()
     set({
@@ -351,6 +347,7 @@ export async function loadIssues(
     const sameScope = scope === optionScope
     optionScope = scope
     const assignees = assigneeOptionsFrom(result.data, sameScope ? state.assigneeOptions : [])
+    const trailNode = state.trail[state.trailIndex]
     const trailActive = state.trail.length > 0
     const currentCode = state.issueCode
     const issueCode = trailActive
@@ -359,6 +356,10 @@ export async function loadIssues(
         ? currentCode
         : result.data[0]?.code
     const selectionChanged = issueCode !== currentCode
+    // A restored path selects its active node even when that node is outside the
+    // current list scope (e.g. a related defect), so the detail must follow the
+    // trail rather than the list selection.
+    const detailCode = trailActive ? trailNode?.code : issueCode
 
     set({
       issues: result.data,
@@ -372,8 +373,11 @@ export async function loadIssues(
     persistSelection()
     persistFilters()
     setMeta('issues', result.meta)
-    if (issueCode !== undefined && (trailActive ? !state.detail : selectionChanged || !state.detail)) {
-      void loadDetail(project, issueCode)
+    if (
+      detailCode !== undefined &&
+      (trailActive ? state.detail?.code !== detailCode : selectionChanged || !state.detail)
+    ) {
+      void loadDetail(project, detailCode)
     }
   } catch (error) {
     if (seq === issueSeq) setError('issues', error)
@@ -751,14 +755,6 @@ function syncTrailWithDetail(code: number, detail: IssueDetail): void {
   persistTrail()
 }
 
-/** Panel reopened in the same page: keep the current issue, drop the history. */
-function collapseTrail(): void {
-  const node = activeTrailNode()
-  if (!node || state.trail.length === 1) return
-  set({ trail: [node], trailIndex: 0, issueCode: node.code })
-  persistTrail()
-}
-
 function notify(message: string): void {
   if (noticeTimer) clearTimeout(noticeTimer)
   set({ notice: message })
@@ -960,7 +956,6 @@ function restoreSelection(): Partial<ViewState> {
  */
 export function clearSelectionMemory(): void {
   memory = {}
-  sessionStarted = false
   state = {
     ...state,
     project: undefined,
