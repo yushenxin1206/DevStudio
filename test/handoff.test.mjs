@@ -11,7 +11,7 @@ import {
   subscribeIssueOffer,
 } from '../src/client/handoff.ts'
 
-const ISSUE = { sessionId: 'issue-session', project: 'proj', issueCode: 7 }
+const ISSUE = { sessionId: 'issue-session', project: 'proj', issueCode: 7, title: '登录失败' }
 
 /** Host `blank` flags for the Sessions a test names; anything else is unlisted. */
 function blankMap(flags) {
@@ -26,14 +26,24 @@ test('a Workspace switch away from the issue conversation offers the blank it op
   reset()
   rememberIssueHandoff(ISSUE)
   noteMainSessionChange('issue-session', 'next-session', blankMap({ 'issue-session': true, 'next-session': true }))
-  assert.deepEqual(pendingIssueOffer(), { sessionId: 'next-session', project: 'proj', issueCode: 7 })
+  assert.deepEqual(pendingIssueOffer(), {
+    sessionId: 'next-session',
+    project: 'proj',
+    issueCode: 7,
+    title: '登录失败',
+  })
 })
 
 test('an unknown Session id is the brand-new blank a switch creates', () => {
   reset()
   rememberIssueHandoff(ISSUE)
   noteMainSessionChange('issue-session', 'not-yet-listed', blankMap({ 'issue-session': true }))
-  assert.deepEqual(pendingIssueOffer(), { sessionId: 'not-yet-listed', project: 'proj', issueCode: 7 })
+  assert.deepEqual(pendingIssueOffer(), {
+    sessionId: 'not-yet-listed',
+    project: 'proj',
+    issueCode: 7,
+    title: '登录失败',
+  })
 })
 
 test('a used issue conversation stops offering anything', () => {

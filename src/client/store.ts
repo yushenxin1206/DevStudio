@@ -677,16 +677,17 @@ export async function refreshCurrent(): Promise<void> {
 }
 
 /**
- * Create or reuse the issue's single conversation. Returns the session id so
- * the panel can hand off to DSH's native chat.
+ * Create or reuse the issue's single conversation. Returns the Session id and
+ * the issue's own title, so the panel can both hand off to DSH's native chat
+ * and name the issue when it later asks whether to carry it to a new Workspace.
  */
-export async function openConversation(): Promise<string | undefined> {
+export async function openConversation(): Promise<{ sessionId: string; title: string } | undefined> {
   if (!state.project || !state.issueCode) return undefined
   set({ opening: true })
   clearError('open')
   try {
     const result = await api.openSession(state.project, state.issueCode)
-    return result.data.sessionId
+    return { sessionId: result.data.sessionId, title: result.data.issue.title }
   } catch (error) {
     setError('open', error)
     return undefined

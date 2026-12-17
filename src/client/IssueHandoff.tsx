@@ -50,6 +50,7 @@ export function IssueHandoff(props: PromptProps) {
           sessionId: result.data.sessionId,
           project: current.project,
           issueCode: current.issueCode,
+          title: current.title,
         })
         // The move renames this conversation and unbinds the one it left, so
         // both composer actions must stop trusting the binding they cached.
@@ -67,20 +68,22 @@ export function IssueHandoff(props: PromptProps) {
 
   if (current === undefined) return null
 
+  const headline = current.title === '' ? '继续当前事项？' : `继续「${current.title}」？`
+
   return (
     <Modal
       open
       onClose={() => ignoreIssueOffer()}
-      title={`继续 ${current.project}#${current.issueCode}？`}
+      title={headline}
       closeLabel="忽略"
-      description="这个空白会话会改为该事项的会话：标题随之更新，并带上事项事实与不可信内容声明。"
+      description="继续基于该事项进行对话。"
       footer={(
         <>
           <Button variant="outline" disabled={busy} onClick={() => ignoreIssueOffer()}>
             忽略
           </Button>
           <Button variant="primary" disabled={busy} onClick={accept}>
-            {busy ? '关联中…' : '继续'}
+            继续
           </Button>
         </>
       )}

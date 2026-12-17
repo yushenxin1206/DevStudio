@@ -109,15 +109,20 @@ export function Workbench({ openSession }: WorkbenchProps) {
   )
 
   const onOpenConversation = async () => {
-    const sessionId = await openConversation()
-    if (!sessionId) return
+    const opened = await openConversation()
+    if (!opened) return
     try {
-      await openSession(sessionId)
+      await openSession(opened.sessionId)
       // Remember the conversation the host opened: picking another Workspace in
       // the chat's hero starts a *different* Session, and this is how the issue
       // follows the user to it.
       if (state.project && state.issueCode) {
-        rememberIssueHandoff({ sessionId, project: state.project, issueCode: state.issueCode })
+        rememberIssueHandoff({
+          sessionId: opened.sessionId,
+          project: state.project,
+          issueCode: state.issueCode,
+          title: opened.title,
+        })
       }
     } catch (error) {
       // Without this the rejection died in the click handler and the panel

@@ -11,13 +11,15 @@
  * pick meant "continue this issue there" or "start something new".
  *
  * It therefore stops guessing: leaving the issue conversation for a blank
- * conversation records an *offer*, and the composer next to that new
- * conversation shows one explicit action. Only a person decides.
+ * conversation records an *offer*, and a dialog over that new conversation
+ * asks whether to continue with the issue. Only a person decides.
  */
 export interface IssueHandoff {
   readonly sessionId: string
   readonly project: string
   readonly issueCode: number
+  /** The issue's own title, shown to the person when the offer is made. */
+  readonly title: string
 }
 
 /** The blank conversation a Workspace switch opened while an issue was pending. */
@@ -25,6 +27,7 @@ export interface IssueOffer {
   readonly sessionId: string
   readonly project: string
   readonly issueCode: number
+  readonly title: string
 }
 
 let pending: IssueHandoff | undefined
@@ -140,7 +143,12 @@ export function noteMainSessionChange(
     return
   }
   shown.add(to)
-  publish({ sessionId: to, project: handoff.project, issueCode: handoff.issueCode })
+  publish({
+    sessionId: to,
+    project: handoff.project,
+    issueCode: handoff.issueCode,
+    title: handoff.title,
+  })
 }
 
 /**
