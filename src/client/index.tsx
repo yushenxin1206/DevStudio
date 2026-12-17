@@ -1,5 +1,7 @@
 import { ConfigPage } from './ConfigPage.js'
 import type { ConfigFormLike, PathOp, SettingsWriteResult } from './ConfigPage.js'
+import { api } from './api.js'
+import { forgetIssueHandoff, pendingIssueHandoff, rememberIssueHandoff } from './handoff.js'
 import { IssueTemplates } from './IssueTemplates.js'
 import { Workbench } from './Workbench.js'
 import { clearSelectionMemory } from './store.js'
@@ -9,7 +11,7 @@ import { writeSettingsWithRetry, type SettingsRemoteLike } from '../settings-wri
 const PANEL_ID = 'devstudio'
 const CONFIG_NAMESPACE = 'devstudio'
 
-export const inject = ['slots', 'uiWorkspace', 'configForms', 'remote', 'remote.settings']
+export const inject = ['slots', 'uiWorkspace', 'uiSession', 'configForms', 'remote', 'remote.settings']
 
 /**
  * Client half: one sidebar entry plus its keyed main panel. Browsing stays in
@@ -80,6 +82,9 @@ export function apply(ctx: any): void {
   // Deactivating or uninstalling the plugin must not leave the last pick
   // behind. Quitting the app already clears it: the memory is session-scoped.
   ctx.effect(() => () => clearSelectionMemory(), 'devstudio: selection memory')
+  // The Workspace chip in a blank conversation opens a *different* Session, so
+  // the issue only stays attached while this watcher hands it over.
+  ctx.effect(() => followIssueHandoff(ctx), 'devstudio: issue conversation handoff')
   ctx.effect(
     () =>
       ctx.configForms.whileServed([CONFIG_NAMESPACE], () =>
@@ -99,6 +104,66 @@ export function apply(ctx: any): void {
 
 const OPEN_SESSION_RETRIES = 3
 const OPEN_SESSION_RETRY_MS = 250
+
+/**
+ * Keep the issue attached to the conversation the user is about to start.
+ *
+ * Picking another Workspace in the hero does not move the conversation: the
+ * host resolves a blank member of that Workspace or asks for a new Session
+ * (`createInWorkspace`), and the Session this plugin opened stays where it was.
+ * The new one is reached only through this selection change, and it carries no
+ * identity shared with the old one, so the panel reports it to the host while
+ * both sides are still pre-send.
+ * @returns the disposer of the selection subscription; undefined when this
+ *   client exposes no main-Session source.
+ */
+function followIssueHandoff(ctx: any): (() => void) | undefined {
+  const current = ctx.get?.('uiSession')?.adapter?.current
+  if (typeof current?.getSnapshot !== 'function' || typeof current.subscribe !== 'function') return undefined
+  let previous: string | undefined = current.getSnapshot()?.key
+  return current.subscribe(() => {
+    const next: string | undefined = current.getSnapshot()?.key
+    if (next === previous) return
+    const from = previous
+    previous = next
+    void adoptMovedIssue(ctx, from, next)
+  })
+}
+
+/**
+ * Hand the issue to the conversation the selection just moved to.
+ *
+ * Only a pre-send move counts: the conversation left behind must not have
+ * started a turn, and the one picked up must be blank too. An unknown row falls
+ * through to the host, which refuses a target that already holds a conversation.
+ * A successful hand-off keeps following, so switching Workspace twice keeps the
+ * issue with the conversation that continues.
+ */
+async function adoptMovedIssue(ctx: any, from: string | undefined, to: string | undefined): Promise<void> {
+  const handoff = pendingIssueHandoff()
+  if (handoff === undefined) return
+  if (from !== undefined && from !== handoff.sessionId) {
+    forgetIssueHandoff()
+    return
+  }
+  if (to === undefined || to === handoff.sessionId) return
+  const byId = ctx.get?.('sessions')?.list?.getSnapshot?.()?.byId
+  if (byId?.[handoff.sessionId]?.blank !== true) {
+    forgetIssueHandoff()
+    return
+  }
+  if (byId?.[to] !== undefined && byId[to].blank !== true) {
+    forgetIssueHandoff()
+    return
+  }
+  try {
+    await api.adoptSession(to, handoff.project, handoff.issueCode)
+    rememberIssueHandoff({ ...handoff, sessionId: to })
+  } catch {
+    // The host refuses a conversation it cannot adopt, and logs the reason.
+    forgetIssueHandoff()
+  }
+}
 
 /**
  * Hand one session to the native chat. `uiWorkspace.openSession()` throws

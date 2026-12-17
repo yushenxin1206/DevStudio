@@ -4,7 +4,7 @@ import type { IssueQuery } from './domain.js'
 import { CodingError, toErrorPayload } from './coding/errors.js'
 import type { Logger } from './logging.js'
 import { getBindingBySession } from './runs/bindings.js'
-import { ensureIssueSession, type SessionRuntime } from './runs/launcher.js'
+import { ensureIssueSession, adoptIssueSession, type SessionRuntime } from './runs/launcher.js'
 import type { CodingService } from './service.js'
 import { SkillOperationError } from './skills.js'
 import type { BundledSkillCatalog, SkillUploadFile, SkillUploadPolicy } from './skills.js'
@@ -250,6 +250,26 @@ export async function dispatch(
       const binding = await getBindingBySession(service.kvStore, segments[2])
       if (!binding) throw new CodingError('NOT_FOUND', '会话绑定不存在')
       return ok(binding)
+    }
+
+    // The client reports the conversation the host opened when the user moved a
+    // still-blank issue conversation to another Workspace; DSH creates a new
+    // Session there, so the issue has to be handed over explicitly.
+    if (
+      method === 'POST' &&
+      segments[0] === 'api' &&
+      segments[1] === 'sessions' &&
+      segments[2] &&
+      segments[3] === 'adopt' &&
+      segments.length === 4
+    ) {
+      const body = await readJson(req)
+      const project = requireString(body.project, 'project')
+      const issueCode = Number(body.issueCode)
+      if (!Number.isFinite(issueCode) || issueCode <= 0) {
+        throw new CodingError('INVALID_ARGUMENT', 'issueCode 无效')
+      }
+      return ok(await adoptIssueSession(ctx, service, config, { project, issueCode, sessionId: segments[2] }, logger))
     }
 
     return notFound()

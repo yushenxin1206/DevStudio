@@ -4,6 +4,7 @@ import { RefreshIcon } from './Icons.js'
 import { IssueDetail } from './IssueDetail.js'
 import { IssueList } from './IssueList.js'
 import { formatIterationLabel } from './presentation.js'
+import { rememberIssueHandoff } from './handoff.js'
 import { ScopePane } from './ScopePane.js'
 import {
   clearIssueFilters,
@@ -86,6 +87,12 @@ export function Workbench({ openSession }: WorkbenchProps) {
     if (!sessionId) return
     try {
       await openSession(sessionId)
+      // Remember the conversation the host opened: picking another Workspace in
+      // the chat's hero starts a *different* Session, and this is how the issue
+      // follows the user to it.
+      if (state.project && state.issueCode) {
+        rememberIssueHandoff({ sessionId, project: state.project, issueCode: state.issueCode })
+      }
     } catch (error) {
       // Without this the rejection died in the click handler and the panel
       // looked unresponsive.

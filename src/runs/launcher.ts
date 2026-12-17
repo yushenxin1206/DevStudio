@@ -518,6 +518,77 @@ export async function ensureIssueSession(
   }
 }
 
+/** A Session that has recorded nothing yet: its log length is zero. */
+function isFreshSession(session: unknown): boolean {
+  return (session as { seq?: unknown } | undefined)?.seq === 0
+}
+
+/**
+ * Hand one issue to the conversation the host opened when the user picked
+ * another Workspace inside a blank issue conversation.
+ *
+ * DSH never moves a Session between Workspaces: `attachSession` validates the
+ * immutable header cwd, and the hero's Workspace chip resolves a blank member of
+ * the target Workspace or asks `sessions.create` for one, which mints a brand-new
+ * Session id. That new Session carries no parent, no inherited events and no
+ * shared identity, so the binding cannot follow it by id — the client half sees
+ * the selection move and reports it here while the conversation is still
+ * brand-new. The durable binding, the issue title and the prompt section then
+ * belong to the conversation that continues.
+ * @returns the adopted identity and its issue title; `adopted` is false when the
+ *   issue already belongs to that conversation.
+ * @throws {@link CodingError} `NOT_FOUND` without a binding, `DSH_UNAVAILABLE`
+ *   when the target is not open in this host, and `INVALID_ARGUMENT` when the
+ *   target already holds a conversation of its own.
+ */
+export async function adoptIssueSession(
+  ctx: Context,
+  service: CodingService,
+  config: Config,
+  input: { project: string; issueCode: number; sessionId: string },
+  logger?: SessionLogger,
+): Promise<{ sessionId: string; title: string; adopted: boolean }> {
+  const binding = await getBinding(service.kvStore, config.coding.team, input.project, input.issueCode)
+  if (!binding) throw new CodingError('NOT_FOUND', '该事项还没有打开过会话')
+  const title = issueSessionTitle(binding.project, binding.issueCode, binding.title)
+  if (binding.sessionId === input.sessionId) return { sessionId: binding.sessionId, title, adopted: false }
+
+  const session = liveSessionOf(ctx, input.sessionId, undefined)
+  if (session === undefined || session === null) {
+    throw new CodingError('DSH_UNAVAILABLE', '目标会话没有在 DSH 中打开，无法接管事项上下文')
+  }
+  // Only a conversation that has not started belongs to the issue: taking over
+  // one the user already used would relabel someone else's history.
+  if (!isFreshSession(session)) {
+    throw new CodingError('INVALID_ARGUMENT', '目标会话已有内容，不能接管事项上下文')
+  }
+
+  const adopted: IssueBinding = { ...binding, sessionId: input.sessionId, updatedAt: Date.now() }
+  // One conversation per issue: the blank Session the user left behind keeps its
+  // log and title, but stops answering as this issue.
+  await service.kvStore.delete(sessionBindingKey(binding.sessionId))
+  await putBinding(service.kvStore, adopted)
+  const titled = applyIssueTitleToSession(ctx, session, adopted, logger)
+  const agent = ctx.agents?.get?.(input.sessionId)
+  const contextMounted = agent === undefined
+    ? false
+    : registerIssuePrompt(
+      agent,
+      renderIssueContext({ project: adopted.project, code: adopted.issueCode, type: adopted.issueType }),
+    )
+  logger?.op('issue session adopted', {
+    project: adopted.project,
+    issueCode: adopted.issueCode,
+    fromSessionId: binding.sessionId,
+    sessionId: adopted.sessionId,
+    titled,
+    // An agent already created under this id also receives the facts through
+    // the prompt section; `agent/created` covers the one that arrives later.
+    contextMounted,
+  })
+  return { sessionId: adopted.sessionId, title, adopted: true }
+}
+
 /**
  * Host persistence seam (`@deepseek-ai/dsh-session-persistence`): a header-only
  * observation that does not read the event log or take write ownership.

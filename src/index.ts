@@ -170,6 +170,7 @@ export {
 export { getBinding, getBindingBySession, putBinding } from './runs/bindings.js'
 export { FileKV } from './kv.js'
 export {
+  adoptIssueSession,
   applyIssueTitle,
   ensureIssueSession,
   issueSessionTitle,

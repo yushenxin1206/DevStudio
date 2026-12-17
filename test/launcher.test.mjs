@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  adoptIssueSession,
   applyIssueTitle,
   ensureIssueSession,
+  getBinding,
   issueSessionTitle,
   normalizeConfig,
   putBinding,
@@ -617,4 +619,109 @@ test('a binding whose session is gone from the host store is replaced', async ()
   assert.equal(await service.kvStore.get('devstudio.binding.session:session-gone'), undefined)
   const binding = await service.kvStore.get('devstudio.binding.issue::proj:101')
   assert.equal(binding.sessionId, result.sessionId)
+})
+
+test('a workspace switch inside a blank issue conversation hands the issue to the new session', async () => {
+  const service = makeService()
+  const left = await boundSession(service)
+  // What the host opens when the user picks another Workspace in the hero: a
+  // brand-new Session with its own id and the other directory.
+  const fresh = { id: 'session-2', seq: 0, header: { cwd: '/tmp/other-workspace' } }
+  const titles = trackingTitleService()
+  const prompt = promptRecorder()
+  const ctx = makeCtx({
+    sessionTitle: titles,
+    sessions: { get: (id) => (id === fresh.id ? fresh : undefined) },
+    live: makeAgent('session-2', prompt.get),
+  })
+
+  const result = await adoptIssueSession(
+    ctx,
+    service,
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101, sessionId: 'session-2' },
+    silentLogger,
+  )
+
+  assert.equal(result.adopted, true)
+  assert.equal(result.sessionId, 'session-2')
+  assert.equal(result.title, '[proj#101] 登录失败')
+  // The conversation that continues carries the issue name …
+  assert.deepEqual(titles.renames, [{ session: fresh, title: '[proj#101] 登录失败' }])
+  // … and the model-facing facts plus the untrusted-content notice.
+  assert.deepEqual(
+    prompt.sections.map((section) => section.name),
+    ['devstudio.external-content', 'devstudio.issue-context'],
+  )
+  const binding = await getBinding(service.kvStore, '', 'proj', 101)
+  assert.equal(binding.sessionId, 'session-2')
+  assert.equal(await service.kvStore.get('devstudio.binding.session:session-2') === undefined, false)
+  // One conversation per issue: the blank Session left behind stops answering.
+  assert.equal(await service.kvStore.get(`devstudio.binding.session:${left.id}`), undefined)
+})
+
+test('a conversation that already started is never adopted for an issue', async () => {
+  const service = makeService()
+  await boundSession(service)
+  const used = { id: 'session-3', seq: 7, header: { cwd: '/tmp/other-workspace' } }
+  const ctx = makeCtx({ sessions: { get: (id) => (id === used.id ? used : undefined) } })
+
+  await assert.rejects(
+    adoptIssueSession(
+      ctx,
+      service,
+      normalizeConfig({}),
+      { project: 'proj', issueCode: 101, sessionId: 'session-3' },
+      silentLogger,
+    ),
+    /已有内容/,
+  )
+  const binding = await getBinding(service.kvStore, '', 'proj', 101)
+  assert.equal(binding.sessionId, 'session-1')
+})
+
+test('a session this host has not opened cannot take the issue over', async () => {
+  const service = makeService()
+  await boundSession(service)
+  const ctx = makeCtx({})
+
+  await assert.rejects(
+    adoptIssueSession(
+      ctx,
+      service,
+      normalizeConfig({}),
+      { project: 'proj', issueCode: 101, sessionId: 'session-missing' },
+      silentLogger,
+    ),
+    /没有在 DSH 中打开/,
+  )
+})
+
+test('an issue already bound to that conversation needs no hand-off', async () => {
+  const service = makeService()
+  await boundSession(service)
+  const titles = trackingTitleService()
+  const ctx = makeCtx({ sessionTitle: titles })
+
+  const result = await adoptIssueSession(
+    ctx,
+    service,
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101, sessionId: 'session-1' },
+    silentLogger,
+  )
+
+  assert.equal(result.adopted, false)
+  assert.equal(result.title, '[proj#101] 登录失败')
+  assert.deepEqual(titles.renames, [])
+})
+
+test('an issue that was never opened refuses the hand-off', async () => {
+  const service = makeService()
+  const ctx = makeCtx({})
+
+  await assert.rejects(
+    adoptIssueSession(ctx, service, normalizeConfig({}), { project: 'proj', issueCode: 404, sessionId: 'session-2' }),
+    /还没有打开过会话/,
+  )
 })

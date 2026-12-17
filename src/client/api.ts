@@ -219,6 +219,15 @@ export const api = {
     }),
   /** Session binding used by the composer template menu. */
   session: (sessionId: string) => request<IssueSessionView>(`/api/sessions/${encodeURIComponent(sessionId)}`),
+  /**
+   * Hand the issue to the conversation the host opened in another Workspace.
+   * DSH creates a new Session there, so the binding has to move explicitly.
+   */
+  adoptSession: (sessionId: string, project: string, issueCode: number) =>
+    request<{ sessionId: string; title: string; adopted: boolean }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/adopt`,
+      { method: 'POST', body: JSON.stringify({ project, issueCode }) },
+    ),
   /** Instruction templates edited from the plugin config page. */
   templates: () => request<InstructionTemplateMap>('/api/templates'),
 } as const
