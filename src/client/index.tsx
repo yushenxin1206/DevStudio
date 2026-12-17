@@ -1,7 +1,14 @@
 import { ConfigPage } from './ConfigPage.js'
 import type { ConfigFormLike, PathOp, SettingsWriteResult } from './ConfigPage.js'
 import { api } from './api.js'
-import { forgetIssueHandoff, pendingIssueHandoff, rememberIssueHandoff } from './handoff.js'
+import {
+  clearSessionMove,
+  forgetIssueHandoff,
+  noteSessionMove,
+  pendingIssueHandoff,
+  rememberIssueHandoff,
+  takeSessionMove,
+} from './handoff.js'
 import { IssueTemplates } from './IssueTemplates.js'
 import { Workbench } from './Workbench.js'
 import { clearSelectionMemory } from './store.js'
@@ -83,7 +90,8 @@ export function apply(ctx: any): void {
   // behind. Quitting the app already clears it: the memory is session-scoped.
   ctx.effect(() => () => clearSelectionMemory(), 'devstudio: selection memory')
   // The Workspace chip in a blank conversation opens a *different* Session, so
-  // the issue only stays attached while this watcher hands it over.
+  // the issue only stays attached while this watcher hands it over. Watching the
+  // chip itself is what keeps every other new blank conversation out of it.
   ctx.effect(() => followIssueHandoff(ctx), 'devstudio: issue conversation handoff')
   ctx.effect(
     () =>
@@ -114,20 +122,104 @@ const OPEN_SESSION_RETRY_MS = 250
  * The new one is reached only through this selection change, and it carries no
  * identity shared with the old one, so the panel reports it to the host while
  * both sides are still pre-send.
- * @returns the disposer of the selection subscription; undefined when this
- *   client exposes no main-Session source.
+ *
+ * The same shape is produced by the sidebar's New Session, its Workspace rows
+ * and the shortcuts, none of which is this conversation. `watchWorkspaceChip`
+ * therefore marks the one navigation that carries the conversation's own draft;
+ * adopting is limited to it whenever that marking is available.
+ * @returns the disposer of both subscriptions; undefined when this client
+ *   exposes no main-Session source.
  */
 function followIssueHandoff(ctx: any): (() => void) | undefined {
   const current = ctx.get?.('uiSession')?.adapter?.current
   if (typeof current?.getSnapshot !== 'function' || typeof current.subscribe !== 'function') return undefined
+  const chip = watchWorkspaceChip(ctx)
   let previous: string | undefined = current.getSnapshot()?.key
-  return current.subscribe(() => {
+  const unsubscribe = current.subscribe(() => {
     const next: string | undefined = current.getSnapshot()?.key
     if (next === previous) return
     const from = previous
     previous = next
-    void adoptMovedIssue(ctx, from, next)
+    void adoptMovedIssue(ctx, from, next, chip.chipOnly)
   })
+  return () => {
+    unsubscribe()
+    chip.dispose()
+  }
+}
+
+/** Wrappers over the two Workspace navigation entries that open a conversation. */
+interface ChipWatch {
+  /** Whether a navigation can be told apart from the chip's; false leaves the older rule. */
+  readonly chipOnly: boolean
+  dispose(): void
+}
+
+/**
+ * Mark the Workspace chip's navigation, and only that one.
+ *
+ * `openWorkspace` receives the conversation's own draft adopter (`beforeOpen`)
+ * exactly when the hero carries the composition into another Workspace. Every
+ * other entry — the sidebar's New Session, a Workspace row, a shortcut — either
+ * passes none or reaches `openWorkspace` from `startSession`, whose own draft
+ * initialization is a new conversation, not this one.
+ *
+ * DSH emits no event for a Workspace switch, so this is the only exact signal;
+ * the wrappers restore the original methods when the plugin unloads. When the
+ * service cannot be patched the watcher falls back to the previous rule instead
+ * of losing the hand-off.
+ */
+function watchWorkspaceChip(ctx: any): ChipWatch {
+  const navigation = ctx.get?.('uiWorkspace')
+  const open = navigation?.openWorkspace
+  if (typeof open !== 'function') return { chipOnly: false, dispose: () => {} }
+  const originals: Array<{ name: string; own: boolean; value: unknown }> = []
+  const restoreAll = (): void => {
+    for (const entry of originals.reverse()) {
+      try {
+        if (entry.own) navigation[entry.name] = entry.value
+        else delete navigation[entry.name]
+      } catch {
+        // The service is going away with this client; nothing to restore.
+      }
+    }
+  }
+  const shadow = (name: string, value: unknown): void => {
+    originals.push({ name, own: Object.hasOwn(navigation, name), value })
+  }
+  const originalOpen = open.bind(navigation)
+  const start = navigation.startSession
+  let starting = false
+  if (typeof start === 'function') {
+    const originalStart = start.bind(navigation)
+    navigation.startSession = (...args: any[]) => {
+      starting = true
+      try {
+        return originalStart(...args)
+      } finally {
+        starting = false
+      }
+    }
+    shadow('startSession', start)
+  }
+  navigation.openWorkspace = (...args: any[]) => {
+    const token = noteSessionMove(args[1] !== undefined && !starting ? 'workspace-chip' : 'other')
+    const opening = originalOpen(...args)
+    // The picked Session is published before this call settles; anything still
+    // pending afterwards belongs to a navigation that selected nothing.
+    void Promise.resolve(opening).then(
+      () => { setTimeout(() => clearSessionMove(token), 0) },
+      () => { setTimeout(() => clearSessionMove(token), 0) },
+    )
+    return opening
+  }
+  shadow('openWorkspace', open)
+  if (!Object.hasOwn(navigation, 'openWorkspace')) {
+    // The service refused the shadow; nothing was marked, so the older rule runs.
+    restoreAll()
+    return { chipOnly: false, dispose: () => {} }
+  }
+  return { chipOnly: true, dispose: restoreAll }
 }
 
 /**
@@ -139,19 +231,26 @@ function followIssueHandoff(ctx: any): (() => void) | undefined {
  * A successful hand-off keeps following, so switching Workspace twice keeps the
  * issue with the conversation that continues.
  */
-async function adoptMovedIssue(ctx: any, from: string | undefined, to: string | undefined): Promise<void> {
+async function adoptMovedIssue(
+  ctx: any,
+  from: string | undefined,
+  to: string | undefined,
+  chipOnly: boolean,
+): Promise<void> {
+  const movedBy = takeSessionMove()
   const handoff = pendingIssueHandoff()
   if (handoff === undefined) return
-  if (from !== undefined && from !== handoff.sessionId) {
-    forgetIssueHandoff()
-    return
-  }
-  if (to === undefined || to === handoff.sessionId) return
   const byId = ctx.get?.('sessions')?.list?.getSnapshot?.()?.byId
-  if (byId?.[handoff.sessionId]?.blank !== true) {
+  if (byId?.[handoff.sessionId]?.blank === false) {
+    // The conversation was used, so it stopped being a pre-send hand-off.
     forgetIssueHandoff()
     return
   }
+  // A conversation opened by any other entry is a new conversation of its own,
+  // never this issue: leave it alone.
+  if (chipOnly && movedBy !== 'workspace-chip') return
+  if (from !== handoff.sessionId) return
+  if (to === undefined || to === handoff.sessionId) return
   if (byId?.[to] !== undefined && byId[to].blank !== true) {
     forgetIssueHandoff()
     return

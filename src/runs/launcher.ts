@@ -532,9 +532,9 @@ function isFreshSession(session: unknown): boolean {
  * the target Workspace or asks `sessions.create` for one, which mints a brand-new
  * Session id. That new Session carries no parent, no inherited events and no
  * shared identity, so the binding cannot follow it by id — the client half sees
- * the selection move and reports it here while the conversation is still
- * brand-new. The durable binding, the issue title and the prompt section then
- * belong to the conversation that continues.
+ * the hero's Workspace chip open it and reports it here while the conversation
+ * is still brand-new. The durable binding, the issue title and the prompt
+ * section then belong to the conversation that continues.
  * @returns the adopted identity and its issue title; `adopted` is false when the
  *   issue already belongs to that conversation.
  * @throws {@link CodingError} `NOT_FOUND` without a binding, `DSH_UNAVAILABLE`
