@@ -621,12 +621,38 @@ test('a binding whose session is gone from the host store is replaced', async ()
   assert.equal(binding.sessionId, result.sessionId)
 })
 
+/** A live Session shaped like the host's log: creation events, then whatever follows. */
+function liveSession(id, cwd, events = []) {
+  const log = [
+    { type: 'permission/preset' },
+    { type: 'sandbox/mode' },
+    { type: 'approval/policy' },
+    ...events,
+  ]
+  return { id, header: { cwd }, seq: log.length, snapshotEvents: () => log, ownEvents: () => log }
+}
+
+/** A Session that has already run a turn. */
+function talkedSession(id, cwd) {
+  return liveSession(id, cwd, [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'user/message', data: { source: { kind: 'user' } } },
+    { type: 'turn/end', data: { turn: 1 } },
+  ])
+}
+
 test('a workspace switch inside a blank issue conversation hands the issue to the new session', async () => {
   const service = makeService()
   const left = await boundSession(service)
   // What the host opens when the user picks another Workspace in the hero: a
-  // brand-new Session with its own id and the other directory.
-  const fresh = { id: 'session-2', seq: 0, header: { cwd: '/tmp/other-workspace' } }
+  // brand-new Session that is already attached to the other directory and has
+  // its own creation log — header, presets, a rename — plus the issue facts
+  // this plugin mounts. None of that is a turn.
+  const fresh = liveSession('session-2', '/tmp/other-workspace', [
+    { type: 'session/title', data: { title: 'draft' } },
+    { type: 'user/message', data: { source: { kind: 'devstudio' } } },
+  ])
+  assert.ok(fresh.seq > 0)
   const titles = trackingTitleService()
   const prompt = promptRecorder()
   const ctx = makeCtx({
@@ -663,7 +689,8 @@ test('a workspace switch inside a blank issue conversation hands the issue to th
 test('a conversation that already started is never adopted for an issue', async () => {
   const service = makeService()
   await boundSession(service)
-  const used = { id: 'session-3', seq: 7, header: { cwd: '/tmp/other-workspace' } }
+  // A used conversation: the same non-zero creation log, plus a real turn.
+  const used = talkedSession('session-3', '/tmp/other-workspace')
   const ctx = makeCtx({ sessions: { get: (id) => (id === used.id ? used : undefined) } })
 
   await assert.rejects(
@@ -678,6 +705,47 @@ test('a conversation that already started is never adopted for an issue', async 
   )
   const binding = await getBinding(service.kvStore, '', 'proj', 101)
   assert.equal(binding.sessionId, 'session-1')
+})
+
+test('freshness reads the turn boundary, not the log offset', async () => {
+  const service = makeService()
+  await boundSession(service)
+  // Renaming the conversation appends `session/title`, so the offset is already
+  // past zero when the person clicks 继续 in the new Workspace.
+  const renamed = liveSession('session-4', '/tmp/other-workspace', [{ type: 'session/title' }])
+  assert.ok(renamed.seq > 0)
+  const ctx = makeCtx({
+    sessionTitle: trackingTitleService(),
+    sessions: { get: (id) => (id === renamed.id ? renamed : undefined) },
+  })
+
+  const result = await adoptIssueSession(
+    ctx,
+    service,
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101, sessionId: 'session-4' },
+    silentLogger,
+  )
+
+  assert.equal(result.adopted, true)
+})
+
+test('a conversation whose log cannot be inspected is never adopted', async () => {
+  const service = makeService()
+  await boundSession(service)
+  const opaque = { id: 'session-5', seq: 4, header: { cwd: '/tmp/other-workspace' } }
+  const ctx = makeCtx({ sessions: { get: (id) => (id === opaque.id ? opaque : undefined) } })
+
+  await assert.rejects(
+    adoptIssueSession(
+      ctx,
+      service,
+      normalizeConfig({}),
+      { project: 'proj', issueCode: 101, sessionId: 'session-5' },
+      silentLogger,
+    ),
+    /已有内容/,
+  )
 })
 
 test('a session this host has not opened cannot take the issue over', async () => {

@@ -518,9 +518,37 @@ export async function ensureIssueSession(
   }
 }
 
-/** A Session that has recorded nothing yet: its log length is zero. */
+/** The readable half of a live Session's log (`@deepseek-ai/dsh-session`). */
+interface SessionLogLike {
+  readonly seq?: unknown
+  snapshotEvents?(fromSeq?: unknown, toSeqExclusive?: unknown): readonly { readonly type?: unknown }[]
+  ownEvents?(): readonly { readonly type?: unknown }[]
+}
+
+/** Whether one Session's own log already contains a turn boundary. */
+function startedTurn(events: readonly { readonly type?: unknown }[] | undefined): boolean {
+  return Array.isArray(events) && events.some((event) => event?.type === 'turn/start')
+}
+
+/**
+ * Whether nobody has talked in this Session yet, by the host's own "blank" rule.
+ *
+ * A brand-new Session is not an empty log: creating it appends
+ * `permission/preset`, `sandbox/mode` and `approval/policy`, and a rename adds
+ * `session/title`, so its `seq` is already 3 or 4 before anyone types. The host
+ * session list keeps a Session blank until a `turn/start` exists (the same rule
+ * behind `summary.blank`), so that — not the log offset — decides here: only a
+ * conversation that has begun a turn is refused, while one this plugin has
+ * merely titled, attached or given issue facts stays adoptable.
+ */
 function isFreshSession(session: unknown): boolean {
-  return (session as { seq?: unknown } | undefined)?.seq === 0
+  const log = session as SessionLogLike | undefined
+  if (log === undefined || log === null) return false
+  if (typeof log.snapshotEvents === 'function') return !startedTurn(log.snapshotEvents())
+  if (typeof log.ownEvents === 'function') return !startedTurn(log.ownEvents())
+  // A store that exposes no log at all: keep the zero-offset rule rather than
+  // adopt a conversation whose history cannot be inspected.
+  return log.seq === 0
 }
 
 /**
