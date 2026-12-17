@@ -1733,6 +1733,30 @@ export const templateCss = `
   font-size: 10.5px;
   white-space: nowrap;
 }
+.devstudio-issue-link {
+  display: inline-flex;
+  align-items: center;
+}
+.devstudio-issue-link-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-family);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.devstudio-issue-link-btn:hover {
+  border-color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-state-business-tertiary);
+  color: var(--dsw-alias-state-business-primary);
+}
 .devstudio-template-btn {
   display: inline-flex;
   align-items: center;

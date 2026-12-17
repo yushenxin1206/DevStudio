@@ -2,7 +2,9 @@ import { ConfigPage } from './ConfigPage.js'
 import type { ConfigFormLike, PathOp, SettingsWriteResult } from './ConfigPage.js'
 import { dropUsedHandoff, noteMainSessionChange } from './handoff.js'
 import { IssueHandoff } from './IssueHandoff.js'
+import { IssueLink } from './IssueLink.js'
 import { IssueTemplates } from './IssueTemplates.js'
+import { registerIssuePanelSelector } from './reveal.js'
 import { Workbench } from './Workbench.js'
 import { clearSelectionMemory } from './store.js'
 import { writeSettingsWithRetry, type SettingsRemoteLike } from '../settings-write.js'
@@ -11,7 +13,15 @@ import { writeSettingsWithRetry, type SettingsRemoteLike } from '../settings-wri
 const PANEL_ID = 'devstudio'
 const CONFIG_NAMESPACE = 'devstudio'
 
-export const inject = ['slots', 'uiWorkspace', 'uiSession', 'configForms', 'remote', 'remote.settings']
+export const inject = [
+  'slots',
+  'layout',
+  'uiWorkspace',
+  'uiSession',
+  'configForms',
+  'remote',
+  'remote.settings',
+]
 
 /**
  * Client half: one sidebar entry plus its keyed main panel. Browsing stays in
@@ -61,6 +71,14 @@ export function apply(ctx: any): void {
     yield ctx.slots.register(
       {
         name: 'conversation.input.left',
+        id: 'devstudio-issue-link',
+        order: 25,
+      },
+      IssueLink,
+    )
+    yield ctx.slots.register(
+      {
+        name: 'conversation.input.left',
         id: 'devstudio-templates',
         order: 30,
       },
@@ -88,6 +106,13 @@ export function apply(ctx: any): void {
     dispose: () => form.dispose?.(),
   }
   ctx.effect(() => () => { void form.dispose?.() }, 'devstudio: config form')
+
+  // The composer action records the issue, then asks the client layout to show
+  // this panel. The workbench applies the intent after its own hydrate.
+  ctx.effect(
+    () => registerIssuePanelSelector(() => ctx.layout.selectPanel(PANEL_ID)),
+    'devstudio: issue reveal panel switch',
+  )
 
   // Deactivating or uninstalling the plugin must not leave the last pick
   // behind. Quitting the app already clears it: the memory is session-scoped.

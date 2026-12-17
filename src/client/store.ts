@@ -1,6 +1,7 @@
 import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary } from '../domain.js'
 import { assigneeOptionsFrom, pickDefaultIteration, resolveIterationSelection } from './presentation.js'
 import { ApiError, api } from './api.js'
+import { takeIssueReveal } from './reveal.js'
 
 export type Scope = 'projects' | 'iterations' | 'issues' | 'detail' | 'relations' | 'open' | 'health'
 export type ColumnKey = 'scope' | 'issues'
@@ -686,6 +687,50 @@ export async function openConversation(): Promise<string | undefined> {
   } finally {
     set({ opening: false })
   }
+}
+
+/**
+ * Navigate the panel to one issue, in the order project → iteration → issue.
+ * The detail is read first because it names the iteration the issue belongs to,
+ * while the list endpoint only answers for the scope currently selected.
+ */
+export async function revealIssue(project: string, issueCode: number): Promise<void> {
+  if (state.project !== project) {
+    await selectProject(project)
+  } else if (state.iterations.length === 0) {
+    await loadIterations(project, false)
+  }
+
+  let detail: IssueDetail
+  try {
+    detail = (await api.issue(project, issueCode)).data
+  } catch (error) {
+    // Cancel whatever the project switch started, then surface this failure in
+    // the detail pane instead of leaving the old issue selected behind it.
+    invalidateIssueLoad()
+    detailSeq += 1
+    set({ issueCode, detail: undefined, comments: [], relations: [], trail: [], trailIndex: 0 })
+    setLoading('detail', false)
+    setError('detail', error)
+    return
+  }
+
+  const iteration = detail.iterationCode
+  if (
+    iteration !== undefined &&
+    iteration !== state.iteration &&
+    state.iterations.some((item) => item.code === iteration)
+  ) {
+    await selectIteration(iteration)
+  }
+  await selectIssue(issueCode)
+}
+
+/** Apply the issue a bound conversation asked to reveal, once per click. */
+export async function revealPendingIssue(): Promise<void> {
+  const reveal = takeIssueReveal()
+  if (reveal === undefined) return
+  await revealIssue(reveal.project, reveal.issueCode)
 }
 
 /**

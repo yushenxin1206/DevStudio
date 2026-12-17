@@ -5,6 +5,7 @@ import { IssueDetail } from './IssueDetail.js'
 import { IssueList } from './IssueList.js'
 import { formatIterationLabel } from './presentation.js'
 import { rememberIssueHandoff } from './handoff.js'
+import { subscribeIssueReveal } from './reveal.js'
 import { ScopePane } from './ScopePane.js'
 import {
   clearIssueFilters,
@@ -19,6 +20,7 @@ import {
   refreshCurrent,
   reportOpenFailure,
   retryRelations,
+  revealPendingIssue,
   selectIssue,
   selectIteration,
   selectProject,
@@ -43,10 +45,33 @@ export function Workbench({ openSession }: WorkbenchProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [paneWidth, setPaneWidth] = useState(0)
   const compactTier = useRef(0)
+  const hydrated = useRef(false)
 
+  // A conversation click switches to this panel before the issue can be shown.
+  // Hydrate first, then apply the recorded intent: selecting the issue earlier
+  // would be overwritten by the panel's own project/iteration restore.
   useEffect(() => {
-    void hydrate()
+    let cancelled = false
+    void (async () => {
+      await hydrate()
+      if (cancelled) return
+      hydrated.current = true
+      await revealPendingIssue()
+    })()
+    return () => {
+      cancelled = true
+    }
   }, [])
+
+  // The panel can already be mounted when the composer action is clicked; then
+  // hydrate is done and the intent only needs to be applied.
+  useEffect(
+    () =>
+      subscribeIssueReveal(() => {
+        if (hydrated.current) void revealPendingIssue()
+      }),
+    [],
+  )
 
   useEffect(() => {
     const node = rootRef.current
