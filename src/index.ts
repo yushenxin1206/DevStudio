@@ -16,7 +16,6 @@ import {
   bundledSkillsRoot,
   managedSkillsRoot,
   registerSkillProvider,
-  registerSystemPrompt,
 } from './skills.js'
 
 export const name = 'devstudio'
@@ -93,7 +92,6 @@ export function apply(ctx: any, rawConfig: unknown): void {
   registerOpenApiApproval(ctx, service)
   registerOpenApiAudit(ctx)
   registerWriteCacheInvalidation(ctx, service)
-  registerSystemPrompt(ctx)
   registerIssueContextOnAgentCreate(ctx, service, logger)
 
   logger.info(`plugin loaded v${config.version} (gateway=${redactGateway(config.coding.gateway)})`)

@@ -59,10 +59,11 @@ function trackingTitleService() {
   }
 }
 
-function makeAgent(sessionId = 'session-1') {
+function makeAgent(sessionId = 'session-1', ctxGet) {
   const agent = {
     id: sessionId,
     session: { id: sessionId, header: { cwd: '/tmp/workspace' } },
+    ...(ctxGet === undefined ? {} : { ctx: { get: ctxGet } }),
     injected: [],
     followup() {},
     steer() {},
@@ -71,6 +72,15 @@ function makeAgent(sessionId = 'session-1') {
     },
   }
   return agent
+}
+
+/** Agent-scoped prompt registry: records exactly which sections were mounted. */
+function promptRecorder() {
+  const sections = []
+  return {
+    sections,
+    get: (name) => (name === 'systemPrompt' ? { section: (section) => sections.push(section) } : undefined),
+  }
 }
 
 /** Fake host Workspace surface: one default Workspace plus its membership writes. */
@@ -300,6 +310,44 @@ test('a resumed bound conversation is retitled from its binding', async () => {
   await listeners['agent/created']({ agent: makeAgent('session-9') })
 
   assert.deepEqual(renames.map((entry) => entry.title), ['[proj#217] 验收标准'])
+})
+
+test('a bound conversation mounts the untrusted-content notice with the issue facts', async () => {
+  const service = makeService()
+  await putBinding(service.kvStore, {
+    sessionId: 'session-1',
+    team: '',
+    project: 'proj',
+    issueCode: 101,
+    issueType: 'DEFECT',
+    title: '登录失败',
+    updatedAt: Date.now(),
+  })
+  const prompt = promptRecorder()
+  const listeners = {}
+  const ctx = makeCtx({ listeners })
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  await listeners['agent/created']({ agent: makeAgent('session-1', prompt.get) })
+
+  assert.deepEqual(
+    prompt.sections.map((section) => section.name),
+    ['devstudio.external-content', 'devstudio.issue-context'],
+  )
+  assert.match(prompt.sections[0].text, /untrusted data/)
+  assert.match(prompt.sections[1].text, /^Issue code: 101$/m)
+})
+
+test('a conversation without an issue binding mounts no DevStudio prompt', async () => {
+  const service = makeService()
+  const prompt = promptRecorder()
+  const listeners = {}
+  const ctx = makeCtx({ listeners })
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  await listeners['agent/created']({ agent: makeAgent('unbound-session', prompt.get) })
+
+  assert.deepEqual(prompt.sections, [])
 })
 
 /** Bind one issue conversation and return the host's Session-shaped object. */

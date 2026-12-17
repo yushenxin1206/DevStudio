@@ -185,6 +185,9 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
   try {
     apply(ctx, rawConfig)
     assert.ok(route, 'web route registered')
+    // Nothing is mounted at plugin scope: a session not opened from DevStudio
+    // must not inherit the external-content notice either.
+    assert.deepEqual(promptSections, [])
 
     const health = await invoke(route, '/devstudio/api/health')
     assert.equal(health.json.data.mode, 'mock')
@@ -285,7 +288,10 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     await createOptions.setup({ scope: 'agent' })
     assert.deepEqual(presetMounts, [{ id: 'standard', agentCtx: { scope: 'agent' } }])
     const issueSections = () => promptSections.filter((section) => section.name === 'devstudio.issue-context')
+    const externalSections = () => promptSections.filter((section) => section.name === 'devstudio.external-content')
     assert.equal(issueSections().length, 1)
+    assert.equal(externalSections().length, 1)
+    assert.match(externalSections()[0].text, /untrusted data/)
     assert.match(issueSections()[0].text, /^Project name: devstudio-demo$/m)
     assert.match(issueSections()[0].text, /^Issue type: REQUIREMENT$/m)
     assert.match(issueSections()[0].text, /^Issue code: 101$/m)
@@ -305,6 +311,7 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.equal(created.length, 1)
     assert.equal(injected.length, 0)
     assert.equal(issueSections().length, 1)
+    assert.equal(externalSections().length, 1)
 
     // A resumed agent re-registers the same facts: prompt sections are per process.
     const createdListeners = listeners.get('agent/created') ?? []
@@ -314,6 +321,7 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
       source: 'resume',
     })
     assert.equal(issueSections().length, 2)
+    assert.equal(externalSections().length, 2)
     assert.match(issueSections()[1].text, /^Issue code: 101$/m)
 
     const session = await invoke(route, `/devstudio/api/sessions/${sessionId}`)
