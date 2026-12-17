@@ -85,6 +85,8 @@ export interface ViewState {
   trailIndex: number
   /** Short-lived toast copy, e.g. after a scope switch resets the path. */
   notice?: string
+  /** Persistent explanation after a conversation shortcut lands off-list. */
+  revealNotice?: string
   loading: Partial<Record<Scope, boolean>>
   errors: Partial<Record<Scope, ApiErrorView>>
   meta: Partial<Record<Scope, { stale: boolean; fetchedAt: number }>>
@@ -695,6 +697,7 @@ export async function openConversation(): Promise<string | undefined> {
  * while the list endpoint only answers for the scope currently selected.
  */
 export async function revealIssue(project: string, issueCode: number): Promise<void> {
+  if (state.revealNotice !== undefined) set({ revealNotice: undefined })
   if (state.project !== project) {
     await selectProject(project)
   } else if (state.iterations.length === 0) {
@@ -716,14 +719,52 @@ export async function revealIssue(project: string, issueCode: number): Promise<v
   }
 
   const iteration = detail.iterationCode
-  if (
-    iteration !== undefined &&
-    iteration !== state.iteration &&
-    state.iterations.some((item) => item.code === iteration)
-  ) {
+  const iterationVisible =
+    iteration !== undefined && state.iterations.some((item) => item.code === iteration)
+  if (iterationVisible && iteration !== state.iteration) {
     await selectIteration(iteration)
   }
   await selectIssue(issueCode)
+  explainRevealPlacement(project, issueCode, detail, iterationVisible)
+}
+
+/**
+ * The issue is still readable by code even when the list scope no longer holds
+ * it. Say which scope was kept instead of silently showing a detail that the
+ * list around it does not contain.
+ */
+function explainRevealPlacement(
+  project: string,
+  issueCode: number,
+  detail: IssueDetail,
+  iterationVisible: boolean,
+): void {
+  const iteration = detail.iterationCode
+  if (iteration === undefined) {
+    set({
+      revealNotice: '该事项未关联迭代，不在当前迭代列表中；仍按编号显示详情。',
+    })
+    return
+  }
+  if (!iterationVisible) {
+    const label = detail.iterationName?.trim() || iteration
+    const projectLabel =
+      state.projects.find((item) => item.name === project)?.displayName || project
+    set({
+      revealNotice: `该事项所属迭代「${label}」不在当前迭代列表中；已保留项目「${projectLabel}」范围，仍按编号显示详情。`,
+    })
+    return
+  }
+  if (!state.issues.some((item) => item.code === issueCode)) {
+    const label = detail.iterationName?.trim() || iteration
+    set({ revealNotice: `该事项不在当前迭代列表「${label}」中；仍按编号显示详情。` })
+  }
+}
+
+/** Hide the placement explanation once the user has read it. */
+export function dismissRevealNotice(): void {
+  if (state.revealNotice === undefined) return
+  set({ revealNotice: undefined })
 }
 
 /**

@@ -86,6 +86,35 @@ export const workspaceCss = `
   border-bottom: 1px solid var(--ds-line);
   background: var(--ds-surface);
 }
+.ds-reveal-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--ds-line);
+  background: var(--ds-amber-soft);
+  color: var(--ds-ink-2);
+  font-size: 12px;
+}
+.ds-reveal-notice span { flex: 1; min-width: 0; }
+.ds-reveal-dismiss {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-xs);
+  background: var(--ds-surface);
+  color: var(--ds-ink-2);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ds-reveal-dismiss:hover {
+  border-color: var(--ds-amber);
+  color: var(--ds-ink);
+}
 .ds-brand { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 700; }
 .ds-brand-dot {
   width: 25px;

@@ -10,6 +10,7 @@ import { ScopePane } from './ScopePane.js'
 import {
   clearIssueFilters,
   collapseColumns,
+  dismissRevealNotice,
   getSnapshot,
   goBackTrail,
   goToTrail,
@@ -162,6 +163,15 @@ export function Workbench({ openSession }: WorkbenchProps) {
           {refreshing ? '更新中…' : '全部刷新'}
         </button>
       </div>
+
+      {state.revealNotice ? (
+        <div className="ds-reveal-notice" role="status" aria-live="polite">
+          <span>{state.revealNotice}</span>
+          <button type="button" className="ds-reveal-dismiss" onClick={dismissRevealNotice}>
+            知道了
+          </button>
+        </div>
+      ) : null}
 
       <div className="ds-body" aria-busy={refreshing} inert={refreshing}>
         <section
