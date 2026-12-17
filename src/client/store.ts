@@ -481,6 +481,7 @@ export async function selectProject(project: string): Promise<void> {
     filters: { ...EMPTY_FILTERS },
     statusOptions: [],
     assigneeOptions: [],
+    revealNotice: undefined,
   })
   persistSelection()
   persistFilters()
@@ -508,6 +509,7 @@ export async function selectIteration(iteration: string | undefined): Promise<vo
     trailIndex: 0,
     statusOptions: [],
     assigneeOptions: [],
+    revealNotice: undefined,
   })
   persistSelection()
   persistTrail()
@@ -554,6 +556,7 @@ export async function selectIssue(code: number): Promise<void> {
       },
     ],
     trailIndex: 0,
+    revealNotice: undefined,
   })
   persistTrail()
   clearError('open')
@@ -585,7 +588,7 @@ export async function openRelated(relation: IssueRelation): Promise<void> {
   detailSeq += 1
   clearError('detail')
   clearError('relations')
-  set({ trail, trailIndex, issueCode, detail: undefined, comments: [], relations: [] })
+  set({ trail, trailIndex, issueCode, detail: undefined, comments: [], relations: [], revealNotice: undefined })
   persistTrail()
   persistSelection()
   await loadDetail(state.project, relation.code)
@@ -610,6 +613,7 @@ export async function goToTrail(index: number): Promise<void> {
     detail: undefined,
     comments: [],
     relations: [],
+    revealNotice: undefined,
   })
   persistTrail()
   persistSelection()
