@@ -746,7 +746,7 @@ function explainRevealPlacement(
   const iteration = detail.iterationCode
   if (iteration === undefined) {
     set({
-      revealNotice: '该事项未关联迭代，不在当前迭代列表中；仍按编号显示详情。',
+      revealNotice: '该事项不在当前迭代列表中：它未关联迭代；仍按编号显示详情。',
     })
     return
   }
@@ -755,13 +755,15 @@ function explainRevealPlacement(
     const projectLabel =
       state.projects.find((item) => item.name === project)?.displayName || project
     set({
-      revealNotice: `该事项所属迭代「${label}」不在当前迭代列表中；已保留项目「${projectLabel}」范围，仍按编号显示详情。`,
+      revealNotice: `该事项不在当前迭代列表中：所属迭代「${label}」已不可见，已保留项目「${projectLabel}」范围，仍按编号显示详情。`,
     })
     return
   }
   if (!state.issues.some((item) => item.code === issueCode)) {
     const label = detail.iterationName?.trim() || iteration
-    set({ revealNotice: `该事项不在当前迭代列表「${label}」中；仍按编号显示详情。` })
+    set({
+      revealNotice: `该事项不在当前迭代列表中（迭代「${label}」）；仍按编号显示详情。`,
+    })
   }
 }
 

@@ -57,6 +57,7 @@ const DETAIL = {
   200: { code: 200, type: 'REQUIREMENT', title: '事项 200', iterationCode: 'I2', iterationName: 'Sprint 2' },
   300: { code: 300, type: 'DEFECT', title: '事项 300', iterationCode: 'I1', iterationName: 'Sprint 1' },
   400: { code: 400, type: 'REQUIREMENT', title: '事项 400', iterationCode: 'I9', iterationName: '已删除迭代' },
+  500: { code: 500, type: 'REQUIREMENT', title: '事项 500' },
 }
 
 function detailOf(code) {
@@ -137,8 +138,19 @@ test('事项不在当前迭代列表时仍按编号展示详情并提示', async
   assert.equal(snapshot.iteration, 'I1', '迭代选择落在事项所属迭代')
   assert.equal(snapshot.detail?.code, 300)
   assert.equal(snapshot.issues.some((item) => item.code === 300), false)
-  assert.match(snapshot.revealNotice, /该事项不在当前迭代列表/)
+  assert.match(snapshot.revealNotice, /该事项不在当前迭代列表中/)
   assert.match(snapshot.revealNotice, /仍按编号显示详情/)
+})
+
+test('未关联迭代的事项仍按编号展示详情并提示', async () => {
+  const store = await fresh('no-iteration')
+  await store.hydrate()
+  await store.revealIssue('P', 500)
+
+  const snapshot = store.getSnapshot()
+  assert.equal(snapshot.detail?.code, 500)
+  assert.match(snapshot.revealNotice, /该事项不在当前迭代列表中/)
+  assert.match(snapshot.revealNotice, /未关联迭代/)
 })
 
 test('事项所属迭代已不在列表时保留项目范围并说明', async () => {
@@ -150,8 +162,8 @@ test('事项所属迭代已不在列表时保留项目范围并说明', async ()
   assert.equal(snapshot.project, 'P')
   assert.equal(snapshot.iteration, 'I1', '不把已消失的迭代设为当前迭代')
   assert.equal(snapshot.detail?.code, 400)
+  assert.match(snapshot.revealNotice, /该事项不在当前迭代列表中/)
   assert.match(snapshot.revealNotice, /已删除迭代/)
-  assert.match(snapshot.revealNotice, /不在当前迭代列表中/)
   assert.match(snapshot.revealNotice, /已保留项目「项目 P」范围/)
 })
 
