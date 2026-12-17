@@ -1,3 +1,4 @@
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ApiError, api } from './api.js'
 import {
@@ -14,14 +15,15 @@ interface PromptProps {
 }
 
 /**
- * One explicit prompt above the composer: "continue PROJ#123 here".
+ * One gated question over the conversation: "continue PROJ#123 here?".
  *
  * It appears only in the blank conversation a Workspace switch opened while
  * the issue's own conversation was still unsent — the Host never says whether
  * that switch meant "carry the issue here", so this is where a person decides.
- * It lives in the composer dock, so it takes its own row instead of covering
- * the editor: typing and sending keep working while it is on screen. Ignoring
- * it keeps that conversation quiet for the rest of the hand-off.
+ * The Host's own `Modal` is reused, so the page is masked, focus stays inside
+ * the dialog and Escape means "忽略": the composer cannot be used until this
+ * is answered. Ignoring keeps that conversation quiet for the rest of the
+ * hand-off.
  */
 export function IssueHandoff(props: PromptProps) {
   const offer = useSyncExternalStore(subscribeIssueOffer, pendingIssueOffer, pendingIssueOffer)
@@ -56,8 +58,8 @@ export function IssueHandoff(props: PromptProps) {
       })
       .catch((reason: unknown) => {
         // The Host refuses a conversation that already started, or one it no
-        // longer holds; that refusal is the person's answer too, so say it
-        // plainly and leave the prompt where it is.
+        // longer holds. Keep the dialog open with its own words and let the
+        // person answer with 忽略.
         setError(reason instanceof ApiError ? reason.message : '无法把事项关联到这个会话')
       })
       .finally(() => setBusy(false))
@@ -66,37 +68,25 @@ export function IssueHandoff(props: PromptProps) {
   if (current === undefined) return null
 
   return (
-    <div
-      className="devstudio-handoff-card"
-      role="dialog"
-      aria-label={`继续 ${current.project}#${current.issueCode}`}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape') return
-        event.stopPropagation()
-        ignoreIssueOffer()
-      }}
+    <Modal
+      open
+      onClose={() => ignoreIssueOffer()}
+      title={`继续 ${current.project}#${current.issueCode}？`}
+      closeLabel="忽略"
+      description="这个空白会话会改为该事项的会话：标题随之更新，并带上事项事实与不可信内容声明。"
+      footer={(
+        <>
+          <Button variant="outline" disabled={busy} onClick={() => ignoreIssueOffer()}>
+            忽略
+          </Button>
+          <Button variant="primary" disabled={busy} onClick={accept}>
+            {busy ? '关联中…' : '继续'}
+          </Button>
+        </>
+      )}
     >
       <style>{templateCss}</style>
-      <div className="devstudio-handoff-title">
-        继续 {current.project}#{current.issueCode}？
-      </div>
-      <div className="devstudio-handoff-text">
-        这个空白会话会改为该事项的会话：标题随之更新，并带上事项事实与不可信内容声明。
-      </div>
       {error !== null ? <div className="devstudio-handoff-error">{error}</div> : null}
-      <div className="devstudio-handoff-actions">
-        <button type="button" className="devstudio-handoff-btn" disabled={busy} onClick={accept}>
-          {busy ? '关联中…' : '继续'}
-        </button>
-        <button
-          type="button"
-          className="devstudio-handoff-ignore"
-          disabled={busy}
-          onClick={() => ignoreIssueOffer()}
-        >
-          忽略
-        </button>
-      </div>
-    </div>
+    </Modal>
   )
 }

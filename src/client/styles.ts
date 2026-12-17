@@ -1729,78 +1729,9 @@ export const configCss = `
 
 
 export const templateCss = `
-.devstudio-handoff-card {
-  box-sizing: border-box;
-  margin: 0 0 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-layer-1);
-  font-family: var(--dsw-font-family);
-}
-.devstudio-handoff-title {
-  color: var(--dsw-alias-label-primary);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-.devstudio-handoff-text {
-  margin-top: 4px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 10.5px;
-  line-height: 1.5;
-}
-.devstudio-handoff-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-.devstudio-handoff-btn {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 10px;
-  border: 1px solid var(--dsw-alias-state-business-primary);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-state-business-primary);
-  color: var(--dsw-alias-label-on-color, #fff);
-  font-family: var(--dsw-font-family);
-  font-size: 11px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.devstudio-handoff-btn:hover {
-  background: var(--dsw-alias-state-business-secondary, var(--dsw-alias-state-business-primary));
-}
-.devstudio-handoff-ignore {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font-family: var(--dsw-font-family);
-  font-size: 11px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.devstudio-handoff-ignore:hover {
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-primary);
-}
-.devstudio-handoff-btn:disabled,
-.devstudio-handoff-ignore:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
 .devstudio-handoff-error {
-  margin-top: 6px;
   color: var(--dsw-alias-state-error-primary);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.4;
 }
 .devstudio-issue-link {

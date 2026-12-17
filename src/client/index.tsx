@@ -61,6 +61,14 @@ export function apply(ctx: any): void {
     yield ctx.slots.register(
       {
         name: 'conversation.input.left',
+        id: 'devstudio-handoff',
+        order: 20,
+      },
+      IssueHandoff,
+    )
+    yield ctx.slots.register(
+      {
+        name: 'conversation.input.left',
         id: 'devstudio-issue-link',
         order: 25,
       },
@@ -75,20 +83,6 @@ export function apply(ctx: any): void {
       IssueTemplates,
     )
   })
-
-  // The hand-off prompt takes the composer dock: its own row above the editor,
-  // so it never covers the input. It hides itself unless the Host just opened a
-  // blank conversation by switching Workspace away from the issue's own.
-  ctx.slots.inject('conversation.input.dock', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.input.dock',
-        id: 'devstudio-handoff',
-        order: 10,
-      },
-      IssueHandoff,
-    ),
-  )
 
   // The bundle detail page in the DSH Plugins module. `devstudio` is this
   // bundle's profile entry id; the page only appears while the Host serves its
