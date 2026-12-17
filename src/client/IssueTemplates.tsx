@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   templatesForIssueType,
   type InstructionTemplate,
   type InstructionTemplateMap,
 } from '../defaults.js'
-import { api, type IssueSessionView } from './api.js'
-import { pendingIssueOffer, subscribeIssueOffer } from './handoff.js'
+import { api } from './api.js'
 import { templateCss } from './styles.js'
+import { useSessionBinding } from './useSessionBinding.js'
 
 interface TemplateProps {
   sessionId?: string
@@ -31,32 +31,21 @@ const VIEWPORT_EDGE = 8
  * `{title}` before filling the native composer draft.
  */
 export function IssueTemplates(props: TemplateProps) {
-  const [binding, setBinding] = useState<IssueSessionView | null>(null)
+  // Shared with the compact "issue #code" action next to the menu, so switching
+  // conversations reads the binding once instead of once per action.
+  const binding = useSessionBinding(props.sessionId)
   const [templates, setTemplates] = useState<InstructionTemplateMap | null>(null)
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const containerRef = useRef<HTMLSpanElement | null>(null)
-  // Accepting a hand-off binds this very conversation after it mounted, so the
-  // menu must re-read the binding when an offer goes away instead of waiting
-  // for the next Session change.
-  const offer = useSyncExternalStore(subscribeIssueOffer, pendingIssueOffer, pendingIssueOffer)
 
   useEffect(() => {
     let cancelled = false
     if (!props.sessionId) {
-      setBinding(null)
       setTemplates(null)
       return
     }
-    api
-      .session(props.sessionId)
-      .then((result) => {
-        if (!cancelled) setBinding(result.data)
-      })
-      .catch(() => {
-        if (!cancelled) setBinding(null)
-      })
     api
       .templates()
       .then((result) => {
@@ -68,7 +57,7 @@ export function IssueTemplates(props: TemplateProps) {
     return () => {
       cancelled = true
     }
-  }, [props.sessionId, offer])
+  }, [props.sessionId])
 
   // Re-read the templates each time the menu opens so a config-page save is
   // reflected without reloading the chat.

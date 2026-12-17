@@ -6,6 +6,7 @@ import {
   rememberIssueHandoff,
   subscribeIssueOffer,
 } from './handoff.js'
+import { clearSessionBindings, refreshSessionBinding } from './sessionBinding.js'
 import { templateCss } from './styles.js'
 
 interface HandoffProps {
@@ -39,6 +40,10 @@ export function IssueHandoff(props: HandoffProps) {
           project: offer.project,
           issueCode: offer.issueCode,
         })
+        // The issue now belongs to this conversation and no longer to the one
+        // it was opened from, so neither composer may keep the old answer.
+        clearSessionBindings()
+        void refreshSessionBinding(offer.sessionId)
       })
       .catch((reason: unknown) => {
         setError(reason instanceof ApiError ? reason.message : '无法把事项关联到这个会话')

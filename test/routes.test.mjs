@@ -214,7 +214,7 @@ test('session route returns the issue binding', async () => {
   assert.equal('artifacts' in reply.body.data, false)
 })
 
-test('unknown session route is 404 JSON', async () => {
+test('session route answers null for a conversation without a binding', async () => {
   const reply = await dispatch(
     {},
     makeService(),
@@ -223,8 +223,8 @@ test('unknown session route is 404 JSON', async () => {
     logger,
     makeReq('/devstudio/api/sessions/missing'),
   )
-  assert.equal(reply.status, 404)
-  assert.equal(reply.body.error.code, 'NOT_FOUND')
+  assert.equal(reply.status, 200)
+  assert.equal(reply.body.data, null)
 })
 
 test('credential status route returns reference metadata without a value', async () => {

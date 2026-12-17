@@ -217,8 +217,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ project, issueCode }),
     }),
-  /** Session binding used by the composer template menu. */
-  session: (sessionId: string) => request<IssueSessionView>(`/api/sessions/${encodeURIComponent(sessionId)}`),
+  /** Session binding used by the composer actions; `null` for a plain session. */
+  session: (sessionId: string) =>
+    request<IssueSessionView | null>(`/api/sessions/${encodeURIComponent(sessionId)}`),
   /**
    * Hand the issue to the conversation the host opened in another Workspace.
    * DSH creates a new Session there, so the binding has to move explicitly.

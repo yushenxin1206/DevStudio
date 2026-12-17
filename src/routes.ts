@@ -247,9 +247,11 @@ export async function dispatch(
     }
 
     if (method === 'GET' && segments[0] === 'api' && segments[1] === 'sessions' && segments[2]) {
+      // A Session without a binding is the common case, not an error: the
+      // composer actions hide themselves on `null` and must not log a failure
+      // every time the user opens an ordinary conversation.
       const binding = await getBindingBySession(service.kvStore, segments[2])
-      if (!binding) throw new CodingError('NOT_FOUND', '会话绑定不存在')
-      return ok(binding)
+      return ok(binding ?? null)
     }
 
     // The client reports the conversation the host opened when the user moved a
