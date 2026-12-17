@@ -1,7 +1,7 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ApiError, api } from './api.js'
 import {
-  clearIssueOffer,
+  ignoreIssueOffer,
   pendingIssueOffer,
   rememberIssueHandoff,
   subscribeIssueOffer,
@@ -9,64 +9,94 @@ import {
 import { clearSessionBindings, refreshSessionBinding } from './sessionBinding.js'
 import { templateCss } from './styles.js'
 
-interface HandoffProps {
+interface PromptProps {
   sessionId?: string
 }
 
 /**
- * One explicit action in the composer: "continue PROJ#123 here".
+ * One explicit prompt above the composer: "continue PROJ#123 here".
  *
  * It appears only in the blank conversation a Workspace switch opened while
  * the issue's own conversation was still unsent — the Host never says whether
  * that switch meant "carry the issue here", so this is where a person decides.
- * Clicking it asks the Host to move the binding, the title and the issue facts;
- * the Session must have started no turn, which the Host enforces again.
+ * It lives in the composer dock, so it takes its own row instead of covering
+ * the editor: typing and sending keep working while it is on screen. Ignoring
+ * it keeps that conversation quiet for the rest of the hand-off.
  */
-export function IssueHandoff(props: HandoffProps) {
+export function IssueHandoff(props: PromptProps) {
   const offer = useSyncExternalStore(subscribeIssueOffer, pendingIssueOffer, pendingIssueOffer)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  if (!props.sessionId || offer === undefined || offer.sessionId !== props.sessionId) return null
+  const active = props.sessionId !== undefined && offer !== undefined && offer.sessionId === props.sessionId
+
+  // A different conversation means a different prompt: drop the old outcome.
+  useEffect(() => {
+    setBusy(false)
+    setError(null)
+  }, [offer?.sessionId])
+
+  const current = active ? offer : undefined
 
   const accept = (): void => {
-    if (busy) return
+    if (busy || current === undefined) return
     setBusy(true)
     setError(null)
     api
-      .adoptSession(offer.sessionId, offer.project, offer.issueCode)
+      .adoptSession(current.sessionId, current.project, current.issueCode)
       .then((result) => {
         rememberIssueHandoff({
           sessionId: result.data.sessionId,
-          project: offer.project,
-          issueCode: offer.issueCode,
+          project: current.project,
+          issueCode: current.issueCode,
         })
-        // The issue now belongs to this conversation and no longer to the one
-        // it was opened from, so neither composer may keep the old answer.
+        // The move renames this conversation and unbinds the one it left, so
+        // both composer actions must stop trusting the binding they cached.
         clearSessionBindings()
-        void refreshSessionBinding(offer.sessionId)
+        void refreshSessionBinding(result.data.sessionId)
       })
       .catch((reason: unknown) => {
+        // The Host refuses a conversation that already started, or one it no
+        // longer holds; that refusal is the person's answer too, so say it
+        // plainly and leave the prompt where it is.
         setError(reason instanceof ApiError ? reason.message : '无法把事项关联到这个会话')
-        // A conversation the Host refuses to adopt will keep refusing; stop
-        // offering it instead of leaving a button that cannot work.
-        if (reason instanceof ApiError && reason.code === 'INVALID_ARGUMENT') clearIssueOffer()
       })
       .finally(() => setBusy(false))
   }
 
+  if (current === undefined) return null
+
   return (
-    <span className="devstudio-handoff">
+    <div
+      className="devstudio-handoff-card"
+      role="dialog"
+      aria-label={`继续 ${current.project}#${current.issueCode}`}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.stopPropagation()
+        ignoreIssueOffer()
+      }}
+    >
       <style>{templateCss}</style>
-      <button
-        type="button"
-        className="devstudio-handoff-btn"
-        disabled={busy}
-        title="把这个会话关联到刚打开的事项：改名并加入事项上下文"
-        onClick={accept}
-      >
-        {busy ? '关联中…' : `继续 ${offer.project}#${offer.issueCode}`}
-      </button>
-      {error !== null ? <span className="devstudio-handoff-error">{error}</span> : null}
-    </span>
+      <div className="devstudio-handoff-title">
+        继续 {current.project}#{current.issueCode}？
+      </div>
+      <div className="devstudio-handoff-text">
+        这个空白会话会改为该事项的会话：标题随之更新，并带上事项事实与不可信内容声明。
+      </div>
+      {error !== null ? <div className="devstudio-handoff-error">{error}</div> : null}
+      <div className="devstudio-handoff-actions">
+        <button type="button" className="devstudio-handoff-btn" disabled={busy} onClick={accept}>
+          {busy ? '关联中…' : '继续'}
+        </button>
+        <button
+          type="button"
+          className="devstudio-handoff-ignore"
+          disabled={busy}
+          onClick={() => ignoreIssueOffer()}
+        >
+          忽略
+        </button>
+      </div>
+    </div>
   )
 }

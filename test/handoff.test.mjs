@@ -4,6 +4,7 @@ import {
   clearIssueOffer,
   dropUsedHandoff,
   forgetIssueHandoff,
+  ignoreIssueOffer,
   noteMainSessionChange,
   pendingIssueOffer,
   rememberIssueHandoff,
@@ -76,6 +77,42 @@ test('returning to the issue conversation withdraws the offer', () => {
   noteMainSessionChange('issue-session', 'first', blankMap({ 'issue-session': true, first: true }))
   noteMainSessionChange('first', 'issue-session', blankMap({ 'issue-session': true, first: true }))
   assert.equal(pendingIssueOffer(), undefined)
+})
+
+test('a conversation is prompted at most once per hand-off', () => {
+  reset()
+  rememberIssueHandoff(ISSUE)
+  noteMainSessionChange('issue-session', 'first', blankMap({ 'issue-session': true, first: true }))
+  assert.equal(pendingIssueOffer()?.sessionId, 'first')
+  noteMainSessionChange('first', 'issue-session', blankMap({ 'issue-session': true, first: true }))
+  assert.equal(pendingIssueOffer(), undefined)
+  // Switching back to a conversation that was already offered stays quiet.
+  noteMainSessionChange('issue-session', 'first', blankMap({ 'issue-session': true, first: true }))
+  assert.equal(pendingIssueOffer(), undefined)
+})
+
+test('ignoring keeps that conversation quiet while later switches still offer', () => {
+  reset()
+  rememberIssueHandoff(ISSUE)
+  noteMainSessionChange('issue-session', 'first', blankMap({ 'issue-session': true, first: true }))
+  ignoreIssueOffer()
+  assert.equal(pendingIssueOffer(), undefined)
+  noteMainSessionChange('first', 'second', blankMap({ 'issue-session': true, first: true, second: true }))
+  assert.equal(pendingIssueOffer()?.sessionId, 'second')
+  ignoreIssueOffer()
+  // Returning to an ignored conversation does not reopen the prompt.
+  noteMainSessionChange('second', 'first', blankMap({ 'issue-session': true, first: true, second: true }))
+  assert.equal(pendingIssueOffer(), undefined)
+})
+
+test('reopening the issue starts a fresh trail', () => {
+  reset()
+  rememberIssueHandoff(ISSUE)
+  noteMainSessionChange('issue-session', 'first', blankMap({ 'issue-session': true, first: true }))
+  ignoreIssueOffer()
+  rememberIssueHandoff({ ...ISSUE, sessionId: 'second-issue' })
+  noteMainSessionChange('second-issue', 'first', blankMap({ 'second-issue': true, first: true }))
+  assert.equal(pendingIssueOffer()?.sessionId, 'first')
 })
 
 test('starting a turn in the offered conversation retires the offer', () => {

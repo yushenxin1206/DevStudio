@@ -31,6 +31,10 @@ let pending: IssueHandoff | undefined
 let offer: IssueOffer | undefined
 /** Blank conversations this issue was carried through, so a second switch still offers. */
 let carried: string[] = []
+/** Conversations already offered once; a return visit never reopens the prompt. */
+let shown = new Set<string>()
+/** Conversations the user dismissed with "忽略". */
+let dismissed = new Set<string>()
 const listeners = new Set<() => void>()
 
 function publish(next: IssueOffer | undefined): void {
@@ -39,17 +43,24 @@ function publish(next: IssueOffer | undefined): void {
   for (const listener of [...listeners]) listener()
 }
 
+/** Forget every per-session observation of one hand-off. */
+function resetTrail(): void {
+  carried = []
+  shown = new Set()
+  dismissed = new Set()
+}
+
 /** Remember the conversation the panel opened, until the user leaves it. */
 export function rememberIssueHandoff(handoff: IssueHandoff): void {
   pending = handoff
-  carried = []
+  resetTrail()
   publish(undefined)
 }
 
 /** Stop following that conversation (it was used, or the issue moved). */
 export function forgetIssueHandoff(): void {
   pending = undefined
-  carried = []
+  resetTrail()
   publish(undefined)
 }
 
@@ -68,6 +79,14 @@ export function subscribeIssueOffer(listener: () => void): () => void {
 
 /** Drop the current offer without touching the pending hand-off. */
 export function clearIssueOffer(): void {
+  publish(undefined)
+}
+
+/** Dismiss the offer for its own conversation; that switch is not offered again. */
+export function ignoreIssueOffer(): void {
+  const current = offer
+  if (current === undefined) return
+  dismissed.add(current.sessionId)
   publish(undefined)
 }
 
@@ -114,6 +133,13 @@ export function noteMainSessionChange(
   // A conversation with content of its own is never this issue.
   if (blankOf(to) === false) return
   if (!carried.includes(to)) carried.push(to)
+  // One prompt per conversation: a return visit after "忽略" — or after the
+  // person simply moved on — stays quiet until the issue moves again.
+  if (shown.has(to) || dismissed.has(to)) {
+    publish(undefined)
+    return
+  }
+  shown.add(to)
   publish({ sessionId: to, project: handoff.project, issueCode: handoff.issueCode })
 }
 
