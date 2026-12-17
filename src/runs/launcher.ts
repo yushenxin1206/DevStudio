@@ -126,16 +126,24 @@ export function issueSessionTitle(project: string, code: number, title: string):
   return `[${project}#${code}] ${title}`
 }
 
+/** Host session store seam (`@deepseek-ai/dsh-session-store`): live Session by id. */
+interface SessionStoreLike {
+  get?(id: string): unknown
+}
+
 /**
  * The exact live Session for an identity. A moved or rebuilt conversation can
  * hand this plugin an Agent whose Session object is no longer the one the host
  * store publishes; `sessionTitle.rename` accepts only that exact object.
+ *
+ * Read through `ctx.get`, like every other optional host service here: a
+ * property read of an undeclared service throws in Cordis, and the store is a
+ * best-effort lookup that must fall back instead of failing the open.
  */
 function liveSessionOf(ctx: Context, sessionId: string | undefined, fallback: unknown): unknown {
   if (typeof sessionId !== 'string' || sessionId === '') return fallback
-  const sessions = ctx.sessions as { get?(id: string): unknown } | undefined
   try {
-    return sessions?.get?.(sessionId) ?? fallback
+    return ctx.get<SessionStoreLike>('sessions')?.get?.(sessionId) ?? fallback
   } catch {
     return fallback
   }

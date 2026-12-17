@@ -111,8 +111,8 @@ function makeCtx({
     on(event, listener) {
       listeners[event] = listener
     },
-    sessions: sessions ?? { get: () => undefined },
     get(name) {
+      if (name === 'sessions') return sessions ?? { get: () => undefined }
       if (name === 'sessionTitle') return sessionTitle
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'chat' }) }
       if (name === 'workspaceRegistry') {
