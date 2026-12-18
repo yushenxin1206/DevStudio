@@ -889,30 +889,47 @@ export const workspaceCss = `
   background: var(--ds-amber-soft, var(--ds-red-soft));
   color: var(--ds-amber, var(--ds-red));
 }
-/* Rendered through a body portal (see MarkdownImage): the preview must paint
-   over the Host chrome, whose window controls sit above panel content. A
-   panel-level fixed layer stays inside the panel's stacking context, so no
-   z-index there could ever reach them. */
+/* Rendered through a body portal (see MarkdownImage): a panel-level fixed layer
+   stays inside the panel's stacking context, below the Host's page chrome. This
+   layer is the page-level click shield and covers the whole window, so the Host
+   can never hand a press to the page underneath. The Host's window buttons are
+   not page content — macOS traffic lights and the Windows caption overlay are
+   painted by the shell above every layer — so they still respond while this
+   shield is up; nothing in the page can take their clicks. */
 .ds-md-lightbox {
   position: fixed;
   inset: 0;
   z-index: 2147483000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px;
-  background: rgba(8, 10, 14, .82);
-  backdrop-filter: blur(2px);
   cursor: zoom-out;
   /* The layer covers the window, so it must own its clicks instead of being
      treated as part of a Host window drag row. */
   -webkit-app-region: no-drag;
 }
+/* Painting starts below the native caption strip the Host publishes
+   (--dsh-frame-chrome-top: the Windows caption height, 0 elsewhere), the same
+   split Modal and ImageLightbox use, so the mask never reads as a half-covered
+   title bar. */
+.ds-md-lightbox-mask {
+  position: absolute;
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0;
+  background: rgba(8, 10, 14, .82);
+  backdrop-filter: blur(2px);
+}
+/* The preview lives in the painted area only: the image cannot slide under the
+   native window buttons, and the caption strip keeps the shell's own surface. */
+.ds-md-lightbox-stage {
+  position: absolute;
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+}
 .ds-md-lightbox img {
   width: min(92vw, 1200px);
   max-width: 100%;
   height: auto;
-  max-height: 88vh;
+  max-height: 100%;
   object-fit: contain;
   border-radius: var(--ds-radius-md);
   box-shadow: var(--ds-shadow-3);
@@ -920,9 +937,8 @@ export const workspaceCss = `
 }
 .ds-md-lightbox-close {
   position: absolute;
-  /* The Host publishes the top strip it keeps for window controls; clearing it
-     keeps this button usable even where that strip is drawn natively above
-     web content. */
+  /* The Host publishes the strip its native window controls occupy; clearing it
+     keeps this button out of their reach and visible. */
   top: max(18px, var(--dsh-frame-overlay-top, 18px));
   right: 22px;
   z-index: 1;
