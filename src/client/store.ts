@@ -59,6 +59,15 @@ export interface ApiErrorView {
   kind: ApiErrorKind
 }
 
+/** The one-click remedy matching the reason the list hides a revealed issue. */
+export type RevealNoticeAction = 'show-completed' | 'clear-filters' | 'refresh-issues'
+
+/** Why a revealed issue is not in the list around it, in the user's own terms. */
+export interface RevealNotice {
+  text: string
+  action?: RevealNoticeAction
+}
+
 export interface ViewState {
   health?: { configured: boolean; version: string; mode: 'mock' | 'real' }
   layout: ColumnLayout
@@ -86,7 +95,7 @@ export interface ViewState {
   /** Short-lived toast copy, e.g. after a scope switch resets the path. */
   notice?: string
   /** Persistent explanation after a conversation shortcut lands off-list. */
-  revealNotice?: string
+  revealNotice?: RevealNotice
   loading: Partial<Record<Scope, boolean>>
   errors: Partial<Record<Scope, ApiErrorView>>
   meta: Partial<Record<Scope, { stale: boolean; fetchedAt: number }>>
@@ -372,6 +381,13 @@ export async function loadIssues(
       ...(!trailActive && (issueCode === undefined || selectionChanged)
         ? { detail: undefined, comments: [], relations: [] }
         : {}),
+      // The explanation only describes why the list lacks the issue; once a
+      // reload brings it back (filters cleared, finished list shown) it is stale.
+      ...(state.revealNotice !== undefined &&
+      state.issueCode !== undefined &&
+      result.data.some((item) => item.code === state.issueCode)
+        ? { revealNotice: undefined }
+        : {}),
     })
     persistSelection()
     persistFilters()
@@ -529,7 +545,7 @@ export function toggleCompletedIterations(): void {
 }
 
 /** Show or hide finished issues; the choice survives a page refresh. */
-export function toggleCompletedIssues(): void {
+export async function toggleCompletedIssues(): Promise<void> {
   const showCompletedIssues = !state.showCompletedIssues
   set({ showCompletedIssues })
   try {
@@ -537,7 +553,7 @@ export function toggleCompletedIssues(): void {
   } catch {
     // storage may be unavailable
   }
-  scheduleIssueLoad(true)
+  await scheduleIssueLoad(true)
 }
 
 export async function selectIssue(code: number): Promise<void> {
@@ -628,7 +644,7 @@ export function updateIssueFilter<K extends keyof IssueFilters>(
   const nextValue = key === 'assignees' ? (sanitizeAssignees(value) as IssueFilters[K]) : value
   set({ filters: { ...state.filters, [key]: nextValue } })
   persistFilters()
-  scheduleIssueLoad(immediate)
+  void scheduleIssueLoad(immediate)
 }
 
 /** One canonical assignee filter value: user ids, or the exclusive UNSPECIFIC. */
@@ -656,10 +672,10 @@ function canonicalUserId(value: string): string | undefined {
   return /^[1-9]\d*$/.test(text) ? text : undefined
 }
 
-export function clearIssueFilters(): void {
+export async function clearIssueFilters(): Promise<void> {
   set({ filters: { ...EMPTY_FILTERS } })
   persistFilters()
-  scheduleIssueLoad(true)
+  await scheduleIssueLoad(true)
 }
 
 /** Refresh every visible scope; the flag keeps the panel locked until the sweep ends. */
@@ -724,47 +740,81 @@ export async function revealIssue(project: string, issueCode: number): Promise<v
   }
 
   const iteration = detail.iterationCode
-  const iterationVisible =
-    iteration !== undefined && state.iterations.some((item) => item.code === iteration)
+  const iterationVisible = isIterationVisible(iteration)
   if (iterationVisible && iteration !== state.iteration) {
     await selectIteration(iteration)
   }
   await selectIssue(issueCode)
-  explainRevealPlacement(project, issueCode, detail, iterationVisible)
+  explainRevealPlacement(project, issueCode, detail)
+}
+
+/** Whether the project's iteration list holds this code, whatever its status. */
+function isIterationVisible(code: string | undefined): boolean {
+  return code !== undefined && state.iterations.some((item) => item.code === code)
 }
 
 /**
  * The issue is still readable by code even when the list scope no longer holds
- * it. Say which scope was kept instead of silently showing a detail that the
- * list around it does not contain.
+ * it. Name the actual reason instead of one sentence for every cause: a hidden
+ * finished issue and an active filter need different remedies, and a failed
+ * list request is reported by the issue pane rather than explained here.
  */
-function explainRevealPlacement(
+function explainRevealPlacement(project: string, issueCode: number, detail: IssueDetail): void {
+  set({ revealNotice: describeRevealPlacement(project, issueCode, detail) })
+}
+
+function describeRevealPlacement(
   project: string,
   issueCode: number,
   detail: IssueDetail,
-  iterationVisible: boolean,
-): void {
+): RevealNotice | undefined {
+  // The list never arrived, so nothing can be said about the issue's place in
+  // it; `errors.issues` already tells the user the load failed.
+  if (state.errors.issues) return undefined
   const iteration = detail.iterationCode
   if (iteration === undefined) {
-    set({
-      revealNotice: '该事项不在当前迭代列表中：它未关联迭代；仍按编号显示详情。',
-    })
-    return
+    return { text: '该事项不在当前迭代列表中：它未关联迭代；仍按编号显示详情。' }
   }
-  if (!iterationVisible) {
-    const label = detail.iterationName?.trim() || iteration
+  const label = detail.iterationName?.trim() || iteration
+  if (!isIterationVisible(iteration)) {
     const projectLabel =
       state.projects.find((item) => item.name === project)?.displayName || project
-    set({
-      revealNotice: `该事项不在当前迭代列表中：所属迭代「${label}」已不可见，已保留项目「${projectLabel}」范围，仍按编号显示详情。`,
-    })
-    return
+    return {
+      text: `该事项不在当前迭代列表中：所属迭代「${label}」已不可见，已保留项目「${projectLabel}」范围，仍按编号显示详情。`,
+    }
   }
-  if (!state.issues.some((item) => item.code === issueCode)) {
-    const label = detail.iterationName?.trim() || iteration
-    set({
-      revealNotice: `该事项不在当前迭代列表中（迭代「${label}」）；仍按编号显示详情。`,
-    })
+  if (state.issues.some((item) => item.code === issueCode)) return undefined
+  if (detail.statusType === 'COMPLETED' && !state.showCompletedIssues) {
+    return {
+      text: `该事项已结束，事项列表默认不含已结束事项（迭代「${label}」）；仍按编号显示详情。`,
+      action: 'show-completed',
+    }
+  }
+  if (hasActiveFilters(state.filters)) {
+    return {
+      text: `该事项被当前筛选条件隐藏（迭代「${label}」）；仍按编号显示详情。`,
+      action: 'clear-filters',
+    }
+  }
+  return {
+    text: `该事项不在当前迭代列表中（迭代「${label}」）：列表未返回它，可能是分页范围或权限所致；仍按编号显示详情。`,
+    action: 'refresh-issues',
+  }
+}
+
+/** Apply the remedy shown with the placement explanation, then re-explain. */
+export async function runRevealNoticeAction(action: RevealNoticeAction): Promise<void> {
+  if (action === 'show-completed') {
+    if (!state.showCompletedIssues) await toggleCompletedIssues()
+  } else if (action === 'clear-filters') {
+    await clearIssueFilters()
+  } else if (state.project) {
+    await loadIssues(state.project, state.iteration, false)
+  }
+  // The remedy may still leave the issue filtered out (finished *and* filtered),
+  // so the explanation is rebuilt from the state the list just settled into.
+  if (state.project && state.issueCode !== undefined && state.detail) {
+    explainRevealPlacement(state.project, state.issueCode, state.detail)
   }
 }
 
@@ -816,7 +866,7 @@ export function reportOpenFailure(error: unknown): void {
   )
 }
 
-function scheduleIssueLoad(immediate: boolean): void {
+async function scheduleIssueLoad(immediate: boolean): Promise<void> {
   if (!state.project) return
   if (filterTimer) {
     clearTimeout(filterTimer)
@@ -824,7 +874,7 @@ function scheduleIssueLoad(immediate: boolean): void {
   }
   if (immediate) {
     invalidateIssueLoad(false)
-    void loadIssues(state.project, state.iteration, false)
+    await loadIssues(state.project, state.iteration, false)
     return
   }
   filterTimer = setTimeout(() => {

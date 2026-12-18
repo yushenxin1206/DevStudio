@@ -22,6 +22,7 @@ import {
   reportOpenFailure,
   retryRelations,
   revealPendingIssue,
+  runRevealNoticeAction,
   selectIssue,
   selectIteration,
   selectProject,
@@ -31,6 +32,7 @@ import {
   toggleCompletedIssues,
   updateIssueFilter,
 } from './store.js'
+import type { RevealNoticeAction } from './store.js'
 import { workspaceCss } from './styles.js'
 
 export interface WorkbenchProps {
@@ -40,6 +42,12 @@ export interface WorkbenchProps {
 
 const SCOPE_PANE_ID = 'devstudio-scope-pane'
 const ISSUE_PANE_ID = 'devstudio-issue-pane'
+
+const REVEAL_ACTION_LABELS: Record<RevealNoticeAction, string> = {
+  'show-completed': '显示已结束',
+  'clear-filters': '清除筛选',
+  'refresh-issues': '刷新列表',
+}
 
 export function Workbench({ openSession }: WorkbenchProps) {
   const state = useSyncExternalStore(subscribe, getSnapshot)
@@ -103,6 +111,8 @@ export function Workbench({ openSession }: WorkbenchProps) {
   const project = state.projects.find((item) => item.name === state.project)
   const projectLabel = project?.displayName || state.project || '选择项目'
   const iterationLabel = formatIterationLabel(state.iterations, state.iteration)
+  const revealNotice = state.revealNotice
+  const revealAction = revealNotice?.action
   const refreshing = state.refreshing
   const loading = Boolean(
     state.loading.projects || state.loading.iterations || state.loading.issues || state.loading.detail,
@@ -169,9 +179,18 @@ export function Workbench({ openSession }: WorkbenchProps) {
         </button>
       </div>
 
-      {state.revealNotice ? (
+      {revealNotice ? (
         <div className="ds-reveal-notice" role="status" aria-live="polite">
-          <span>{state.revealNotice}</span>
+          <span>{revealNotice.text}</span>
+          {revealAction ? (
+            <button
+              type="button"
+              className="ds-reveal-dismiss"
+              onClick={() => void runRevealNoticeAction(revealAction)}
+            >
+              {REVEAL_ACTION_LABELS[revealAction]}
+            </button>
+          ) : null}
           <button type="button" className="ds-reveal-dismiss" onClick={dismissRevealNotice}>
             知道了
           </button>
