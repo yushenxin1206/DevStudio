@@ -3,7 +3,7 @@ import { createFileSink, createLogger } from './logging.js'
 import { profileHome, resolveLogDir } from './paths.js'
 import { CodingService, registerWriteCacheInvalidation } from './service.js'
 import { registerRoutes } from './routes.js'
-import { registerIssueContextOnAgentCreate, SessionRuntime } from './runs/launcher.js'
+import { detachUnusedIssueSessions, registerIssueContextOnAgentCreate, SessionRuntime } from './runs/launcher.js'
 import { registerOpenApiApproval } from './tools/openapi-approval.js'
 import { registerOpenApiAudit } from './tools/openapi-audit.js'
 import { registerOpenApiTool } from './tools/openapi.js'
@@ -93,6 +93,10 @@ export function apply(ctx: any, rawConfig: unknown): void {
   registerOpenApiAudit(ctx)
   registerWriteCacheInvalidation(ctx, service)
   registerIssueContextOnAgentCreate(ctx, service, logger)
+  // Conversations opened before membership became deferred still sit in their
+  // Workspace as blank members, which the host reuses for "New Session". Undo
+  // that join for every unused issue conversation; the first turn rejoins.
+  detachUnusedIssueSessions(ctx, service, logger)
 
   logger.info(`plugin loaded v${config.version} (gateway=${redactGateway(config.coding.gateway)})`)
 }
@@ -173,6 +177,7 @@ export { FileKV } from './kv.js'
 export {
   adoptIssueSession,
   applyIssueTitle,
+  detachUnusedIssueSessions,
   ensureIssueSession,
   issueSessionTitle,
   makeContextMessage,

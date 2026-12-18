@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   adoptIssueSession,
   applyIssueTitle,
+  detachUnusedIssueSessions,
   ensureIssueSession,
   getBinding,
   issueSessionTitle,
@@ -92,12 +93,26 @@ function makeHostWorkspace(path = '/tmp/host-workspace') {
     path,
     sessionIds: [],
     attached: [],
+    detached: [],
     async attachSession(sessionId) {
       workspace.attached.push(sessionId)
       if (!workspace.sessionIds.includes(sessionId)) workspace.sessionIds.push(sessionId)
     },
+    async detachSession(sessionId) {
+      workspace.detached.push(sessionId)
+      workspace.sessionIds = workspace.sessionIds.filter((id) => id !== sessionId)
+    },
   }
   return workspace
+}
+
+/** Poll a background effect (the load-time sweep is deliberately fire-and-forget). */
+async function waitFor(predicate) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error('condition never became true')
 }
 
 function makeCtx({
@@ -110,6 +125,7 @@ function makeCtx({
   persistence,
   listeners = {},
   sessions,
+  sessionQuery,
 } = {}) {
   return {
     on(event, listener) {
@@ -118,6 +134,7 @@ function makeCtx({
     get(name) {
       if (name === 'sessions') return sessions ?? { get: () => undefined }
       if (name === 'sessionTitle') return sessionTitle
+      if (name === 'sessionQuery') return sessionQuery
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'chat' }) }
       if (name === 'workspaceRegistry') {
         if (registry !== undefined) return registry
@@ -338,6 +355,184 @@ test('a rejected workspace join keeps the binding and only logs', async () => {
   const warning = node(logger, 'issue session workspace join failed')
   assert.match(warning.args[0].error, /cwd does not resolve/)
   assert.equal(node(logger, 'issue session joined its workspace'), undefined)
+})
+
+test('an unused issue conversation leaves its workspace at load, then rejoins on its first turn', async () => {
+  const workspace = makeHostWorkspace('/tmp/host-workspace')
+  workspace.sessionIds.push('session-1')
+  const service = makeService()
+  await putBinding(service.kvStore, {
+    sessionId: 'session-1',
+    team: '',
+    project: 'proj',
+    issueCode: 101,
+    issueType: 'DEFECT',
+    title: '登录失败',
+    updatedAt: Date.now(),
+  })
+  const unused = liveSession('session-1', workspace.path, [{ type: 'session/title' }])
+  const listeners = {}
+  const logger = captureLogger()
+  const ctx = makeCtx({
+    workspace,
+    listeners,
+    sessions: { get: (id) => (id === unused.id ? unused : undefined) },
+  })
+
+  detachUnusedIssueSessions(ctx, service, logger)
+  await waitFor(() => workspace.detached.length === 1)
+
+  assert.deepEqual(workspace.detached, ['session-1'])
+  assert.deepEqual(workspace.sessionIds, [])
+  const left = node(logger, 'unused issue session left its workspace').args[0]
+  assert.equal(left.sessionId, 'session-1')
+  assert.equal(left.issueCode, 101)
+  assert.equal(left.workspaceId, workspace.id)
+  // The binding is untouched: the conversation is still the issue's own.
+  assert.equal((await getBinding(service.kvStore, '', 'proj', 101)).sessionId, 'session-1')
+
+  // The first turn joins it again, exactly like a conversation created today.
+  registerIssueContextOnAgentCreate(ctx, service, logger)
+  await listeners['session/event'](
+    { id: 'session-1', header: { cwd: workspace.path } },
+    { type: 'turn/start' },
+  )
+  assert.deepEqual(workspace.attached, ['session-1'])
+  assert.deepEqual(workspace.sessionIds, ['session-1'])
+})
+
+test('a used issue conversation keeps its workspace membership at load', async () => {
+  const workspace = makeHostWorkspace('/tmp/host-workspace')
+  workspace.sessionIds.push('session-1')
+  const service = makeService()
+  await putBinding(service.kvStore, {
+    sessionId: 'session-1',
+    team: '',
+    project: 'proj',
+    issueCode: 101,
+    issueType: 'DEFECT',
+    title: '登录失败',
+    updatedAt: Date.now(),
+  })
+  const used = talkedSession('session-1', workspace.path)
+  const logger = captureLogger()
+  const ctx = makeCtx({ workspace, sessions: { get: (id) => (id === used.id ? used : undefined) } })
+
+  detachUnusedIssueSessions(ctx, service, logger)
+  // The sweep must finish without touching the used conversation.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+
+  assert.deepEqual(workspace.detached, [])
+  assert.deepEqual(workspace.sessionIds, ['session-1'])
+})
+
+test('a blank conversation without a binding keeps its workspace membership at load', async () => {
+  const workspace = makeHostWorkspace('/tmp/host-workspace')
+  workspace.sessionIds.push('session-other')
+  const unused = liveSession('session-other', workspace.path)
+  const logger = captureLogger()
+  const ctx = makeCtx({ workspace, sessions: { get: (id) => (id === unused.id ? unused : undefined) } })
+
+  detachUnusedIssueSessions(ctx, makeService(), logger)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+
+  assert.deepEqual(workspace.detached, [])
+  assert.deepEqual(workspace.sessionIds, ['session-other'])
+})
+
+test('a conversation whose log cannot be inspected keeps its workspace membership', async () => {
+  const workspace = makeHostWorkspace('/tmp/host-workspace')
+  workspace.sessionIds.push('session-1')
+  const service = makeService()
+  await putBinding(service.kvStore, {
+    sessionId: 'session-1',
+    team: '',
+    project: 'proj',
+    issueCode: 101,
+    issueType: 'DEFECT',
+    title: '登录失败',
+    updatedAt: Date.now(),
+  })
+  // No live Agent and no session-query service: blankness is unknown.
+  const logger = captureLogger()
+
+  detachUnusedIssueSessions(makeCtx({ workspace }), service, logger)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+
+  assert.deepEqual(workspace.detached, [])
+  assert.deepEqual(workspace.sessionIds, ['session-1'])
+})
+
+test('the stored log decides blankness when no Agent is live', async () => {
+  const workspace = makeHostWorkspace('/tmp/host-workspace')
+  workspace.sessionIds.push('session-blank', 'session-used')
+  const service = makeService()
+  for (const sessionId of ['session-blank', 'session-used']) {
+    await putBinding(service.kvStore, {
+      sessionId,
+      team: '',
+      project: 'proj',
+      issueCode: 101,
+      issueType: 'DEFECT',
+      title: '登录失败',
+      updatedAt: Date.now(),
+    })
+  }
+  const observed = []
+  const sessionQuery = {
+    observeSession: async (sessionId) => {
+      observed.push(sessionId)
+      const events = sessionId === 'session-used' ? [{ type: 'turn/start' }] : [{ type: 'session/title' }]
+      return { events, [Symbol.dispose]: () => observed.push(`disposed:${sessionId}`) }
+    },
+  }
+  const logger = captureLogger()
+
+  detachUnusedIssueSessions(makeCtx({ workspace, sessionQuery }), service, logger)
+  await waitFor(() => workspace.detached.length === 1)
+
+  assert.deepEqual(workspace.detached, ['session-blank'])
+  assert.deepEqual(workspace.sessionIds, ['session-used'])
+  assert.deepEqual(observed, [
+    'session-blank',
+    'disposed:session-blank',
+    'session-used',
+    'disposed:session-used',
+  ])
+})
+
+test('a rejected detach is only logged and never fails the load', async () => {
+  const workspace = makeHostWorkspace('/tmp/host-workspace')
+  workspace.sessionIds.push('session-1')
+  workspace.detachSession = async () => {
+    throw new Error('workspace write rejected')
+  }
+  const service = makeService()
+  await putBinding(service.kvStore, {
+    sessionId: 'session-1',
+    team: '',
+    project: 'proj',
+    issueCode: 101,
+    issueType: 'DEFECT',
+    title: '登录失败',
+    updatedAt: Date.now(),
+  })
+  const unused = liveSession('session-1', workspace.path)
+  const logger = captureLogger()
+
+  assert.doesNotThrow(() =>
+    detachUnusedIssueSessions(
+      makeCtx({ workspace, sessions: { get: (id) => (id === unused.id ? unused : undefined) } }),
+      service,
+      logger,
+    ),
+  )
+  await waitFor(() => node(logger, 'unused issue session cleanup failed') !== undefined)
+
+  const warning = node(logger, 'unused issue session cleanup failed').args[0]
+  assert.equal(warning.sessionId, 'session-1')
+  assert.match(warning.error, /workspace write rejected/)
+  assert.equal((await getBinding(service.kvStore, '', 'proj', 101)).sessionId, 'session-1')
 })
 
 test('a deployment without workspaces leaves cwd to the host', async () => {

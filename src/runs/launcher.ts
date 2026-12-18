@@ -53,13 +53,15 @@ export class SessionRuntime {
   }
 }
 
-/** Host workspace entity seam: stable id, canonical directory, membership read/write. */
+/** Host workspace entity seam: identity, directory, and membership read/write. */
 interface WorkspaceLike {
   readonly id: string
   readonly path: string
   /** Current members; absent on a deployment that only exposes the writer. */
   readonly sessionIds?: readonly string[]
   attachSession(sessionId: string): Promise<void>
+  /** Membership removal, used to undo an early join. Idempotent on the host. */
+  detachSession?(sessionId: string): Promise<void>
 }
 
 /** Host workspace registry (`@deepseek-ai/dsh-workspace`). */
@@ -166,6 +168,92 @@ async function attachBoundSessionToWorkspace(
     })
     return false
   }
+}
+
+/**
+ * Host session-query seam (`@deepseek-ai/dsh-session-query`): the stored event
+ * log of one Session, whether or not an Agent is live for it.
+ */
+interface SessionQueryLike {
+  observeSession?(
+    sessionId: string,
+    options?: { projectionMode?: 'all' | 'none' },
+  ): Promise<{
+    events?: readonly { type?: unknown }[]
+    [Symbol.dispose]?: () => void
+  }>
+}
+
+/**
+ * Whether nobody has talked in this Session yet, read from the live Agent's log
+ * when there is one, otherwise from the stored log. Unknown log sources answer
+ * `false`: an unreadable conversation is never treated as unused.
+ */
+async function sessionUnused(ctx: Context, sessionId: string): Promise<boolean> {
+  const live = liveSessionOf(ctx, sessionId, undefined)
+  if (live !== undefined && live !== null) return isFreshSession(live)
+  const query = ctx.get<SessionQueryLike>('sessionQuery')
+  if (typeof query?.observeSession !== 'function') return false
+  const observation = await query.observeSession(sessionId, { projectionMode: 'none' })
+  try {
+    return !startedTurn(observation?.events)
+  } finally {
+    observation?.[Symbol.dispose]?.()
+  }
+}
+
+/**
+ * Leave every unused issue conversation out of its Workspace, once, at load.
+ *
+ * Conversations opened before membership became deferred already joined the
+ * Workspace, and the host resolves "New Session" to the first *blank member* —
+ * so an issue conversation nobody has talked in yet can still be handed to an
+ * unrelated new conversation. This sweep undoes that early join for exactly the
+ * Sessions that are both bound to an issue and still unused; a used conversation
+ * and every unbound one are left untouched, because their membership is the
+ * user's. The first turn joins a swept Session again through
+ * `attachBoundSessionToWorkspace`, exactly like a Session created today.
+ *
+ * Best effort and idempotent: a Session that is not a member, has no binding, or
+ * cannot be inspected is skipped, and every failure is only logged. The sweep
+ * runs in the background so a slow or unavailable host can never delay or fail
+ * the plugin load.
+ */
+export function detachUnusedIssueSessions(
+  ctx: Context,
+  service: CodingService,
+  logger?: SessionLogger,
+): void {
+  void (async () => {
+    try {
+      const registry = ctx.get<WorkspaceRegistryLike>('workspaceRegistry')
+      if (typeof registry?.list !== 'function') return
+      for (const workspace of registry.list()) {
+        if (typeof workspace.detachSession !== 'function') continue
+        for (const sessionId of [...(workspace.sessionIds ?? [])]) {
+          try {
+            const binding = await getBindingBySession(service.kvStore, sessionId)
+            if (!binding) continue
+            if (!(await sessionUnused(ctx, sessionId))) continue
+            await workspace.detachSession(sessionId)
+            logger?.op('unused issue session left its workspace', {
+              sessionId,
+              project: binding.project,
+              issueCode: binding.issueCode,
+              workspaceId: workspace.id,
+            })
+          } catch (error) {
+            logger?.warn('unused issue session cleanup failed', {
+              sessionId,
+              error: errorMessage(error),
+            })
+          }
+        }
+      }
+    } catch (error) {
+      logger?.warn('unused issue session sweep failed', { error: errorMessage(error) })
+    }
+  })()
 }
 
 /**
