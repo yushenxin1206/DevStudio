@@ -246,6 +246,9 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     const comments = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101/comments')
     assert.equal(comments.json.data.length, 2)
     assert.equal(comments.json.data[0].creatorId, 1)
+    // Comment payloads only carry ids; the route labels them from project members.
+    assert.equal(comments.json.data[0].author, '林可')
+    assert.equal(comments.json.data[1].author, '周宁')
 
     const relations = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101/relations')
     assert.equal(relations.json.data[0].code, 102)

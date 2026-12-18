@@ -29,6 +29,7 @@ import {
   normalizeIssueDetail,
   normalizeIssues,
   normalizeIterations,
+  normalizeProjectMembers,
   normalizeProjects,
   normalizeRelations,
 } from './coding/normalize.js'
@@ -40,6 +41,7 @@ import type {
   IssueRelation,
   IssueSummary,
   IterationSummary,
+  ProjectMember,
   ProjectSummary,
 } from './domain.js'
 import { FileKV } from './kv.js'
@@ -337,11 +339,21 @@ export class CodingService {
     return this.cache.get(
       `devstudio.cache.comments:${this.cacheScope}:${project}:${code}`,
       this.config.cache.detailTtlMs,
-      async () => normalizeComments(await this.call('DescribeIssueCommentList', {
-        ProjectName: project,
-        IssueCode: code,
-        ShowFileId: true,
-      })),
+      async () => {
+        const comments = normalizeComments(await this.call('DescribeIssueCommentList', {
+          ProjectName: project,
+          IssueCode: code,
+          ShowFileId: true,
+        }))
+        // CODING returns `CreatorId` only; label comments with the member's
+        // display name and keep the id as the fallback when it cannot be read.
+        const names = await this.resolveUserNames(project, comments.map((comment) => comment.creatorId))
+        return comments.map((comment) => {
+          if (comment.author !== undefined) return comment
+          const name = comment.creatorId === undefined ? undefined : names.get(String(comment.creatorId))
+          return name ? { ...comment, author: name } : comment
+        })
+      },
       force,
     )
   }
@@ -665,6 +677,60 @@ export class CodingService {
     const userId = await this.resolveUserId()
     const payload = await this.call('DescribeUserProjects', { UserId: userId })
     return normalizeProjects(payload)
+  }
+
+  /**
+   * Display names for user ids that appear in payloads carrying ids only
+   * (comments, and a creator without an expanded user object). The member list
+   * is cached per project; any failure degrades to "no names" so the caller can
+   * keep the `用户 #id` fallback instead of failing the whole request.
+   */
+  private async resolveUserNames(
+    project: string,
+    ids: Array<number | string | undefined>,
+  ): Promise<Map<string, string>> {
+    const names = new Map<string, string>()
+    const wanted = new Set(
+      ids.filter((id): id is number | string => id !== undefined && String(id) !== '').map(String),
+    )
+    if (wanted.size === 0) return names
+    try {
+      for (const member of await this.listProjectMembers(project)) {
+        if (member.name !== undefined && wanted.has(member.id)) names.set(member.id, member.name)
+      }
+    } catch (error) {
+      this.logger.warn('project member lookup failed', {
+        project,
+        error: String((error as Error)?.message ?? error),
+      })
+    }
+    return names
+  }
+
+  /** `DescribeProjectMembers` needs the numeric project id, not its name. */
+  private async listProjectMembers(project: string): Promise<ProjectMember[]> {
+    const result = await this.cache.get<ProjectMember[]>(
+      `devstudio.cache.members:${this.cacheScope}:${project}`,
+      this.config.cache.projectsTtlMs,
+      async () => {
+        const projects = await this.listProjects(this.config.coding.team)
+        const projectId = projects.value.find((item) => item.name === project)?.id
+        if (projectId === undefined) return []
+        const members: ProjectMember[] = []
+        for (let page = 0; page < this.config.coding.maxPages; page += 1) {
+          const payload = await this.call('DescribeProjectMembers', {
+            ProjectId: projectId,
+            PageNumber: page + 1,
+            PageSize: this.config.coding.pageSize,
+          })
+          const items = normalizeProjectMembers(payload)
+          members.push(...items)
+          if (items.length < this.config.coding.pageSize) break
+        }
+        return dedupeBy(members, (item) => item.id)
+      },
+    )
+    return result.value
   }
 
   /**

@@ -9,6 +9,7 @@ import {
   normalizeIssueDetail,
   normalizeIssues,
   normalizeIterations,
+  normalizeProjectMembers,
   normalizeProjects,
   normalizeRelations,
 } from '../lib/index.js'
@@ -343,6 +344,43 @@ test('normalizeComments keeps html images as markdown so they can render', () =>
     comments[0].content,
     /!\[截图\]\(https:\/\/cdn\.coding\.net\/a\.png\?X-Amz-Signature=abc&X-Amz-Expires=2 "示例"\)/,
   )
+})
+
+test('normalizeComments accepts an expanded creator and leaves bare ids unresolved', () => {
+  const comments = normalizeComments({
+    Response: {
+      CommentList: [
+        { CommentId: 1, Creator: { Id: 7, Name: '张三' }, RawContent: 'a' },
+        { CommentId: 2, Creator: '李四', RawContent: 'b' },
+        { CommentId: 3, CreatorId: 9, RawContent: 'c' },
+      ],
+    },
+  })
+  assert.equal(comments[0].author, '张三')
+  assert.equal(comments[0].creatorId, 7)
+  assert.equal(comments[1].author, '李四')
+  // A bare id stays unresolved here; the service labels it from project members.
+  assert.equal(comments[2].author, undefined)
+  assert.equal(comments[2].creatorId, 9)
+})
+
+test('normalizeProjectMembers maps user ids to display names', () => {
+  const members = normalizeProjectMembers({
+    Response: {
+      Data: {
+        ProjectMembers: [
+          { Id: 1, Name: '林可' },
+          { Id: '002', Name: '', NamePinYin: 'zhouning' },
+          { Id: 0, Name: '未指派' },
+          {},
+        ],
+      },
+    },
+  })
+  assert.deepEqual(members, [
+    { id: '1', name: '林可' },
+    { id: '2', name: 'zhouning' },
+  ])
 })
 
 test('normalizeRelations reads Response.Issues', () => {

@@ -713,6 +713,8 @@ export class MockCodingClient implements CodingApi {
         return this.issueDetail(body)
       case 'DescribeIssueCommentList':
         return this.issueComments(body)
+      case 'DescribeProjectMembers':
+        return this.projectMembers(body)
       case 'DescribeRequirementDefectRelation':
         return this.relations(body)
       case 'DescribeIssueFileUrl':
@@ -839,6 +841,29 @@ export class MockCodingClient implements CodingApi {
   private issueComments(body: Record<string, unknown>): unknown {
     const record = findIssue(String(body.ProjectName ?? ''), Number(body.IssueCode))
     return { CommentList: record.Comments }
+  }
+
+  /**
+   * Comment payloads only carry `CreatorId`, so the workbench reads member
+   * names from here. Fixture comments use the same user ids as `USERS`.
+   */
+  private projectMembers(body: Record<string, unknown>): unknown {
+    const projectId = positiveInt(body.ProjectId, 0, 'ProjectId')
+    if (!PROJECTS.some((project) => Number(project.Id) === projectId)) {
+      throw mockError('ResourceNotFound', `项目 ${projectId} 不存在`)
+    }
+    const pageNumber = positiveInt(body.PageNumber, 1, 'PageNumber')
+    const pageSize = positiveInt(body.PageSize, 20, 'PageSize')
+    const members = Object.values(USERS)
+    const offset = (pageNumber - 1) * pageSize
+    return {
+      Data: {
+        PageNumber: pageNumber,
+        PageSize: pageSize,
+        TotalCount: members.length,
+        ProjectMembers: members.slice(offset, offset + pageSize),
+      },
+    }
   }
 
   private relations(body: Record<string, unknown>): unknown {

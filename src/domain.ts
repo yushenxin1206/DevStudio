@@ -1,10 +1,18 @@
 export type IssueType = 'ALL' | 'REQUIREMENT' | 'DEFECT' | 'MISSION' | 'EPIC' | 'SUB_TASK'
 
 export interface ProjectSummary {
+  /** CODING `Project.Id`; only used to read project members. */
+  id?: number
   name: string
   displayName: string
   icon?: string
   archived: boolean
+}
+
+/** One project member: `Id` is the user id comments refer to via `CreatorId`. */
+export interface ProjectMember {
+  id: string
+  name?: string
 }
 
 export interface IterationSummary {

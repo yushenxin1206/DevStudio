@@ -7,6 +7,7 @@ import type {
   IssueSummary,
   IssueType,
   IterationSummary,
+  ProjectMember,
   ProjectSummary,
 } from '../domain.js'
 
@@ -17,13 +18,32 @@ export function normalizeProjects(payload: unknown): ProjectSummary[] {
   const list = listFrom(payload, ['ProjectList', 'Projects', 'List'])
   return list.map((item) => {
     const record = asRecord(item)
+    const id = num(record.Id)
     return {
+      ...(id !== undefined ? { id } : {}),
       name: str(record.Name) ?? str(record.name) ?? '',
       displayName: str(record.DisplayName) ?? str(record.Name) ?? '',
       icon: str(record.Icon),
       archived: bool(record.Archived),
     }
   }).filter((item) => item.name !== '')
+}
+
+/**
+ * Project members: `Response.Data.ProjectMembers`. Comment payloads carry only
+ * `CreatorId`, so this is the name source used to label comments and creators.
+ */
+export function normalizeProjectMembers(payload: unknown): ProjectMember[] {
+  const list = listFrom(payload, ['ProjectMembers', 'MemberList', 'List'])
+  return list
+    .map((item) => {
+      const record = asRecord(item)
+      const id = userId(record.Id) ?? userId(record.UserId)
+      if (id === undefined) return undefined
+      const name = str(record.Name) ?? str(record.NamePinYin)
+      return name ? { id, name } : { id }
+    })
+    .filter((item): item is ProjectMember => item !== undefined)
 }
 
 /** Current user: `Response.User.Id`; no other field is needed by the plugin. */
@@ -154,10 +174,20 @@ export function normalizeComments(payload: unknown): Comment[] {
   const list = listFrom(payload, ['CommentList', 'List', 'Comments'])
   return list.map((item) => {
     const record = asRecord(item)
-    const creatorId = num(record.CreatorId)
+    const creator = asRecord(record.Creator)
+    // A bare id may be the only author information CODING returns; keep it so
+    // the service can turn it into a member name.
+    const creatorId = num(record.CreatorId) ?? num(creator.Id)
     return {
       id: String(record.CommentId ?? record.Id ?? ''),
-      author: str(record.CreatorName) ?? str(asRecord(record.Creator).Name) ?? str(record.Author),
+      // CODING's comment payload only carries `CreatorId`; some gateways also
+      // expand the author. Keep every shape here so the service can resolve the
+      // remaining ids to member names without losing a name that is present.
+      author:
+        str(record.CreatorName) ??
+        str(asRecord(record.Creator).Name) ??
+        str(record.Author) ??
+        str(record.Creator),
       creatorId,
       content: stripHtml(str(record.RawContent) ?? str(record.Content) ?? ''),
       rawContent: str(record.Content),

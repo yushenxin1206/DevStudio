@@ -180,7 +180,7 @@ export {
   renderIssueContext,
   SessionRuntime,
 } from './runs/launcher.js'
-export { normalizeComments, normalizeCurrentUser, normalizeIssueDetail, normalizeIssues, normalizeIssueStatuses, normalizeIterations, normalizeProjects, normalizeRelations } from './coding/normalize.js'
+export { normalizeComments, normalizeCurrentUser, normalizeIssueDetail, normalizeIssues, normalizeIssueStatuses, normalizeIterations, normalizeProjectMembers, normalizeProjects, normalizeRelations } from './coding/normalize.js'
 export {
   assigneeOptionsFrom,
   formatIterationLabel,
