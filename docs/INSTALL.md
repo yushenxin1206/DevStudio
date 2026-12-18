@@ -56,7 +56,7 @@ tail -f /tmp/dsh-web.log
 看到以下两行即启动成功：
 
 ```text
-[devstudio] plugin loaded v0.1.14 (gateway=http://tpl.coding.udp.cntaiping.com/open-api)
+[devstudio] plugin loaded v0.1.15 (gateway=http://tpl.coding.udp.cntaiping.com/open-api)
 dsh web: http://127.0.0.1:5181/?token=<token>
 ```
 

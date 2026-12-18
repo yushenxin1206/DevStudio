@@ -1,6 +1,6 @@
 {
   "name": "@devstudio/dsh-coding",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "private": true,
   "description": "CODING 项目与事项工作台：浏览事项、打开常驻对话，写操作执行前需确认。",
   "type": "module",
