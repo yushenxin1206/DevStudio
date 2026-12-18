@@ -323,6 +323,24 @@ test('normalizeIssueDetail extracts description, assignee and attachment metadat
   assert.equal(detail.attachments[0].size, 2048)
 })
 
+test('normalizeIssueDetail keeps the creator name and tolerates an id-only payload', () => {
+  const detail = normalizeIssueDetail({
+    Response: {
+      Issue: {
+        Code: 5,
+        Creator: { Id: 9, Name: '张三' },
+        Iteration: { Code: 8, Name: 'Sprint 1' },
+      },
+    },
+  })
+  assert.equal(detail.creatorId, '9')
+  assert.equal(detail.creatorName, '张三')
+
+  const idOnly = normalizeIssueDetail({ Response: { Issue: { Code: 6, CreatorId: 12 } } })
+  assert.equal(idOnly.creatorId, '12')
+  assert.equal(idOnly.creatorName, undefined)
+})
+
 test('normalizeComments strips html and keeps author', () => {
   const comments = normalizeComments(fixture('comments'))
   assert.equal(comments[0].author, '李四')

@@ -85,6 +85,9 @@ export interface IssueDetail extends IssueSummary {
   comments: Comment[]
   relations: IssueRelation[]
   iterationName?: string
+  /** `Creator.Id`; comments and assignees use the same user id space. */
+  creatorId?: string
+  creatorName?: string
 }
 
 export interface IssueQuery {

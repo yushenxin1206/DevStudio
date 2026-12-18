@@ -326,11 +326,19 @@ export class CodingService {
     return this.cache.get(
       `devstudio.cache.issue:${this.cacheScope}:${project}:${code}`,
       this.config.cache.detailTtlMs,
-      async () => normalizeIssueDetail(await this.call('DescribeIssue', {
-        ProjectName: project,
-        IssueCode: code,
-        ShowImageOutUrl: true,
-      })),
+      async () => {
+        const detail = normalizeIssueDetail(await this.call('DescribeIssue', {
+          ProjectName: project,
+          IssueCode: code,
+          ShowImageOutUrl: true,
+        }))
+        // `Creator` is normally expanded; when only `CreatorId` arrives, resolve
+        // the name the same way comments do.
+        if (detail.creatorName !== undefined || detail.creatorId === undefined) return detail
+        const names = await this.resolveUserNames(project, [detail.creatorId])
+        const creatorName = names.get(detail.creatorId)
+        return creatorName ? { ...detail, creatorName } : detail
+      },
       force,
     )
   }

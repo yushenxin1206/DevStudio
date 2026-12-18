@@ -159,8 +159,13 @@ export function normalizeIssueDetail(payload: unknown): IssueDetail {
     title: str(record.Name) ?? '',
   }
   const iteration = asRecord(record.Iteration)
+  const creator = asRecord(record.Creator)
+  const creatorId = userId(record.CreatorId) ?? userId(creator.Id)
+  const creatorName = str(creator.Name) ?? str(record.CreatorName)
   return {
     ...summary,
+    ...(creatorId !== undefined ? { creatorId } : {}),
+    ...(creatorName !== undefined ? { creatorName } : {}),
     description: str(record.Description) ?? '',
     attachments: normalizeAttachments(record.Files),
     comments: [],

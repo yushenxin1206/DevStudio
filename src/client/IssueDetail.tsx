@@ -204,6 +204,7 @@ export function IssueDetail(props: {
             }
           />
           <Meta label="负责人" value={detail.assigneeName ?? '未指派'} />
+          <Meta label="创建人" value={creatorLabel(detail)} />
           <Meta label="迭代" value={iteration} />
         </div>
 
@@ -545,6 +546,12 @@ function Meta({ label, value }: { label: string; value: ReactNode }) {
       <span className="ds-value">{value}</span>
     </div>
   )
+}
+
+/** Mirrors the comment fallback: a name, or the id when CODING gave us only that. */
+function creatorLabel(detail: IssueDetailModel): string {
+  if (detail.creatorName) return detail.creatorName
+  return detail.creatorId ? `用户 #${detail.creatorId}` : '-'
 }
 
 function formatSize(size?: number): string {

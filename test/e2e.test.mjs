@@ -242,6 +242,7 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     const detail = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101')
     assert.match(detail.json.data.description, /验收标准/)
     assert.equal(detail.json.data.attachments.length, 2)
+    assert.equal(detail.json.data.creatorName, '林可')
 
     const comments = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101/comments')
     assert.equal(comments.json.data.length, 2)
