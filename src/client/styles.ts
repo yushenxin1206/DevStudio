@@ -889,10 +889,14 @@ export const workspaceCss = `
   background: var(--ds-amber-soft, var(--ds-red-soft));
   color: var(--ds-amber, var(--ds-red));
 }
+/* Rendered through a body portal (see MarkdownImage): the preview must paint
+   over the Host chrome, whose window controls sit above panel content. A
+   panel-level fixed layer stays inside the panel's stacking context, so no
+   z-index there could ever reach them. */
 .ds-md-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  z-index: 2147483000;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -900,6 +904,9 @@ export const workspaceCss = `
   background: rgba(8, 10, 14, .82);
   backdrop-filter: blur(2px);
   cursor: zoom-out;
+  /* The layer covers the window, so it must own its clicks instead of being
+     treated as part of a Host window drag row. */
+  -webkit-app-region: no-drag;
 }
 .ds-md-lightbox img {
   width: min(92vw, 1200px);
@@ -913,8 +920,12 @@ export const workspaceCss = `
 }
 .ds-md-lightbox-close {
   position: absolute;
-  top: 18px;
+  /* The Host publishes the top strip it keeps for window controls; clearing it
+     keeps this button usable even where that strip is drawn natively above
+     web content. */
+  top: max(18px, var(--dsh-frame-overlay-top, 18px));
   right: 22px;
+  z-index: 1;
   width: 32px;
   height: 32px;
   border: 0;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   decodeHtmlEntities,
   isCodingImageHost,
@@ -425,33 +426,42 @@ function MarkdownImage({ source, alt, title }: ImageProps) {
         />
         {!loaded ? <span className="ds-md-image-loading">加载中…</span> : null}
       </span>
-      {open ? (
-        <span
-          className="ds-md-lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label={alt || '图片预览'}
-          onClick={() => setOpen(false)}
-        >
-          <button
-            type="button"
-            className="ds-md-lightbox-close"
-            aria-label="关闭预览"
-            onClick={(event) => {
-              event.stopPropagation()
-              setOpen(false)
-            }}
+      {open
+        ? createPortal(
+          // Portalled to the body: a fixed layer rendered inside the panel is
+          // trapped in the panel's stacking context, so the Host's window
+          // controls (painted above panel content) used to float over the
+          // preview and cover its close button. The body portal also lands
+          // after every host drag row in document order, which keeps this
+          // layer's own clicks away from the window drag geometry.
+          <div
+            className="ds-md-lightbox"
+            role="dialog"
+            aria-modal="true"
+            aria-label={alt || '图片预览'}
+            onClick={() => setOpen(false)}
           >
-            ×
-          </button>
-          <img
-            src={activeSrc}
-            alt={alt || '图片'}
-            title={title}
-            onClick={(event) => event.stopPropagation()}
-          />
-        </span>
-      ) : null}
+            <button
+              type="button"
+              className="ds-md-lightbox-close"
+              aria-label="关闭预览"
+              onClick={(event) => {
+                event.stopPropagation()
+                setOpen(false)
+              }}
+            >
+              ×
+            </button>
+            <img
+              src={activeSrc}
+              alt={alt || '图片'}
+              title={title}
+              onClick={(event) => event.stopPropagation()}
+            />
+          </div>,
+          document.body,
+        )
+        : null}
     </>
   )
 }
