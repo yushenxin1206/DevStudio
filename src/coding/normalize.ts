@@ -91,6 +91,10 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
   const code = num(record.Code ?? record.IssueCode ?? record.code)
   if (code === undefined) return undefined
   const iteration = asRecord(record.Iteration)
+  // The web route needs the iteration's internal id; `Iteration.Code` is the
+  // per-project 编号 and must never be used as a substitute. Detail payloads
+  // carry it as `Iteration.Id`; list rows only carry the scalar `IterationId`.
+  const iterationId = nonZeroText(iteration.Id) ?? nonZeroText(record.IterationId)
   // `Assignee` is null in `DescribeIssueList`; only `AssigneeId` (scalar) and
   // `Assignees` (full member objects) are populated there.
   const assignee = asRecord(record.Assignee)
@@ -145,7 +149,8 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
     priorityCode,
     ...(assigneeIds.length > 0 ? { assigneeId: assigneeIds[0], assigneeIds, assignees } : {}),
     assigneeName,
-    iterationCode: iterationCodeText(iteration.Code) ?? iterationCodeText(record.IterationCode),
+    ...(iterationId !== undefined ? { iterationId } : {}),
+    iterationCode: nonZeroText(iteration.Code) ?? nonZeroText(record.IterationCode),
     updatedAt: num(record.UpdatedAt),
   }
 }
@@ -334,7 +339,7 @@ function codeText(value: unknown): string | undefined {
 }
 
 /** CODING uses `0` for "no iteration"; it must not show as an iteration or a link. */
-function iterationCodeText(value: unknown): string | undefined {
+function nonZeroText(value: unknown): string | undefined {
   const text = codeText(value)
   return text === undefined || Number(text) === 0 ? undefined : text
 }

@@ -383,19 +383,53 @@ test('normalizeComments accepts an expanded creator and leaves bare ids unresolv
   assert.equal(comments[2].creatorId, 9)
 })
 
-test('coding issue links use the project name, iteration code and issue code', () => {
+test('coding issue links use the project name, iteration internal id and issue code', () => {
   assert.equal(
     codingIssueUrl('http://tpl.coding.udp.cntaiping.com/', 'devstudio-demo', {
       code: 101,
-      iterationCode: '2601',
+      iterationId: '902601',
     }),
-    'http://tpl.coding.udp.cntaiping.com/p/devstudio-demo/iterations/2601/issues/101',
+    'http://tpl.coding.udp.cntaiping.com/p/devstudio-demo/iterations/902601/issues/101',
   )
   assert.equal(
     codingIssueUrl('http://tpl.coding.udp.cntaiping.com', 'devstudio-demo', { code: 101 }),
     'http://tpl.coding.udp.cntaiping.com/p/devstudio-demo/all/issues/101',
   )
+  // The iteration 编号 is not a hidden substitute for the internal id.
+  assert.equal(
+    codingIssueUrl('http://tpl.coding.udp.cntaiping.com', 'devstudio-demo', {
+      code: 101,
+      iterationCode: '2601',
+    }),
+    'http://tpl.coding.udp.cntaiping.com/p/devstudio-demo/all/issues/101',
+  )
   assert.equal(codingIssueUrl('', 'devstudio-demo', { code: 101 }), undefined)
+})
+
+test('iteration internal ids come from Iteration.Id or IterationId, never the code', () => {
+  const issues = normalizeIssues({
+    Response: {
+      IssueList: [
+        // Detail shape: both the expanded object and the scalar foreign key.
+        { Code: 1, IterationId: 900008, Iteration: { Code: 8, Name: '', Status: '', Id: 900008 } },
+        // List shape: only the scalar internal id is expanded.
+        { Code: 2, IterationId: 900009, Iteration: { Code: 9, Name: '', Status: '' } },
+        // Neither internal id is available: the code must not stand in.
+        { Code: 3, Iteration: { Code: 10, Name: '', Status: '' } },
+      ],
+    },
+  })
+  assert.equal(issues[0].iterationId, '900008')
+  assert.equal(issues[0].iterationCode, '8')
+  assert.equal(issues[1].iterationId, '900009')
+  assert.equal(issues[1].iterationCode, '9')
+  assert.equal(issues[2].iterationId, undefined)
+  assert.equal(issues[2].iterationCode, '10')
+
+  const detail = normalizeIssueDetail({
+    Response: { Issue: { Code: 4, Iteration: { Code: 8, Name: 'Sprint 1', Id: 900008 } } },
+  })
+  assert.equal(detail.iterationId, '900008')
 })
 
 test('an iteration code of 0 means the issue has no iteration', () => {
@@ -404,13 +438,14 @@ test('an iteration code of 0 means the issue has no iteration', () => {
       IssueList: [
         {
           Code: 1,
-          Iteration: { Code: 0, Name: '', Status: '' },
+          Iteration: { Code: 0, Name: '', Status: '', Id: 0 },
           IterationId: 0,
         },
       ],
     },
   })
   assert.equal(issue.iterationCode, undefined)
+  assert.equal(issue.iterationId, undefined)
 })
 
 test('normalizeProjectMembers maps user ids to display names', () => {

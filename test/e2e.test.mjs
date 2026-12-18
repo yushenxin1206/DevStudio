@@ -245,7 +245,7 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.equal(detail.json.data.creatorName, '林可')
     assert.equal(
       detail.json.data.codingUrl,
-      'http://tpl.coding.udp.cntaiping.com/p/devstudio-demo/iterations/2601/issues/101',
+      'http://tpl.coding.udp.cntaiping.com/p/devstudio-demo/iterations/902601/issues/101',
     )
 
     const comments = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101/comments')
