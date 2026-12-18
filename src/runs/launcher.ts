@@ -53,10 +53,12 @@ export class SessionRuntime {
   }
 }
 
-/** Host workspace entity seam: stable id, canonical directory, membership write. */
+/** Host workspace entity seam: stable id, canonical directory, membership read/write. */
 interface WorkspaceLike {
   readonly id: string
   readonly path: string
+  /** Current members; absent on a deployment that only exposes the writer. */
+  readonly sessionIds?: readonly string[]
   attachSession(sessionId: string): Promise<void>
 }
 
@@ -114,6 +116,55 @@ async function resolveHostWorkspace(
     return head === undefined ? { source: 'none' } : { workspace: head, source: 'registry-head' }
   } catch {
     return { source: 'none' }
+  }
+}
+
+/**
+ * Join a bound Session to the Workspace that owns its directory, once it has
+ * actually been used.
+ *
+ * Membership is deliberately not written at creation time: the host resolves
+ * "New Session" to the *first blank member* of the target Workspace
+ * (`uiWorkspace.createInWorkspace` → `sessions.create({ workspaceId, sessionId })`
+ * → a resume of that blank), and a conversation this plugin only opened, titled
+ * and gave issue facts to is still blank by the host's own rule (blank ends at
+ * `turn/start`). An early member would therefore be handed to an unrelated new
+ * conversation, which would then carry this issue's prompt section. Waiting for
+ * the first turn keeps the conversation out of that placeholder pool while it is
+ * unused, and groups it exactly like a sidebar conversation once it is used.
+ *
+ * The Session's immutable header cwd decides the Workspace: `attachSession`
+ * re-validates that cwd against the Workspace path, so no other Workspace can
+ * accept it. `attachSession` is idempotent on the host. Best effort — a rejected
+ * join is logged and never costs the binding, the title or the open.
+ * @returns whether the Session is a member of some Workspace afterwards.
+ */
+async function attachBoundSessionToWorkspace(
+  ctx: Context,
+  service: CodingService,
+  sessionId: string,
+  session: unknown,
+  logger?: SessionLogger,
+): Promise<boolean> {
+  try {
+    const binding = await getBindingBySession(service.kvStore, sessionId)
+    if (!binding) return false
+    const cwd = (session as { header?: { cwd?: string } } | undefined)?.header?.cwd
+    if (typeof cwd !== 'string' || cwd === '') return false
+    const registry = ctx.get<WorkspaceRegistryLike>('workspaceRegistry')
+    if (typeof registry?.list !== 'function') return false
+    const workspace = registry.list().find((candidate) => candidate.path === cwd)
+    if (workspace === undefined) return false
+    if (workspace.sessionIds?.includes(sessionId) === true) return true
+    await workspace.attachSession(sessionId)
+    logger?.op('issue session joined its workspace', { sessionId, workspaceId: workspace.id })
+    return true
+  } catch (error) {
+    logger?.warn('issue session workspace join failed', {
+      sessionId,
+      error: errorMessage(error),
+    })
+    return false
   }
 }
 
@@ -312,10 +363,16 @@ export function registerIssueContextOnAgentCreate(
   // that move, can reset its title: the host rebuilds the Agent, or its title
   // service replaces the pinned title with a fallback/provider one. Both events
   // carry the durable Session identity, so derive the issue title again from the
-  // binding instead of relying on the earlier rename.
+  // binding instead of relying on the earlier rename. The same feed carries the
+  // first turn, which is when a bound conversation joins its Workspace.
   ctx.on?.('session/event', (session: { id?: string }, event: SessionEventLike) => {
     const sessionId = session?.id
     if (typeof sessionId !== 'string' || sessionId === '') return
+    // The first turn is the moment the conversation stops being a blank the host
+    // may reuse for "New Session", so that is when it joins its Workspace.
+    if (event.type === 'turn/start') {
+      return attachBoundSessionToWorkspace(ctx, service, sessionId, session, logger)
+    }
     if (event.type === 'workspace-root/change') {
       return retitleBoundSession(ctx, service, sessionId, session, logger)
     }
@@ -472,10 +529,10 @@ export async function ensureIssueSession(
 
     runtime.track(sessionId, handle)
     try {
-      // Same two steps the host performs for `session.create({ workspaceId })`:
-      // the Workspace path becomes the session cwd, then membership is written.
-      stage = 'workspace-attach'
-      if (workspace !== undefined) await attachSession(workspace, sessionId)
+      // The Workspace path becomes the session cwd, exactly like the host's own
+      // `session.create({ workspaceId })`. Membership waits for the first turn
+      // (see `attachBoundSessionToWorkspace`), so an unused issue conversation is
+      // never the blank member the host reuses for an unrelated "New Session".
       stage = 'binding-write'
       await putBinding(service.kvStore, binding)
       stage = 'title'
@@ -496,8 +553,6 @@ export async function ensureIssueSession(
       await service.kvStore.delete(bindingKey(config.coding.team, input.project, input.issueCode))
       await service.kvStore.delete(sessionBindingKey(sessionId))
       await handle.dispose().catch(() => undefined)
-      // A workspace-attach rejection already names its own failure.
-      if (error instanceof CodingError) throw error
       throw new CodingError('DSH_UNAVAILABLE', `Agent 会话已创建但写入事项上下文失败：${errorMessage(error)}`)
     }
 
@@ -596,6 +651,10 @@ export async function adoptIssueSession(
   // log and title, but stops answering as this issue.
   await service.kvStore.delete(sessionBindingKey(binding.sessionId))
   await putBinding(service.kvStore, adopted)
+  // The hand-off target is a Host-created blank in the *other* Workspace, so it
+  // normally is already a member there; joining is idempotent and covers the
+  // deployment that created it without `workspaceId`.
+  const joined = await attachBoundSessionToWorkspace(ctx, service, adopted.sessionId, session, logger)
   const titled = applyIssueTitleToSession(ctx, session, adopted, logger)
   const agent = ctx.agents?.get?.(input.sessionId)
   const contextMounted = agent === undefined
@@ -610,6 +669,7 @@ export async function adoptIssueSession(
     fromSessionId: binding.sessionId,
     sessionId: adopted.sessionId,
     titled,
+    joined,
     // An agent already created under this id also receives the facts through
     // the prompt section; `agent/created` covers the one that arrives later.
     contextMounted,
@@ -686,19 +746,6 @@ async function composeDefaultPreset(
       error: String((error as Error)?.message ?? error),
     })
     return undefined
-  }
-}
-
-/**
- * Record the conversation as a member of the resolved Workspace. `attachSession`
- * re-validates the session header cwd against the Workspace path, so the agent
- * must have been created with that same path.
- */
-async function attachSession(workspace: WorkspaceLike, sessionId: string): Promise<void> {
-  try {
-    await workspace.attachSession(sessionId)
-  } catch (error) {
-    throw new CodingError('DSH_UNAVAILABLE', `无法将会话加入 DSH 工作区：${errorMessage(error)}`)
   }
 }
 

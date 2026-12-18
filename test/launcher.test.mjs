@@ -90,9 +90,11 @@ function makeHostWorkspace(path = '/tmp/host-workspace') {
   const workspace = {
     id: 'workspace-1',
     path,
+    sessionIds: [],
     attached: [],
     async attachSession(sessionId) {
       workspace.attached.push(sessionId)
+      if (!workspace.sessionIds.includes(sessionId)) workspace.sessionIds.push(sessionId)
     },
   }
   return workspace
@@ -224,23 +226,118 @@ test('a new issue conversation is named after its issue', async () => {
   assert.equal(agent.injected.length, 1)
 })
 
-test('a new issue conversation joins the workspace the host would use', async () => {
+test('a new issue conversation keeps the host directory but joins its workspace only on the first turn', async () => {
   const workspace = makeHostWorkspace('/tmp/documents/default-workspace')
   const created = []
-  const ctx = makeCtx({ workspace, created })
+  const listeners = {}
+  const ctx = makeCtx({ workspace, created, listeners })
+  const service = makeService()
 
   const result = await ensureIssueSession(
     ctx,
-    makeService(),
+    service,
     new SessionRuntime(),
     normalizeConfig({}),
     { project: 'proj', issueCode: 101 },
     silentLogger,
   )
 
-  // cwd and membership follow the host Workspace, never plugin configuration.
+  // cwd follows the host Workspace, never plugin configuration.
   assert.equal(created[0].meta.cwd, workspace.path)
+  // Membership is deferred: a blank member would be the conversation the host
+  // reuses for an unrelated "New Session".
+  assert.deepEqual(workspace.attached, [])
+
+  registerIssueContextOnAgentCreate(ctx, service, captureLogger())
+  const session = { id: result.sessionId, header: { cwd: workspace.path } }
+  await listeners['session/event'](session, { type: 'turn/start' })
   assert.deepEqual(workspace.attached, [result.sessionId])
+
+  // Idempotent: a later turn never writes the membership again.
+  await listeners['session/event'](session, { type: 'turn/start' })
+  assert.deepEqual(workspace.attached, [result.sessionId])
+})
+
+test('reopening an issue whose conversation never joined a workspace reuses it', async () => {
+  const workspace = makeHostWorkspace('/tmp/documents/default-workspace')
+  const created = []
+  const ctx = makeCtx({ workspace, created })
+  const service = makeService()
+
+  const first = await ensureIssueSession(
+    ctx,
+    service,
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101 },
+    silentLogger,
+  )
+  // Nothing joined: an unopened issue conversation is addressable by id only.
+  assert.deepEqual(workspace.attached, [])
+
+  const reopened = await ensureIssueSession(
+    ctx,
+    service,
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101 },
+    silentLogger,
+  )
+
+  assert.equal(reopened.created, false)
+  assert.equal(reopened.sessionId, first.sessionId)
+  assert.equal(created.length, 1)
+  assert.deepEqual(workspace.attached, [])
+})
+
+test('a first turn in a conversation without a binding joins nothing', async () => {
+  const workspace = makeHostWorkspace('/tmp/host-workspace')
+  const listeners = {}
+  const ctx = makeCtx({ workspace, listeners })
+
+  registerIssueContextOnAgentCreate(ctx, makeService(), silentLogger)
+  await listeners['session/event'](
+    { id: 'session-other', header: { cwd: workspace.path } },
+    { type: 'turn/start' },
+  )
+
+  assert.deepEqual(workspace.attached, [])
+})
+
+test('a rejected workspace join keeps the binding and only logs', async () => {
+  const workspace = makeHostWorkspace('/tmp/host-workspace')
+  workspace.attachSession = async () => {
+    throw new Error('cannot attach session: cwd does not resolve')
+  }
+  const created = []
+  const listeners = {}
+  const ctx = makeCtx({ workspace, created, listeners })
+  const service = makeService()
+  const logger = captureLogger()
+
+  const result = await ensureIssueSession(
+    ctx,
+    service,
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101 },
+    logger,
+  )
+
+  registerIssueContextOnAgentCreate(ctx, service, logger)
+  await listeners['session/event'](
+    { id: result.sessionId, header: { cwd: workspace.path } },
+    { type: 'turn/start' },
+  )
+
+  assert.equal(
+    (await service.kvStore.get(`devstudio.binding.session:${result.sessionId}`)).sessionId,
+    result.sessionId,
+  )
+  assert.equal((await getBinding(service.kvStore, '', 'proj', 101)).sessionId, result.sessionId)
+  const warning = node(logger, 'issue session workspace join failed')
+  assert.match(warning.args[0].error, /cwd does not resolve/)
+  assert.equal(node(logger, 'issue session joined its workspace'), undefined)
 })
 
 test('a deployment without workspaces leaves cwd to the host', async () => {
@@ -684,6 +781,33 @@ test('a workspace switch inside a blank issue conversation hands the issue to th
   assert.equal(await service.kvStore.get('devstudio.binding.session:session-2') === undefined, false)
   // One conversation per issue: the blank Session left behind stops answering.
   assert.equal(await service.kvStore.get(`devstudio.binding.session:${left.id}`), undefined)
+})
+
+test('a hand-off joins the target conversation to the workspace it now lives in', async () => {
+  const service = makeService()
+  await boundSession(service)
+  const fresh = liveSession('session-2', '/tmp/other-workspace', [{ type: 'session/title' }])
+  // The target Workspace exists but does not list the blank yet: the join has to
+  // happen here, from the conversation's own header cwd.
+  const workspace = makeHostWorkspace('/tmp/other-workspace')
+  const ctx = makeCtx({
+    workspace,
+    sessionTitle: trackingTitleService(),
+    sessions: { get: (id) => (id === fresh.id ? fresh : undefined) },
+    live: makeAgent('session-2', promptRecorder().get),
+  })
+
+  const result = await adoptIssueSession(
+    ctx,
+    service,
+    normalizeConfig({}),
+    { project: 'proj', issueCode: 101, sessionId: 'session-2' },
+    silentLogger,
+  )
+
+  assert.equal(result.adopted, true)
+  assert.deepEqual(workspace.attached, ['session-2'])
+  assert.equal((await service.kvStore.get('devstudio.binding.session:session-2')).sessionId, 'session-2')
 })
 
 test('a conversation that already started is never adopted for an issue', async () => {

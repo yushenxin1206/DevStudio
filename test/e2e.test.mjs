@@ -102,9 +102,11 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
   const hostWorkspace = {
     id: 'ws-default',
     path: join(root, 'host-default-workspace'),
+    sessionIds: [],
     attached: [],
     attachSession: async (sessionId) => {
       hostWorkspace.attached.push(sessionId)
+      if (!hostWorkspace.sessionIds.includes(sessionId)) hostWorkspace.sessionIds.push(sessionId)
     },
   }
   const presetRegistry = {
@@ -288,10 +290,11 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     // receives no skill catalog at all (the host-created path does the same).
     const createOptions = ctx.agents.options[0]
     assert.equal(createOptions.meta.agentPreset, 'standard')
-    // The host Workspace decides the directory, and the session joins it, so the
-    // conversation is grouped exactly like one created from the sidebar.
+    // The host Workspace decides the directory. Membership waits for the first
+    // turn: a blank member is what the host reuses for an unrelated "New
+    // Session", so an unopened issue conversation must not be one yet.
     assert.equal(createOptions.meta.cwd, hostWorkspace.path)
-    assert.deepEqual(hostWorkspace.attached, [opened.json.data.sessionId])
+    assert.deepEqual(hostWorkspace.attached, [])
     assert.equal(typeof createOptions.setup, 'function')
     await createOptions.setup({ scope: 'agent' })
     assert.deepEqual(presetMounts, [{ id: 'standard', agentCtx: { scope: 'agent' } }])
@@ -320,6 +323,18 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.equal(injected.length, 0)
     assert.equal(issueSections().length, 1)
     assert.equal(externalSections().length, 1)
+    // Reopening still never joins: the conversation stays out of the host's
+    // blank-member pool until somebody actually sends a message in it.
+    assert.deepEqual(hostWorkspace.attached, [])
+
+    // The first turn is what joins the conversation to its Workspace, once.
+    const sessionEvents = listeners.get('session/event') ?? []
+    assert.equal(sessionEvents.length, 1)
+    const firstTurn = { id: sessionId, header: { cwd: hostWorkspace.path } }
+    await sessionEvents[0](firstTurn, { type: 'turn/start' })
+    assert.deepEqual(hostWorkspace.attached, [sessionId])
+    await sessionEvents[0](firstTurn, { type: 'turn/start' })
+    assert.deepEqual(hostWorkspace.attached, [sessionId])
 
     // A resumed agent re-registers the same facts: prompt sections are per process.
     const createdListeners = listeners.get('agent/created') ?? []
