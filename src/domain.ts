@@ -47,14 +47,8 @@ export interface IssueSummary {
   /** Per-assignee identity; names here belong to the matching id, not to `assigneeName`. */
   assignees?: IssueAssignee[]
   assigneeName?: string
-  /** Iteration `Code` (the 编号 used by list filters and the UI). */
+  /** Iteration `Code` (编号); also the segment the CODING web route addresses. */
   iterationCode?: string
-  /**
-   * Iteration internal id (`Iteration.Id`, or the issue's `IterationId`
-   * foreign key when the nested object is not expanded). This is what the
-   * CODING web route addresses; `iterationCode` must not stand in for it.
-   */
-  iterationId?: string
   updatedAt?: number
 }
 

@@ -123,14 +123,6 @@ function iterationSimple(code: number, name: string, status: string, id: number)
   return { Code: code, Name: name, Status: status, Id: id }
 }
 
-/**
- * Real payloads expose a per-project iteration `Code` (编号) and a different
- * internal `Id`; issue detail carries both, list rows only `IterationId`.
- */
-function iterationInternalId(code: number): number {
-  return 900_000 + code
-}
-
 function iteration(
   project: string,
   code: number,
@@ -309,8 +301,7 @@ function simpleIssue(
 function makeIssue(input: IssueInput): Json {
   const project = projectByName(input.project)
   const assignee = USERS[input.assigneeId] ?? UNASSIGNED
-  const iterationId = iterationInternalId(input.iterationCode)
-  const iteration = iterationSimple(input.iterationCode, input.iterationName, input.iterationStatus, iterationId)
+  const iteration = iterationSimple(input.iterationCode, input.iterationName, input.iterationStatus, input.iterationCode)
   const members = (input.assigneeIds ?? [input.assigneeId])
     .map((id) => USERS[id])
     .filter((member): member is Json => member !== undefined)
@@ -323,7 +314,7 @@ function makeIssue(input: IssueInput): Json {
       Type: input.type,
       Name: input.name,
       Description: input.description,
-      IterationId: iterationId,
+      IterationId: input.iterationCode,
       IssueStatusId: input.statusId,
       IssueStatusName: input.statusName,
       IssueStatusType: input.statusType,
@@ -665,13 +656,7 @@ function issueSummary(item: Json): Json {
     CreatedAt: issue.CreatedAt,
     UpdatedAt: issue.UpdatedAt,
     CompletedAt: issue.CompletedAt,
-    // Real `DescribeIssueList` rows carry `IterationId` plus `Iteration.Code`,
-    // but not the nested `Iteration.Id` that detail payloads also expose.
-    Iteration: {
-      Code: issue.Iteration.Code,
-      Name: issue.Iteration.Name,
-      Status: issue.Iteration.Status,
-    },
+    Iteration: issue.Iteration,
     IssueTypeDetail: issue.IssueTypeDetail,
     IssueTypeId: issue.IssueTypeId,
     ParentCode: issue.Parent?.Code ?? 0,
