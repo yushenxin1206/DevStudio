@@ -243,6 +243,10 @@ test('mock CODING + real Agent session: browse, bind, read, write', async () => 
     assert.match(detail.json.data.description, /验收标准/)
     assert.equal(detail.json.data.attachments.length, 2)
     assert.equal(detail.json.data.creatorName, '林可')
+    assert.equal(
+      detail.json.data.codingUrl,
+      'http://tpl.coding.udp.cntaiping.com/p/devstudio-demo/iterations/2601/issues/101',
+    )
 
     const comments = await invoke(route, '/devstudio/api/projects/devstudio-demo/issues/101/comments')
     assert.equal(comments.json.data.length, 2)

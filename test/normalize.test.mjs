@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
   assigneeOptionsFrom,
+  codingIssueUrl,
   formatIterationLabel,
   normalizeComments,
   normalizeCurrentUser,
@@ -380,6 +381,36 @@ test('normalizeComments accepts an expanded creator and leaves bare ids unresolv
   // A bare id stays unresolved here; the service labels it from project members.
   assert.equal(comments[2].author, undefined)
   assert.equal(comments[2].creatorId, 9)
+})
+
+test('coding issue links use the project name, iteration code and issue code', () => {
+  assert.equal(
+    codingIssueUrl('http://tpl.coding.udp.cntaiping.com/', 'devstudio-demo', {
+      code: 101,
+      iterationCode: '2601',
+    }),
+    'http://tpl.coding.udp.cntaiping.com/p/devstudio-demo/iterations/2601/issues/101',
+  )
+  assert.equal(
+    codingIssueUrl('http://tpl.coding.udp.cntaiping.com', 'devstudio-demo', { code: 101 }),
+    'http://tpl.coding.udp.cntaiping.com/p/devstudio-demo/all/issues/101',
+  )
+  assert.equal(codingIssueUrl('', 'devstudio-demo', { code: 101 }), undefined)
+})
+
+test('an iteration code of 0 means the issue has no iteration', () => {
+  const [issue] = normalizeIssues({
+    Response: {
+      IssueList: [
+        {
+          Code: 1,
+          Iteration: { Code: 0, Name: '', Status: '' },
+          IterationId: 0,
+        },
+      ],
+    },
+  })
+  assert.equal(issue.iterationCode, undefined)
 })
 
 test('normalizeProjectMembers maps user ids to display names', () => {

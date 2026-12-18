@@ -168,6 +168,18 @@ export function IssueDetail(props: {
           <h2 className="ds-detail-title" ref={titleRef} tabIndex={-1}>
             {detail.title}
           </h2>
+          {detail.codingUrl ? (
+            // Same handoff as Markdown external links: target=_blank lets the
+            // desktop host open the address in the system browser.
+            <a
+              className="ds-ghost-btn ds-coding-link"
+              href={detail.codingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在 CODING 中打开 <span aria-hidden="true">↗</span>
+            </a>
+          ) : null}
           <button
             type="button"
             className="ds-primary-btn"

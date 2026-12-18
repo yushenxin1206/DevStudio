@@ -88,6 +88,8 @@ export interface IssueDetail extends IssueSummary {
   /** `Creator.Id`; comments and assignees use the same user id space. */
   creatorId?: string
   creatorName?: string
+  /** Browser address of this issue in the CODING web console, when it can be built. */
+  codingUrl?: string
 }
 
 export interface IssueQuery {

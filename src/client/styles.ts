@@ -709,6 +709,7 @@ export const workspaceCss = `
 }
 .ds-primary-btn:hover { background: var(--ds-primary-hover); }
 .ds-primary-btn:disabled { opacity: .55; cursor: not-allowed; }
+.ds-coding-link { flex: 0 0 auto; height: 34px; text-decoration: none; }
 .ds-detail-badges { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .ds-detail-meta-line { color: var(--ds-faint); font-size: 10.5px; }
 .ds-detail-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 26px; }
@@ -1294,7 +1295,9 @@ export const workspaceCss = `
 .devstudio-root.is-narrow .ds-detail-head { padding: 13px 15px 11px; }
 .devstudio-root.is-narrow .ds-detail-scroll { padding: 14px 15px 22px; }
 .devstudio-root.is-narrow .ds-detail-title { font-size: 15px; }
+.devstudio-root.is-narrow .ds-detail-title-row { flex-wrap: wrap; }
 .devstudio-root.is-narrow .ds-primary-btn { height: 32px; padding: 0 10px; }
+.devstudio-root.is-narrow .ds-coding-link { height: 32px; padding: 0 10px; }
 .devstudio-root.is-narrow .ds-path-nav { padding: 6px 10px; gap: 6px; }
 .devstudio-root.is-narrow .ds-back-btn { height: 28px; padding: 0 9px 0 7px; }
 .devstudio-root.is-narrow .ds-crumb-node { max-width: 120px; }

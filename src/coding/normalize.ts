@@ -145,7 +145,7 @@ export function normalizeIssueSummary(input: unknown): IssueSummary | undefined 
     priorityCode,
     ...(assigneeIds.length > 0 ? { assigneeId: assigneeIds[0], assigneeIds, assignees } : {}),
     assigneeName,
-    iterationCode: codeText(iteration.Code) ?? codeText(record.IterationCode),
+    iterationCode: iterationCodeText(iteration.Code) ?? iterationCodeText(record.IterationCode),
     updatedAt: num(record.UpdatedAt),
   }
 }
@@ -331,6 +331,12 @@ function num(value: unknown): number | undefined {
 function codeText(value: unknown): string | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value)
   return str(value)
+}
+
+/** CODING uses `0` for "no iteration"; it must not show as an iteration or a link. */
+function iterationCodeText(value: unknown): string | undefined {
+  const text = codeText(value)
+  return text === undefined || Number(text) === 0 ? undefined : text
 }
 
 /**

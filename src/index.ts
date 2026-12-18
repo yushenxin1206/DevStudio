@@ -190,6 +190,7 @@ export {
 } from './client/presentation.js'
 export { readEnvelope, readResponse, envelope } from './coding/envelope.js'
 export { stringifyResult } from './coding/result.js'
+export { codingIssueUrl } from './coding/web-url.js'
 export { TtlCache } from './coding/cache.js'
 export { CodingError, mapEnvelopeError, mapUpstreamStatus, toErrorPayload } from './coding/errors.js'
 export { dispatch, registerRoutes } from './routes.js'

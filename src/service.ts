@@ -34,6 +34,7 @@ import {
   normalizeRelations,
 } from './coding/normalize.js'
 import { stringifyResult } from './coding/result.js'
+import { codingIssueUrl } from './coding/web-url.js'
 import type {
   Comment,
   IssueDetail,
@@ -334,10 +335,14 @@ export class CodingService {
         }))
         // `Creator` is normally expanded; when only `CreatorId` arrives, resolve
         // the name the same way comments do.
-        if (detail.creatorName !== undefined || detail.creatorId === undefined) return detail
-        const names = await this.resolveUserNames(project, [detail.creatorId])
-        const creatorName = names.get(detail.creatorId)
-        return creatorName ? { ...detail, creatorName } : detail
+        let result = detail
+        if (detail.creatorName === undefined && detail.creatorId !== undefined) {
+          const names = await this.resolveUserNames(project, [detail.creatorId])
+          const creatorName = names.get(detail.creatorId)
+          if (creatorName !== undefined) result = { ...detail, creatorName }
+        }
+        const codingUrl = codingIssueUrl(this.config.coding.webUrl, project, result)
+        return codingUrl === undefined ? result : { ...result, codingUrl }
       },
       force,
     )

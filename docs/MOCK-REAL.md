@@ -154,6 +154,7 @@ interface CodingApi {
 | 事项列表 | `DescribeIssueList` | `Offset` / `Limit`、`IssueType`、`Conditions`、`SortKey`、`SortValue` |
 | 事项详情 | `DescribeIssue` | `ProjectName`、`IssueCode`、`ShowImageOutUrl` |
 | 评论列表 | `DescribeIssueCommentList` | `ProjectName`、`IssueCode`、`ShowFileId` |
+| 项目成员 | `DescribeProjectMembers` | `ProjectId`、`PageNumber`、`PageSize`；仅用于把评论人/创建人的用户 ID 解析成姓名 |
 | 关联缺陷 | `DescribeRequirementDefectRelation` | `ProjectName`、`RequirementCode` |
 | 附件地址 | `DescribeIssueFileUrl` | `ProjectName`、`IssueCode`、`FileId` |
 | 状态列表 | `DescribeProjectIssueStatusList` | `ProjectName`、`IssueType` |
