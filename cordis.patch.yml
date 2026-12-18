@@ -7,6 +7,8 @@
           mode: 'mock'
           # 公有云按 {team} 拼接；私有部署可改为完整 API 根，如 https://coding.example.com/open-api
           gateway: 'http://tpl.coding.udp.cntaiping.com/open-api'
+          # 浏览器访问 CODING 的根地址，仅用于「在 CODING 中打开」事项，不含 /open-api
+          webUrl: 'http://tpl.coding.udp.cntaiping.com'
           team: ''
           authMode: 'token'
           tokenRef: 'CODING_ACCESS_TOKEN'

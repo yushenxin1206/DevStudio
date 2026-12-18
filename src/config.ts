@@ -19,6 +19,12 @@ export interface CodingConfig {
    */
   mode: CodingMode
   gateway: string
+  /**
+   * Browser root of the CODING web console (no `/open-api`). It is not the API
+   * endpoint: it only builds "open in CODING" links, and may live on a
+   * different host than the gateway behind a proxy.
+   */
+  webUrl: string
   team: string
   authMode: AuthMode
   tokenRef: string
@@ -64,6 +70,7 @@ export const Config = z.object({
   coding: z.object({
     mode: z.union(['mock', 'real'] as const).default(DEFAULT_CODING.mode).volatile(),
     gateway: z.string().min(1).default(DEFAULT_CODING.gateway).volatile(),
+    webUrl: z.string().min(1).default(DEFAULT_CODING.webUrl).volatile(),
     team: z.string().default(DEFAULT_CODING.team).volatile(),
     authMode: z.union(['token', 'oauth'] as const).default(DEFAULT_CODING.authMode).volatile(),
     tokenRef: z.string().min(1).default(DEFAULT_CODING.tokenRef).volatile(),
@@ -104,6 +111,7 @@ export function normalizeConfig(raw: unknown): Config {
     coding: {
       mode: readValue(coding.mode) === 'real' ? 'real' : DEFAULT_CODING.mode,
       gateway: stringOr(coding.gateway, DEFAULT_CODING.gateway),
+      webUrl: stringOr(coding.webUrl, DEFAULT_CODING.webUrl),
       team: stringOr(coding.team, DEFAULT_CODING.team),
       authMode: readValue(coding.authMode) === 'oauth' ? 'oauth' : DEFAULT_CODING.authMode,
       tokenRef: stringOr(coding.tokenRef, DEFAULT_CODING.tokenRef),

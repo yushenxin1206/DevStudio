@@ -7,6 +7,7 @@ import {
   DEFAULT_CONFIG,
   DEFAULT_GATEWAY,
   DEFAULT_INSTRUCTION_TEMPLATES,
+  DEFAULT_WEB_URL,
   defaultFieldValue,
   defaultInstructionTemplates,
   normalizeConfig,
@@ -22,6 +23,9 @@ test('schema, normalizer and the settings form share one default gateway', () =>
   assert.equal(normalizeConfig({}).coding.gateway, DEFAULT_GATEWAY)
   assert.equal(resolved(Config({}).coding.gateway), DEFAULT_GATEWAY)
   assert.equal(defaultFieldValue(['coding', 'gateway']), DEFAULT_GATEWAY)
+  assert.equal(normalizeConfig({}).coding.webUrl, DEFAULT_WEB_URL)
+  assert.equal(resolved(Config({}).coding.webUrl), DEFAULT_WEB_URL)
+  assert.equal(defaultFieldValue(['coding', 'webUrl']), DEFAULT_WEB_URL)
   assert.equal(defaultFieldValue(['coding', 'gitHost']), DEFAULT_CONFIG.coding.gitHost)
   assert.deepEqual(defaultFieldValue(['coding', 'actionWhitelist']), DEFAULT_CONFIG.coding.actionWhitelist)
   assert.equal(defaultFieldValue(['cache', 'projectsTtlMs']), DEFAULT_CONFIG.cache.projectsTtlMs)

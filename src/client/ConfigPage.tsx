@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ChangeEvent } from 'react'
 import { ACTION_WHITELIST_WILDCARD, isValidActionName } from '../actions.js'
-import { DEFAULT_CONFIG, DEFAULT_GATEWAY, DEFAULT_GIT_HOST, defaultFieldValue, defaultInstructionTemplates } from '../defaults.js'
+import { DEFAULT_CONFIG, DEFAULT_GATEWAY, DEFAULT_GIT_HOST, DEFAULT_WEB_URL, defaultFieldValue, defaultInstructionTemplates } from '../defaults.js'
 import type { InstructionTemplate, InstructionTemplateMap } from '../defaults.js'
 import { formatSettingsFailure, type SettingsRemoteFailure } from '../settings-write.js'
 import {
@@ -90,6 +90,13 @@ const FIELDS: FieldDef[] = [
     kind: 'text',
     placeholder: DEFAULT_GATEWAY,
     hint: '默认指向公司内部网关；如走公有云可填 https://{team}.coding.net/open-api 并配置团队。',
+  },
+  {
+    path: ['coding', 'webUrl'],
+    label: 'CODING 地址',
+    kind: 'text',
+    placeholder: DEFAULT_WEB_URL,
+    hint: '浏览器访问 CODING 的根地址，用于「在 CODING 中打开」事项；不要包含 /open-api。',
   },
   {
     path: ['coding', 'authMode'],
@@ -205,6 +212,7 @@ const CONNECTION_FIELDS = FIELDS.filter((field) =>
     'coding.mode',
     'coding.team',
     'coding.gateway',
+    'coding.webUrl',
     'coding.authMode',
     'coding.tokenRef',
     'coding.gitHost',
@@ -1573,10 +1581,16 @@ function validateDraft(draft: JsonRecord, unsupported: ReadonlySet<string> = new
 
   const team = String(getPath(draft, ['coding', 'team']) ?? '').trim()
   const gateway = String(getPath(draft, ['coding', 'gateway']) ?? '').trim()
+  const webUrl = String(getPath(draft, ['coding', 'webUrl']) ?? '').trim()
   const tokenRef = String(getPath(draft, ['coding', 'tokenRef']) ?? '').trim()
   const mode = String(getPath(draft, ['coding', 'mode']) ?? 'mock')
   if (!/^https?:\/\//i.test(gateway)) {
     errors['coding.gateway'] = '网关地址必须以 http:// 或 https:// 开头。'
+  }
+  if (!/^https?:\/\//i.test(webUrl)) {
+    errors['coding.webUrl'] = 'CODING 地址必须以 http:// 或 https:// 开头。'
+  } else if (/\/open-api\/?$/i.test(webUrl)) {
+    errors['coding.webUrl'] = 'CODING 地址填网页根地址，不要带 /open-api；接口端点请填「网关地址」。'
   }
   if (mode === 'real' && gateway.includes('{team}') && !team) {
     errors['coding.team'] = '真实模式且网关包含 {team} 时，团队不能为空。'

@@ -7,11 +7,14 @@ import { DEFAULT_ACTION_WHITELIST } from './actions.js'
  * of those paths serving a stale value.
  */
 export const DEFAULT_GATEWAY = 'http://tpl.coding.udp.cntaiping.com/open-api'
+/** Browser root of the CODING web console, used to build issue links. */
+export const DEFAULT_WEB_URL = 'http://tpl.coding.udp.cntaiping.com'
 export const DEFAULT_GIT_HOST = 'e.coding.udp.cntaiping.com'
 
 export const DEFAULT_CODING = {
   mode: 'mock' as const,
   gateway: DEFAULT_GATEWAY,
+  webUrl: DEFAULT_WEB_URL,
   team: '',
   authMode: 'token' as const,
   tokenRef: 'CODING_ACCESS_TOKEN',

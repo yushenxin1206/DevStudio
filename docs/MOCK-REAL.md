@@ -11,6 +11,7 @@
 | --- | --- | --- | --- |
 | `mode` | `mock` | 否 | `mock` 使用 `document.yaml` 结构的 Mock 响应；切真实数据填 `real` |
 | `gateway` | `http://tpl.coding.udp.cntaiping.com/open-api` | 否 | 真实 CODING 网关基址，等价于 `baseUrl`。默认指向公司内部网关；走公有云时填 `https://{team}.coding.net/open-api` 并配置 `team`；末尾 `/` 会自动去掉 |
+| `webUrl` | `http://tpl.coding.udp.cntaiping.com` | 否 | 浏览器访问 CODING 的网页根地址，仅用于生成「在 CODING 中打开」事项的链接；不含 `/open-api`，与 `gateway` 的接口端点用途不同 |
 | `team` | `''` | 公有云必填 | 公有云用于替换 `gateway` 中的 `{team}`；私有网关不含占位符时可留空 |
 | `authMode` | `token` | 否 | `token` 使用 `Authorization: token <令牌>`；`oauth` 使用 `Authorization: Bearer <令牌>` |
 | `tokenRef` | `CODING_ACCESS_TOKEN` | 否 | DSH 凭据名称，不是令牌本身；真实模式按该名称解析令牌 |

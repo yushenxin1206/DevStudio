@@ -122,6 +122,7 @@ export {
   DEFAULT_CONFIG,
   DEFAULT_GATEWAY,
   DEFAULT_GIT_HOST,
+  DEFAULT_WEB_URL,
   DEFAULT_INSTRUCTION_TEMPLATES,
   defaultFieldValue,
   defaultInstructionTemplates,
