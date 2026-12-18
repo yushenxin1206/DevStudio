@@ -35,7 +35,7 @@
 
 | 字段 | 默认值 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `version` | `0.1.12` | 否 | 健康检查与日志中展示的插件版本，通常无需修改 |
+| `version` | `0.1.13` | 否 | 健康检查与日志中展示的插件版本，通常无需修改 |
 
 ### 网关地址覆盖
 
@@ -114,7 +114,7 @@ curl -b /tmp/ds-cookies.txt http://127.0.0.1:5181/devstudio/api/health
 期望返回：
 
 ```json
-{"data":{"ok":true,"version":"0.1.12","mode":"real","auth":{"configured":true}}}
+{"data":{"ok":true,"version":"0.1.13","mode":"real","auth":{"configured":true}}}
 ```
 
 - `auth.configured: false` 或 `AUTH_REQUIRED`：凭据名称与 `coding.tokenRef` 不一致，
