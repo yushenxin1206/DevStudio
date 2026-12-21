@@ -713,6 +713,25 @@ export async function openConversation(): Promise<{ sessionId: string; title: st
 }
 
 /**
+ * Create or reuse the iteration's single conversation. The review panel has no
+ * per-entry error surface for this action, so a failure is reported as a toast
+ * where the button was clicked.
+ */
+export async function openIterationConversation(): Promise<{ sessionId: string } | undefined> {
+  if (!state.project || !state.iteration) return undefined
+  set({ opening: true })
+  try {
+    const result = await api.openIterationSession(state.project, state.iteration)
+    return { sessionId: result.data.sessionId }
+  } catch (error) {
+    notify(error instanceof ApiError ? error.message : String((error as Error)?.message ?? error))
+    return undefined
+  } finally {
+    set({ opening: false })
+  }
+}
+
+/**
  * Navigate the panel to one issue, in the order project → iteration → issue.
  * The detail is read first because it names the iteration the issue belongs to,
  * while the list endpoint only answers for the scope currently selected.
@@ -853,17 +872,16 @@ export async function revealPendingIssue(): Promise<void> {
 /**
  * The conversation exists but the native chat refused to open it — typically a
  * session id the client catalog does not list. Shown in the detail panel, so a
- * click can never look like a dead button again.
+ * click can never look like a dead button again; an entry outside the detail
+ * pane asks for the toast instead.
  */
-export function reportOpenFailure(error: unknown): void {
-  setError(
-    'open',
-    new ApiError(
-      0,
-      'DSH_UNAVAILABLE',
-      `会话已创建，但 DSH 没有打开它：${String((error as Error)?.message ?? error)}`,
-    ),
-  )
+export function reportOpenFailure(error: unknown, surface: 'detail' | 'toast' = 'detail'): void {
+  const message = `会话已创建，但 DSH 没有打开它：${String((error as Error)?.message ?? error)}`
+  if (surface === 'toast') {
+    notify(message)
+    return
+  }
+  setError('open', new ApiError(0, 'DSH_UNAVAILABLE', message))
 }
 
 async function scheduleIssueLoad(immediate: boolean): Promise<void> {

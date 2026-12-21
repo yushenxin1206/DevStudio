@@ -7,6 +7,12 @@ export interface SessionView {
   issue: { code: number; type: string; title: string }
 }
 
+export interface IterationSessionView {
+  sessionId: string
+  created: boolean
+  iteration: { code: string; name: string }
+}
+
 export interface IssueSessionView {
   sessionId: string
   team: string
@@ -216,6 +222,12 @@ export const api = {
     request<SessionView>('/api/sessions', {
       method: 'POST',
       body: JSON.stringify({ project, issueCode }),
+    }),
+  /** Create or reuse the single conversation bound to an iteration. */
+  openIterationSession: (project: string, iterationCode: string) =>
+    request<IterationSessionView>('/api/sessions/iteration', {
+      method: 'POST',
+      body: JSON.stringify({ project, iterationCode }),
     }),
   /** Session binding used by the composer actions; `null` for a plain session. */
   session: (sessionId: string) =>

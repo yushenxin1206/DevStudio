@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ColumnRail } from './ColumnRail.js'
-import { RefreshIcon } from './Icons.js'
+import { ChatIcon, RefreshIcon } from './Icons.js'
 import { IssueDetail } from './IssueDetail.js'
 import { IssueList } from './IssueList.js'
 import { formatIterationLabel } from './presentation.js'
@@ -17,6 +17,7 @@ import {
   hydrate,
   loadIssues,
   openConversation,
+  openIterationConversation,
   openRelated,
   refreshCurrent,
   reportOpenFailure,
@@ -53,6 +54,7 @@ export function Workbench({ openSession }: WorkbenchProps) {
   const state = useSyncExternalStore(subscribe, getSnapshot)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [paneWidth, setPaneWidth] = useState(0)
+  const [iterationOpening, setIterationOpening] = useState(false)
   const compactTier = useRef(0)
   const hydrated = useRef(false)
 
@@ -141,6 +143,35 @@ export function Workbench({ openSession }: WorkbenchProps) {
     }
   }
 
+  // An iteration conversation is not handed off across Workspaces: it carries a
+  // scope, not one issue, so there is nothing to re-adopt in another chat.
+  const onOpenIterationConversation = async () => {
+    if (iterationOpening) return
+    setIterationOpening(true)
+    try {
+      const opened = await openIterationConversation()
+      if (!opened) return
+      try {
+        await openSession(opened.sessionId)
+      } catch (error) {
+        // This entry sits in the top bar, outside the detail pane's error row.
+        reportOpenFailure(error, 'toast')
+      }
+    } finally {
+      setIterationOpening(false)
+    }
+  }
+
+  // The scope lives in the breadcrumb, so the entry is only usable once both
+  // halves are picked; "全部迭代" has no iteration code to carry.
+  const iterationEntryReason = !state.project
+    ? '先选择项目'
+    : !state.iteration
+      ? '「全部迭代」没有迭代编号，先选择一个迭代'
+      : '从当前迭代新建一条会话，Agent 上下文为项目名与迭代编号'
+  const iterationEntryDisabled =
+    !state.project || !state.iteration || state.opening || iterationOpening || refreshing
+
   return (
     <div ref={rootRef} className={`devstudio-root${narrow ? ' is-narrow' : ''}`}>
       <style>{workspaceCss}</style>
@@ -157,6 +188,17 @@ export function Workbench({ openSession }: WorkbenchProps) {
           <span>迭代</span>
           <strong>{iterationLabel}</strong>
         </div>
+        <button
+          type="button"
+          className={`ds-ghost-btn${iterationOpening ? ' is-busy' : ''}`}
+          disabled={iterationEntryDisabled}
+          aria-busy={iterationOpening}
+          title={iterationEntryReason}
+          onClick={() => void onOpenIterationConversation()}
+        >
+          <ChatIcon />
+          {iterationOpening ? '打开中…' : '从迭代新建会话'}
+        </button>
         <span className="ds-spacer" />
         <span className="ds-status-pill">
           <span className="ds-pulse" />
