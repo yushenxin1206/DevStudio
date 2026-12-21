@@ -44,6 +44,8 @@ export function IssueList(props: {
   onToggleCompleted: () => void
   onClearFilters: () => void
   onRefresh: () => void
+  /** Offered by the empty state when the scope can still start a conversation. */
+  onOpenIterationSession?: () => void
   onCollapse?: () => void
   controlsId?: string
 }) {
@@ -272,6 +274,7 @@ export function IssueList(props: {
             active={active}
             keyword={filters.keyword}
             onClear={props.onClearFilters}
+            onOpenIterationSession={props.onOpenIterationSession}
           />
         ) : (
           props.items.map((issue) => {
@@ -327,7 +330,13 @@ export function IssueList(props: {
   )
 }
 
-function ListEmpty(props: { loading?: boolean; active: boolean; keyword: string; onClear: () => void }) {
+function ListEmpty(props: {
+  loading?: boolean
+  active: boolean
+  keyword: string
+  onClear: () => void
+  onOpenIterationSession?: () => void
+}) {
   if (props.loading) {
     return (
       <div className="ds-list-empty">
@@ -364,6 +373,11 @@ function ListEmpty(props: { loading?: boolean; active: boolean; keyword: string;
       </div>
       <strong>该迭代暂无事项</strong>
       <p>切换迭代或刷新后再试，也可以直接打开对话让 Agent 查询。</p>
+      {props.onOpenIterationSession ? (
+        <button type="button" className="ds-empty-button" onClick={props.onOpenIterationSession}>
+          从迭代新建会话
+        </button>
+      ) : null}
     </div>
   )
 }

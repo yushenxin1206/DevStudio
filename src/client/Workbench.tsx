@@ -306,6 +306,9 @@ export function Workbench({ openSession }: WorkbenchProps) {
               onRefresh={() => {
                 if (state.project) void loadIssues(state.project, state.iteration, true)
               }}
+              onOpenIterationSession={
+                state.project && state.iteration ? () => void onOpenIterationConversation() : undefined
+              }
               onCollapse={() => toggleColumn('issues')}
               controlsId={ISSUE_PANE_ID}
             />
