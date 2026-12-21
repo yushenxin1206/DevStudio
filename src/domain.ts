@@ -119,6 +119,18 @@ export interface IssueBinding {
   updatedAt: number
 }
 
+/** One iteration owns exactly one long-lived conversation. */
+export interface IterationBinding {
+  sessionId: string
+  team: string
+  project: string
+  /** Iteration `Code` (编号); the only stable iteration identity CODING offers. */
+  iterationCode: string
+  /** Iteration name, used as the session title's tail; falls back to the code. */
+  iterationName?: string
+  updatedAt: number
+}
+
 export interface IssueStatus {
   id: number
   name: string

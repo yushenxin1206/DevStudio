@@ -1,10 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import type { Config } from '../config.js'
-import type { IssueBinding, IssueDetail } from '../domain.js'
+import type { IssueBinding, IterationBinding } from '../domain.js'
 import { CodingError } from '../coding/errors.js'
 import type { Logger } from '../logging.js'
 import type { Agent, AgentHandle, Context, PromptRegistryLike, SessionTitleServiceLike, UserMessage } from '../types.js'
-import { bindingKey, getBinding, getBindingBySession, putBinding, sessionBindingKey } from './bindings.js'
+import {
+  bindingKey,
+  getBinding,
+  getBindingBySession,
+  getIterationBinding,
+  iterationBindingKey,
+  putBinding,
+  putIterationBinding,
+  sessionBindingKey,
+  type SessionBinding,
+} from './bindings.js'
 import type { CodingService } from '../service.js'
 
 /**
@@ -148,9 +158,11 @@ async function attachBoundSessionToWorkspace(
   session: unknown,
   logger?: SessionLogger,
 ): Promise<boolean> {
+  let scope = 'issue'
   try {
     const binding = await getBindingBySession(service.kvStore, sessionId)
     if (!binding) return false
+    scope = binding.kind
     const cwd = (session as { header?: { cwd?: string } } | undefined)?.header?.cwd
     if (typeof cwd !== 'string' || cwd === '') return false
     const registry = ctx.get<WorkspaceRegistryLike>('workspaceRegistry')
@@ -159,10 +171,10 @@ async function attachBoundSessionToWorkspace(
     if (workspace === undefined) return false
     if (workspace.sessionIds?.includes(sessionId) === true) return true
     await workspace.attachSession(sessionId)
-    logger?.op('issue session joined its workspace', { sessionId, workspaceId: workspace.id })
+    logger?.op(`${scope} session joined its workspace`, { sessionId, workspaceId: workspace.id })
     return true
   } catch (error) {
-    logger?.warn('issue session workspace join failed', {
+    logger?.warn(`${scope} session workspace join failed`, {
       sessionId,
       error: errorMessage(error),
     })
@@ -236,10 +248,12 @@ export function detachUnusedIssueSessions(
             if (!binding) continue
             if (!(await sessionUnused(ctx, sessionId))) continue
             await workspace.detachSession(sessionId)
-            logger?.op('unused issue session left its workspace', {
+            logger?.op(`unused ${binding.kind} session left its workspace`, {
               sessionId,
               project: binding.project,
-              issueCode: binding.issueCode,
+              ...(binding.kind === 'iteration'
+                ? { iterationCode: binding.iterationCode }
+                : { issueCode: binding.issueCode }),
               workspaceId: workspace.id,
             })
           } catch (error) {
@@ -263,6 +277,14 @@ export function detachUnusedIssueSessions(
  */
 export function issueSessionTitle(project: string, code: number, title: string): string {
   return `[${project}#${code}] ${title}`
+}
+
+/**
+ * Session title of one iteration conversation: the same `[project<marker><code>]`
+ * lead as an issue, with the iteration name as the tail.
+ */
+export function iterationSessionTitle(project: string, iterationCode: string, name?: string): string {
+  return `[${project}@${iterationCode}] ${name?.trim() || iterationCode}`
 }
 
 /** Host session store seam (`@deepseek-ai/dsh-session-store`): live Session by id. */
@@ -311,18 +333,33 @@ export function applyIssueTitle(
   issue: { project: string; issueCode: number; title: string },
   logger?: Pick<SessionLogger, 'warn'>,
 ): boolean {
-  return applyIssueTitleToSession(
+  return applySessionTitle(
     ctx,
     liveSessionOf(ctx, agent.session?.id, agent.session),
-    issue,
+    issueSessionTitle(issue.project, issue.issueCode, issue.title),
     logger,
   )
 }
 
-function applyIssueTitleToSession(
+/** Iteration counterpart of {@link applyIssueTitle}, with the same best effort. */
+export function applyIterationTitle(
+  ctx: Context,
+  agent: Agent,
+  iteration: { project: string; iterationCode: string; iterationName?: string },
+  logger?: Pick<SessionLogger, 'warn'>,
+): boolean {
+  return applySessionTitle(
+    ctx,
+    liveSessionOf(ctx, agent.session?.id, agent.session),
+    iterationSessionTitle(iteration.project, iteration.iterationCode, iteration.iterationName),
+    logger,
+  )
+}
+
+function applySessionTitle(
   ctx: Context,
   session: unknown,
-  issue: { project: string; issueCode: number; title: string },
+  title: string,
   logger?: Pick<SessionLogger, 'warn'>,
 ): boolean {
   if (session === undefined || session === null) return false
@@ -333,7 +370,6 @@ function applyIssueTitleToSession(
     return false
   }
   if (typeof titles?.rename !== 'function') return false
-  const title = issueSessionTitle(issue.project, issue.issueCode, issue.title)
   // Retitling is event-driven, so a move or rebuild can reach here repeatedly.
   // Skip the append when the log already says the same thing.
   if (currentSessionTitle(titles, session) === title) return true
@@ -346,8 +382,22 @@ function applyIssueTitleToSession(
   }
 }
 
+/** The title one binding owns, in the scope's own `[project<marker><code>]` form. */
+function bindingTitle(binding: SessionBinding): string {
+  return binding.kind === 'iteration'
+    ? iterationSessionTitle(binding.project, binding.iterationCode, binding.iterationName)
+    : issueSessionTitle(binding.project, binding.issueCode, binding.title)
+}
+
+/** The facts section one binding mounts, which also names the prompt section. */
+function bindingContext(binding: SessionBinding): string {
+  return binding.kind === 'iteration'
+    ? renderIterationContext({ project: binding.project, iterationCode: binding.iterationCode })
+    : renderIssueContext({ project: binding.project, code: binding.issueCode, type: binding.issueType })
+}
+
 /**
- * Restore the issue title of one bound Session from its durable binding. The
+ * Restore the scope title of one bound Session from its durable binding. The
  * title can fall back to host-generated text when the Session moves to another
  * workspace or its Agent is rebuilt, so these events re-derive it instead of
  * trusting the earlier rename.
@@ -362,7 +412,7 @@ async function retitleBoundSession(
   try {
     const binding = await getBindingBySession(service.kvStore, sessionId)
     if (!binding) return
-    applyIssueTitleToSession(ctx, liveSessionOf(ctx, sessionId, session), binding, logger)
+    applySessionTitle(ctx, liveSessionOf(ctx, sessionId, session), bindingTitle(binding), logger)
   } catch (error) {
     logger?.warn('issue session title restore failed', { error: String((error as Error)?.message ?? error) })
   }
@@ -382,7 +432,22 @@ export function renderIssueContext(input: { project: string; code: number; type:
   ].join('\n')
 }
 
+/**
+ * Context for an opened iteration. Facts only — project and iteration code, in
+ * the same shape as {@link renderIssueContext}: the iteration panel already
+ * shows the list, so nothing here asks the model to fetch anything.
+ */
+export function renderIterationContext(input: { project: string; iterationCode: string }): string {
+  return [
+    'The current CODING iteration is as follows:',
+    `Project name: ${input.project}`,
+    `Iteration code: ${input.iterationCode}`,
+  ].join('\n')
+}
+
 export const ISSUE_CONTEXT_SECTION = 'devstudio.issue-context'
+
+export const ITERATION_CONTEXT_SECTION = 'devstudio.iteration-context'
 
 export const EXTERNAL_CONTENT_SECTION = 'devstudio.external-content'
 
@@ -411,11 +476,27 @@ interface SessionEventLike {
  * @returns false when the deployment exposes no system-prompt registry.
  */
 export function registerIssuePrompt(agent: Agent, text: string): boolean {
+  return registerScopePrompt(agent, ISSUE_CONTEXT_SECTION, text)
+}
+
+/** Iteration counterpart of {@link registerIssuePrompt}. */
+export function registerIterationPrompt(agent: Agent, text: string): boolean {
+  return registerScopePrompt(agent, ITERATION_CONTEXT_SECTION, text)
+}
+
+function registerScopePrompt(agent: Agent, section: string, text: string): boolean {
   const prompt = agent.ctx?.get<PromptRegistryLike>('systemPrompt')
   if (!prompt?.section) return false
   prompt.section({ name: EXTERNAL_CONTENT_SECTION, order: 904, text: EXTERNAL_CONTENT_PROMPT })
-  prompt.section({ name: ISSUE_CONTEXT_SECTION, order: 905, text })
+  prompt.section({ name: section, order: 905, text })
   return true
+}
+
+/** Mount the prompt section a binding's own scope needs. */
+function registerBindingPrompt(agent: Agent, binding: SessionBinding): boolean {
+  return binding.kind === 'iteration'
+    ? registerIterationPrompt(agent, bindingContext(binding))
+    : registerIssuePrompt(agent, bindingContext(binding))
 }
 
 /**
@@ -423,7 +504,8 @@ export function registerIssuePrompt(agent: Agent, text: string): boolean {
  * agent (resume, clear, compaction): prompt sections are process-local, and a
  * freshly created agent has no binding yet, so that path registers directly.
  * The title is re-applied here too, so reopening an older conversation or an
- * issue retitled in CODING converges on the same name.
+ * issue retitled in CODING converges on the same name. Iteration conversations
+ * are covered by the same events, with their own section and title.
  */
 export function registerIssueContextOnAgentCreate(
   ctx: Context,
@@ -437,11 +519,13 @@ export function registerIssueContextOnAgentCreate(
       if (agent === undefined || typeof sessionId !== 'string' || sessionId === '') return
       const binding = await getBindingBySession(service.kvStore, sessionId)
       if (!binding) return
-      registerIssuePrompt(
-        agent,
-        renderIssueContext({ project: binding.project, code: binding.issueCode, type: binding.issueType }),
+      registerBindingPrompt(agent, binding)
+      applySessionTitle(
+        ctx,
+        liveSessionOf(ctx, agent.session?.id, agent.session),
+        bindingTitle(binding),
+        logger,
       )
-      applyIssueTitle(ctx, agent, binding, logger)
     } catch (error) {
       logger?.warn('issue context registration failed', { error: String((error as Error)?.message ?? error) })
     }
@@ -661,6 +745,190 @@ export async function ensureIssueSession(
   }
 }
 
+/**
+ * Create or reuse the single long-lived conversation for one iteration. The same
+ * rules as {@link ensureIssueSession}: reopening an iteration never creates a
+ * second session, a binding whose session left the host store is replaced, and
+ * the conversation joins the host's own Workspace only on its first turn.
+ *
+ * The facts it carries are the scope itself — project name and iteration code —
+ * so the model knows which iteration without anything being fetched first.
+ */
+export async function ensureIterationSession(
+  ctx: Context,
+  service: CodingService,
+  runtime: SessionRuntime,
+  config: Config,
+  input: { project: string; iterationCode: string },
+  logger?: SessionLogger,
+): Promise<{ sessionId: string; created: boolean; iteration: { code: string; name: string } }> {
+  let stage = 'binding'
+  try {
+    logger?.op('iteration conversation open', {
+      project: input.project,
+      iterationCode: input.iterationCode,
+      team: config.coding.team,
+      mode: config.coding.mode,
+    })
+
+    const existing = await getIterationBinding(
+      service.kvStore,
+      config.coding.team,
+      input.project,
+      input.iterationCode,
+    )
+    if (existing) {
+      stage = 'binding-verify'
+      const stored = await storedSessionExists(ctx, existing.sessionId)
+      if (stored !== false) {
+        const live = ctx.agents?.get?.(existing.sessionId)
+        if (live) applyIterationTitle(ctx, live, existing, logger)
+        logger?.op('iteration conversation reused', {
+          project: input.project,
+          iterationCode: input.iterationCode,
+          sessionId: existing.sessionId,
+          live: live !== undefined,
+          verified: stored === true,
+        })
+        return {
+          sessionId: existing.sessionId,
+          created: false,
+          iteration: {
+            code: existing.iterationCode,
+            name: existing.iterationName ?? existing.iterationCode,
+          },
+        }
+      }
+      // Deleted by the user, or a wiped history: drop the binding so this click
+      // heals the iteration instead of handing back an id that opens nothing.
+      logger?.op('stale iteration conversation binding dropped', {
+        project: input.project,
+        iterationCode: input.iterationCode,
+        sessionId: existing.sessionId,
+      })
+      await service.kvStore.delete(
+        iterationBindingKey(config.coding.team, input.project, input.iterationCode),
+      )
+      await service.kvStore.delete(sessionBindingKey(existing.sessionId))
+    }
+
+    stage = 'auth'
+    if (config.coding.mode === 'real') {
+      const auth = await service.authState()
+      if (!auth.configured) {
+        throw new CodingError(
+          'AUTH_REQUIRED',
+          `真实 CODING 模式缺少令牌：请为凭据 ${config.coding.tokenRef} 配置访问令牌。`,
+        )
+      }
+    }
+
+    // The iteration list is already cached for the panel; reading it here keeps
+    // the code canonical and gives the title the real iteration name.
+    stage = 'iteration'
+    const iterations = (await service.listIterations(input.project)).value
+    const found = iterations.find((item) => item.code === input.iterationCode)
+    if (!found) {
+      throw new CodingError(
+        'NOT_FOUND',
+        `项目 ${input.project} 中找不到迭代 ${input.iterationCode}，请刷新迭代列表后重试。`,
+      )
+    }
+    const iterationCode = found.code
+    const iterationName = found.name?.trim() || found.code
+
+    stage = 'workspace'
+    const resolution = await resolveHostWorkspace(ctx, logger)
+    const workspace = resolution.workspace
+    logger?.op('session workspace resolved', {
+      project: input.project,
+      iterationCode,
+      source: resolution.source,
+      ...(workspace === undefined ? {} : { workspaceId: workspace.id, path: workspace.path }),
+    })
+    const sessionId = `ds-${randomUUID()}`
+    const binding: IterationBinding = {
+      sessionId,
+      team: config.coding.team,
+      project: input.project,
+      iterationCode,
+      iterationName,
+      updatedAt: Date.now(),
+    }
+
+    if (!ctx.agents?.create) {
+      throw new CodingError('DSH_UNAVAILABLE', '当前 DSH 未提供 Agent 服务，无法启动真实 Agent')
+    }
+    stage = 'model'
+    const model = requireDefaultModel(ctx)
+    stage = 'preset'
+    const composition = await composeDefaultPreset(ctx, logger)
+
+    stage = 'agent-create'
+    let handle: AgentHandle
+    try {
+      handle = await ctx.agents.create({
+        sessionId,
+        agentOptions: {
+          provider: model.provider,
+          model: model.model,
+          ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
+        },
+        meta: {
+          ...(workspace === undefined ? {} : { cwd: workspace.path }),
+          ...(composition === undefined ? {} : { agentPreset: composition.agentPreset }),
+        },
+        ...(composition === undefined ? {} : { setup: composition.setup }),
+      })
+    } catch (error) {
+      throw new CodingError(
+        'DSH_UNAVAILABLE',
+        `无法创建 Agent 会话：${errorMessage(error)}。请在 DSH 中配置可用模型后重试。`,
+      )
+    }
+    logger?.op('iteration conversation created', {
+      project: input.project,
+      iterationCode,
+      sessionId,
+      ...(workspace === undefined ? {} : { workspaceId: workspace.id }),
+    })
+
+    runtime.track(sessionId, handle)
+    try {
+      stage = 'binding-write'
+      await putIterationBinding(service.kvStore, binding)
+      stage = 'title'
+      const titled = applyIterationTitle(ctx, handle.agent, binding, logger)
+      logger?.op('iteration session title written', {
+        project: input.project,
+        iterationCode,
+        sessionId,
+        applied: titled,
+        title: iterationSessionTitle(binding.project, binding.iterationCode, binding.iterationName),
+      })
+      stage = 'context'
+      const facts = renderIterationContext({ project: input.project, iterationCode })
+      if (!registerIterationPrompt(handle.agent, facts)) handle.agent.inject(makeContextMessage(facts))
+    } catch (error) {
+      await service.kvStore.delete(iterationBindingKey(config.coding.team, input.project, input.iterationCode))
+      await service.kvStore.delete(sessionBindingKey(sessionId))
+      await handle.dispose().catch(() => undefined)
+      throw new CodingError('DSH_UNAVAILABLE', `Agent 会话已创建但写入迭代上下文失败：${errorMessage(error)}`)
+    }
+
+    return { sessionId, created: true, iteration: { code: iterationCode, name: iterationName } }
+  } catch (error) {
+    logger?.warn('iteration conversation open failed', {
+      stage,
+      project: input.project,
+      iterationCode: input.iterationCode,
+      ...(error instanceof CodingError ? { code: error.code } : {}),
+      error: errorMessage(error),
+    })
+    throw error
+  }
+}
+
 /** The readable half of a live Session's log (`@deepseek-ai/dsh-session`). */
 interface SessionLogLike {
   readonly seq?: unknown
@@ -743,7 +1011,7 @@ export async function adoptIssueSession(
   // normally is already a member there; joining is idempotent and covers the
   // deployment that created it without `workspaceId`.
   const joined = await attachBoundSessionToWorkspace(ctx, service, adopted.sessionId, session, logger)
-  const titled = applyIssueTitleToSession(ctx, session, adopted, logger)
+  const titled = applySessionTitle(ctx, session, title, logger)
   const agent = ctx.agents?.get?.(input.sessionId)
   const contextMounted = agent === undefined
     ? false

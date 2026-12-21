@@ -4,7 +4,7 @@ import type { IssueQuery } from './domain.js'
 import { CodingError, toErrorPayload } from './coding/errors.js'
 import type { Logger } from './logging.js'
 import { getBindingBySession } from './runs/bindings.js'
-import { ensureIssueSession, adoptIssueSession, type SessionRuntime } from './runs/launcher.js'
+import { ensureIssueSession, ensureIterationSession, adoptIssueSession, type SessionRuntime } from './runs/launcher.js'
 import type { CodingService } from './service.js'
 import { SkillOperationError } from './skills.js'
 import type { BundledSkillCatalog, SkillUploadFile, SkillUploadPolicy } from './skills.js'
@@ -235,6 +235,21 @@ export async function dispatch(
       }
     }
 
+    if (method === 'POST' && path === '/api/sessions/iteration') {
+      const body = await readJson(req)
+      const project = requireString(body.project, 'project')
+      const iterationCode = requireString(body.iterationCode, 'iterationCode')
+      const result = await ensureIterationSession(
+        ctx,
+        service,
+        runtime,
+        config,
+        { project, iterationCode },
+        logger,
+      )
+      return ok(result)
+    }
+
     if (method === 'POST' && path === '/api/sessions') {
       const body = await readJson(req)
       const project = requireString(body.project, 'project')
@@ -249,9 +264,10 @@ export async function dispatch(
     if (method === 'GET' && segments[0] === 'api' && segments[1] === 'sessions' && segments[2]) {
       // A Session without a binding is the common case, not an error: the
       // composer actions hide themselves on `null` and must not log a failure
-      // every time the user opens an ordinary conversation.
+      // every time the user opens an ordinary conversation. Those actions are
+      // issue-specific, so an iteration conversation answers `null` as well.
       const binding = await getBindingBySession(service.kvStore, segments[2])
-      return ok(binding ?? null)
+      return ok(binding?.kind === 'issue' ? binding : null)
     }
 
     // The client reports the conversation the host opened when the user moved a

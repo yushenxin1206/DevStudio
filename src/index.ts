@@ -172,18 +172,29 @@ export {
   isWebAppImageRoute,
   isProjectFilePreviewUrl,
 } from './coding/images.js'
-export { getBinding, getBindingBySession, putBinding } from './runs/bindings.js'
+export {
+  getBinding,
+  getBindingBySession,
+  getIterationBinding,
+  putBinding,
+  putIterationBinding,
+} from './runs/bindings.js'
 export { FileKV } from './kv.js'
 export {
   adoptIssueSession,
   applyIssueTitle,
+  applyIterationTitle,
   detachUnusedIssueSessions,
   ensureIssueSession,
+  ensureIterationSession,
   issueSessionTitle,
+  iterationSessionTitle,
   makeContextMessage,
   registerIssueContextOnAgentCreate,
   registerIssuePrompt,
+  registerIterationPrompt,
   renderIssueContext,
+  renderIterationContext,
   SessionRuntime,
 } from './runs/launcher.js'
 export { normalizeComments, normalizeCurrentUser, normalizeIssueDetail, normalizeIssues, normalizeIssueStatuses, normalizeIterations, normalizeProjectMembers, normalizeProjects, normalizeRelations } from './coding/normalize.js'
