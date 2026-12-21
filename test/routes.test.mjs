@@ -227,6 +227,43 @@ test('session route answers null for a conversation without a binding', async ()
   assert.equal(reply.body.data, null)
 })
 
+test('session route answers null for an iteration conversation', async () => {
+  // The composer actions are issue-specific; an iteration binding must not be
+  // handed to them as if it carried an issue code.
+  const binding = {
+    sessionId: 'ds-iteration',
+    team: '',
+    project: 'demo',
+    iterationCode: '2026-07',
+    iterationName: '七月冲刺',
+    updatedAt: Date.now(),
+  }
+  const kvStore = { get: async () => binding, set: async () => {}, delete: async () => {} }
+  const reply = await dispatch(
+    {},
+    makeService({ kvStore }),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/sessions/ds-iteration'),
+  )
+  assert.equal(reply.status, 200)
+  assert.equal(reply.body.data, null)
+})
+
+test('iteration session route rejects a body without an iteration code', async () => {
+  const reply = await dispatch(
+    {},
+    makeService(),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/sessions/iteration', 'POST', { project: 'demo' }),
+  )
+  assert.equal(reply.status, 400)
+  assert.equal(reply.body.error.code, 'INVALID_ARGUMENT')
+})
+
 test('credential status route returns reference metadata without a value', async () => {
   const reply = await dispatch(
     {},

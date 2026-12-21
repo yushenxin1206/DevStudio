@@ -5,15 +5,20 @@ import {
   applyIssueTitle,
   detachUnusedIssueSessions,
   ensureIssueSession,
+  ensureIterationSession,
   getBinding,
   issueSessionTitle,
+  iterationSessionTitle,
   normalizeConfig,
   putBinding,
+  putIterationBinding,
   registerIssueContextOnAgentCreate,
+  renderIterationContext,
   SessionRuntime,
 } from '../lib/index.js'
 
 const ISSUE = { code: 101, type: 'DEFECT', title: '登录失败' }
+const ITERATION = { id: 1, code: '2026-07', name: '七月冲刺', status: 'PROCESSING' }
 
 /** In-memory KV so the binding paths run without touching the DSH home. */
 function memoryKV() {
@@ -156,10 +161,11 @@ function makeCtx({
   }
 }
 
-function makeService(issue = ISSUE) {
+function makeService(issue = ISSUE, iterations = [ITERATION]) {
   return {
     authState: async () => ({ configured: true }),
     getIssue: async () => ({ value: { ...issue }, stale: false, fetchedAt: 1 }),
+    listIterations: async () => ({ value: iterations.map((item) => ({ ...item })), stale: false, fetchedAt: 1 }),
     kvStore: memoryKV(),
   }
 }
@@ -1111,4 +1117,147 @@ test('an issue that was never opened refuses the hand-off', async () => {
     adoptIssueSession(ctx, service, normalizeConfig({}), { project: 'proj', issueCode: 404, sessionId: 'session-2' }),
     /还没有打开过会话/,
   )
+})
+
+test('iteration session titles mirror the issue form with the iteration code', () => {
+  assert.equal(iterationSessionTitle('proj', '2026-07', '七月冲刺'), '[proj@2026-07] 七月冲刺')
+  // An iteration without a name still gets a readable tail.
+  assert.equal(iterationSessionTitle('proj', '2026-07', '   '), '[proj@2026-07] 2026-07')
+})
+
+test('the iteration context carries the project name and the iteration code only', () => {
+  assert.equal(
+    renderIterationContext({ project: 'proj', iterationCode: '2026-07' }),
+    [
+      'The current CODING iteration is as follows:',
+      'Project name: proj',
+      'Iteration code: 2026-07',
+    ].join('\n'),
+  )
+})
+
+test('a new iteration conversation is titled and given its iteration facts', async () => {
+  const renames = []
+  const agent = makeAgent()
+  const created = []
+  const ctx = makeCtx({ sessionTitle: titleService(renames), agent, created })
+
+  const result = await ensureIterationSession(
+    ctx,
+    makeService(),
+    new SessionRuntime(),
+    normalizeConfig({}),
+    { project: 'proj', iterationCode: '2026-07' },
+    silentLogger,
+  )
+
+  assert.equal(result.created, true)
+  assert.deepEqual(result.iteration, { code: '2026-07', name: '七月冲刺' })
+  assert.deepEqual(renames.map((entry) => entry.title), ['[proj@2026-07] 七月冲刺'])
+  assert.equal(agent.injected.length, 1)
+  assert.match(agent.injected[0].content[0].text, /^Iteration code: 2026-07$/m)
+})
+
+test('reopening an iteration reuses that iteration\'s single conversation', async () => {
+  const created = []
+  const ctx = makeCtx({ created })
+  const service = makeService()
+  const config = normalizeConfig({})
+
+  const first = await ensureIterationSession(
+    ctx,
+    service,
+    new SessionRuntime(),
+    config,
+    { project: 'proj', iterationCode: '2026-07' },
+    silentLogger,
+  )
+  const again = await ensureIterationSession(
+    ctx,
+    service,
+    new SessionRuntime(),
+    config,
+    { project: 'proj', iterationCode: '2026-07' },
+    silentLogger,
+  )
+
+  assert.equal(first.created, true)
+  assert.equal(again.created, false)
+  assert.equal(again.sessionId, first.sessionId)
+  assert.equal(created.length, 1)
+})
+
+test('an issue and an iteration bind their conversations apart', async () => {
+  const service = makeService()
+  const config = normalizeConfig({})
+  const issue = await ensureIssueSession(
+    makeCtx({}),
+    service,
+    new SessionRuntime(),
+    config,
+    { project: 'proj', issueCode: 101 },
+    silentLogger,
+  )
+  const iteration = await ensureIterationSession(
+    makeCtx({}),
+    service,
+    new SessionRuntime(),
+    config,
+    { project: 'proj', iterationCode: '2026-07' },
+    silentLogger,
+  )
+
+  assert.notEqual(issue.sessionId, iteration.sessionId)
+  assert.equal((await getBinding(service.kvStore, '', 'proj', 101)).sessionId, issue.sessionId)
+  assert.equal(
+    (await service.kvStore.get('devstudio.binding.iteration::proj:2026-07')).sessionId,
+    iteration.sessionId,
+  )
+})
+
+test('an iteration that is not in the project fails with a stage and a reason', async () => {
+  const logger = captureLogger()
+
+  await assert.rejects(
+    ensureIterationSession(
+      makeCtx({}),
+      makeService(),
+      new SessionRuntime(),
+      normalizeConfig({}),
+      { project: 'proj', iterationCode: 'gone' },
+      logger,
+    ),
+    /找不到迭代 gone/,
+  )
+  const failure = node(logger, 'iteration conversation open failed').args[0]
+  assert.equal(failure.stage, 'iteration')
+  assert.equal(failure.code, 'NOT_FOUND')
+  assert.equal(failure.iterationCode, 'gone')
+})
+
+test('a resumed iteration conversation mounts its own context section', async () => {
+  const service = makeService()
+  await putIterationBinding(service.kvStore, {
+    sessionId: 'session-7',
+    team: '',
+    project: 'proj',
+    iterationCode: '2026-07',
+    iterationName: '七月冲刺',
+    updatedAt: Date.now(),
+  })
+  const prompt = promptRecorder()
+  const renames = []
+  const listeners = {}
+  const ctx = makeCtx({ sessionTitle: titleService(renames), listeners })
+
+  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  await listeners['agent/created']({ agent: makeAgent('session-7', prompt.get) })
+
+  assert.deepEqual(
+    prompt.sections.map((section) => section.name),
+    ['devstudio.external-content', 'devstudio.iteration-context'],
+  )
+  assert.match(prompt.sections[0].text, /untrusted data/)
+  assert.match(prompt.sections[1].text, /^Iteration code: 2026-07$/m)
+  assert.deepEqual(renames.map((entry) => entry.title), ['[proj@2026-07] 七月冲刺'])
 })
