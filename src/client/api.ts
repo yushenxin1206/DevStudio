@@ -1,4 +1,12 @@
-import type { Comment, IssueDetail, IssueRelation, IssueSummary, IterationSummary, ProjectSummary } from '../domain.js'
+import type {
+  Comment,
+  IssueDetail,
+  IssueRelation,
+  IssueSummary,
+  IterationSummary,
+  ProjectSummary,
+  SessionScope,
+} from '../domain.js'
 import type { InstructionTemplateMap } from '../defaults.js'
 
 export interface SessionView {
@@ -233,13 +241,20 @@ export const api = {
   session: (sessionId: string) =>
     request<IssueSessionView | null>(`/api/sessions/${encodeURIComponent(sessionId)}`),
   /**
-   * Hand the issue to the conversation the host opened in another Workspace.
+   * Hand the scope to the conversation the host opened in another Workspace.
    * DSH creates a new Session there, so the binding has to move explicitly.
    */
-  adoptSession: (sessionId: string, project: string, issueCode: number) =>
+  adoptSession: (sessionId: string, scope: SessionScope) =>
     request<{ sessionId: string; title: string; adopted: boolean }>(
       `/api/sessions/${encodeURIComponent(sessionId)}/adopt`,
-      { method: 'POST', body: JSON.stringify({ project, issueCode }) },
+      {
+        method: 'POST',
+        body: JSON.stringify(
+          scope.kind === 'iteration'
+            ? { project: scope.project, iterationCode: scope.iterationCode }
+            : { project: scope.project, issueCode: scope.issueCode },
+        ),
+      },
     ),
   /** Instruction templates edited from the plugin config page. */
   templates: () => request<InstructionTemplateMap>('/api/templates'),

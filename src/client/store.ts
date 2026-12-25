@@ -715,14 +715,15 @@ export async function openConversation(): Promise<{ sessionId: string; title: st
 /**
  * Create or reuse the iteration's single conversation. The review panel has no
  * per-entry error surface for this action, so a failure is reported as a toast
- * where the button was clicked.
+ * where the button was clicked. The name comes back with it: a Workspace switch
+ * asks the person whether to continue this iteration, and the prompt names it.
  */
-export async function openIterationConversation(): Promise<{ sessionId: string } | undefined> {
+export async function openIterationConversation(): Promise<{ sessionId: string; title: string } | undefined> {
   if (!state.project || !state.iteration) return undefined
   set({ opening: true })
   try {
     const result = await api.openIterationSession(state.project, state.iteration)
-    return { sessionId: result.data.sessionId }
+    return { sessionId: result.data.sessionId, title: result.data.iteration.name }
   } catch (error) {
     notify(error instanceof ApiError ? error.message : String((error as Error)?.message ?? error))
     return undefined

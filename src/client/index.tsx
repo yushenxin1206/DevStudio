@@ -1,7 +1,7 @@
 import { ConfigPage } from './ConfigPage.js'
 import type { ConfigFormLike, PathOp, SettingsWriteResult } from './ConfigPage.js'
 import { dropUsedHandoff, noteMainSessionChange } from './handoff.js'
-import { IssueHandoff } from './IssueHandoff.js'
+import { SessionHandoff } from './SessionHandoff.js'
 import { IssueLink } from './IssueLink.js'
 import { IssueTemplates } from './IssueTemplates.js'
 import { registerIssuePanelSelector } from './reveal.js'
@@ -64,7 +64,7 @@ export function apply(ctx: any): void {
         id: 'devstudio-handoff',
         order: 20,
       },
-      IssueHandoff,
+      SessionHandoff,
     )
     yield ctx.slots.register(
       {
@@ -115,11 +115,11 @@ export function apply(ctx: any): void {
   // Deactivating or uninstalling the plugin must not leave the last pick
   // behind. Quitting the app already clears it: the memory is session-scoped.
   ctx.effect(() => () => clearSelectionMemory(), 'devstudio: selection memory')
-  // A Workspace switch opens a *different* Session, so the issue can only be
+  // A Workspace switch opens a *different* Session, so the scope can only be
   // carried over by asking the person to accept it. This watcher records the
   // blank conversation the switch opened; it never selects, renames or adopts
   // anything by itself.
-  ctx.effect(() => followIssueHandoff(ctx), 'devstudio: issue conversation handoff')
+  ctx.effect(() => followScopeHandoff(ctx), 'devstudio: scope conversation handoff')
   ctx.effect(
     () =>
       ctx.configForms.whileServed([CONFIG_NAMESPACE], () =>
@@ -146,18 +146,18 @@ const OPEN_SESSION_RETRY_MS = 250
  * Picking another Workspace in the hero does not move the conversation: the
  * host resolves a blank member of that Workspace or asks for a new Session,
  * and the Session this plugin opened stays where it was. Nothing in the Host
- * says whether that pick meant "continue this issue there" or "start something
+ * says whether that pick meant "continue this scope there" or "start something
  * new", and the plugin must not guess — so this watcher only records *that* a
- * blank conversation replaced the issue's own, and the composer action
- * `IssueHandoff` asks the person to confirm.
+ * blank conversation replaced the scope's own, and the composer action
+ * `SessionHandoff` asks the person to confirm.
  *
- * A conversation that started a turn stops the offer: the issue belongs to a
+ * A conversation that started a turn stops the offer: the scope belongs to a
  * pre-send hand-off only. Host-native conversations are never touched; the
  * action is rendered inside their composer and does nothing until clicked.
  * @returns the disposer of both subscriptions; undefined when this client
  *   exposes no main-Session source.
  */
-function followIssueHandoff(ctx: any): (() => void) | undefined {
+function followScopeHandoff(ctx: any): (() => void) | undefined {
   const current = ctx.get?.('uiSession')?.adapter?.current
   if (typeof current?.getSnapshot !== 'function' || typeof current.subscribe !== 'function') return undefined
   const list = ctx.get?.('sessions')?.list

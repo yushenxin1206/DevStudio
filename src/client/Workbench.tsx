@@ -4,7 +4,7 @@ import { ChatIcon, RefreshIcon } from './Icons.js'
 import { IssueDetail } from './IssueDetail.js'
 import { IssueList } from './IssueList.js'
 import { formatIterationLabel } from './presentation.js'
-import { rememberIssueHandoff } from './handoff.js'
+import { rememberScopeHandoff } from './handoff.js'
 import { subscribeIssueReveal } from './reveal.js'
 import { ScopePane } from './ScopePane.js'
 import {
@@ -129,10 +129,9 @@ export function Workbench({ openSession }: WorkbenchProps) {
       // the chat's hero starts a *different* Session, and this is how the issue
       // follows the user to it.
       if (state.project && state.issueCode) {
-        rememberIssueHandoff({
+        rememberScopeHandoff({
           sessionId: opened.sessionId,
-          project: state.project,
-          issueCode: state.issueCode,
+          scope: { kind: 'issue', project: state.project, issueCode: state.issueCode },
           title: opened.title,
         })
       }
@@ -143,16 +142,24 @@ export function Workbench({ openSession }: WorkbenchProps) {
     }
   }
 
-  // An iteration conversation is not handed off across Workspaces: it carries a
-  // scope, not one issue, so there is nothing to re-adopt in another chat.
+  // Iteration conversations follow the same hand-off as issues: the scope is
+  // what moves, so the Workspace-switch prompt and the adopted binding are the
+  // same records.
   const onOpenIterationConversation = async () => {
     if (iterationOpening) return
     setIterationOpening(true)
     try {
+      const project = state.project
+      const iteration = state.iteration
       const opened = await openIterationConversation()
-      if (!opened) return
+      if (!opened || !project || !iteration) return
       try {
         await openSession(opened.sessionId)
+        rememberScopeHandoff({
+          sessionId: opened.sessionId,
+          scope: { kind: 'iteration', project, iterationCode: iteration },
+          title: opened.title,
+        })
       } catch (error) {
         // This entry sits in the top bar, outside the detail pane's error row.
         reportOpenFailure(error, 'toast')
