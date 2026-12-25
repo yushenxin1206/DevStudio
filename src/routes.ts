@@ -1,10 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Config } from './config.js'
-import type { IssueQuery } from './domain.js'
+import type { IssueQuery, SessionScope } from './domain.js'
 import { CodingError, toErrorPayload } from './coding/errors.js'
 import type { Logger } from './logging.js'
 import { getBindingBySession } from './runs/bindings.js'
-import { ensureIssueSession, ensureIterationSession, adoptIssueSession, type SessionRuntime } from './runs/launcher.js'
+import { ensureIssueSession, ensureIterationSession, adoptSession, type SessionRuntime } from './runs/launcher.js'
 import type { CodingService } from './service.js'
 import { SkillOperationError } from './skills.js'
 import type { BundledSkillCatalog, SkillUploadFile, SkillUploadPolicy } from './skills.js'
@@ -253,11 +253,14 @@ export async function dispatch(
     if (method === 'POST' && path === '/api/sessions') {
       const body = await readJson(req)
       const project = requireString(body.project, 'project')
-      const issueCode = Number(body.issueCode)
-      if (!Number.isFinite(issueCode) || issueCode <= 0) {
-        throw new CodingError('INVALID_ARGUMENT', 'issueCode 无效')
-      }
-      const result = await ensureIssueSession(ctx, service, runtime, config, { project, issueCode }, logger)
+      const result = await ensureIssueSession(
+        ctx,
+        service,
+        runtime,
+        config,
+        { project, issueCode: requireIssueCode(body.issueCode) },
+        logger,
+      )
       return ok(result)
     }
 
@@ -271,8 +274,9 @@ export async function dispatch(
     }
 
     // The client reports the conversation the host opened when the user moved a
-    // still-blank issue conversation to another Workspace; DSH creates a new
-    // Session there, so the issue has to be handed over explicitly.
+    // still-blank scope conversation to another Workspace; DSH creates a new
+    // Session there, so the binding has to be handed over explicitly. The body
+    // names the scope: an issue code or an iteration code.
     if (
       method === 'POST' &&
       segments[0] === 'api' &&
@@ -283,11 +287,11 @@ export async function dispatch(
     ) {
       const body = await readJson(req)
       const project = requireString(body.project, 'project')
-      const issueCode = Number(body.issueCode)
-      if (!Number.isFinite(issueCode) || issueCode <= 0) {
-        throw new CodingError('INVALID_ARGUMENT', 'issueCode 无效')
-      }
-      return ok(await adoptIssueSession(ctx, service, config, { project, issueCode, sessionId: segments[2] }, logger))
+      const iterationCode = typeof body.iterationCode === 'string' ? body.iterationCode.trim() : ''
+      const scope: SessionScope = iterationCode
+        ? { kind: 'iteration', project, iterationCode }
+        : { kind: 'issue', project, issueCode: requireIssueCode(body.issueCode) }
+      return ok(await adoptSession(ctx, service, config, { scope, sessionId: segments[2] }, logger))
     }
 
     return notFound()
@@ -351,6 +355,15 @@ function requireString(value: unknown, field: string): string {
     throw new CodingError('INVALID_ARGUMENT', `${field} 必填`)
   }
   return value
+}
+
+/** CODING issue codes are positive integers; anything else is a client bug. */
+function requireIssueCode(value: unknown): number {
+  const issueCode = Number(value)
+  if (!Number.isFinite(issueCode) || issueCode <= 0) {
+    throw new CodingError('INVALID_ARGUMENT', 'issueCode 无效')
+  }
+  return issueCode
 }
 
 async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {

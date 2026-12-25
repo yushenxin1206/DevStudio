@@ -119,6 +119,16 @@ export interface IssueBinding {
   updatedAt: number
 }
 
+/**
+ * What one conversation is opened for: a single issue, or a whole iteration.
+ * Everything that must behave the same for both — the binding, the title, the
+ * prompt section and the Workspace hand-off — is keyed by this union instead of
+ * by a second code path.
+ */
+export type SessionScope =
+  | { readonly kind: 'issue'; readonly project: string; readonly issueCode: number }
+  | { readonly kind: 'iteration'; readonly project: string; readonly iterationCode: string }
+
 /** One iteration owns exactly one long-lived conversation. */
 export interface IterationBinding {
   sessionId: string

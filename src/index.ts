@@ -3,7 +3,7 @@ import { createFileSink, createLogger } from './logging.js'
 import { profileHome, resolveLogDir } from './paths.js'
 import { CodingService, registerWriteCacheInvalidation } from './service.js'
 import { registerRoutes } from './routes.js'
-import { detachUnusedIssueSessions, registerIssueContextOnAgentCreate, SessionRuntime } from './runs/launcher.js'
+import { detachUnusedScopeSessions, registerScopeContextOnAgentCreate, SessionRuntime } from './runs/launcher.js'
 import { registerOpenApiApproval } from './tools/openapi-approval.js'
 import { registerOpenApiAudit } from './tools/openapi-audit.js'
 import { registerOpenApiTool } from './tools/openapi.js'
@@ -92,11 +92,11 @@ export function apply(ctx: any, rawConfig: unknown): void {
   registerOpenApiApproval(ctx, service)
   registerOpenApiAudit(ctx)
   registerWriteCacheInvalidation(ctx, service)
-  registerIssueContextOnAgentCreate(ctx, service, logger)
+  registerScopeContextOnAgentCreate(ctx, service, logger)
   // Conversations opened before membership became deferred still sit in their
   // Workspace as blank members, which the host reuses for "New Session". Undo
-  // that join for every unused issue conversation; the first turn rejoins.
-  detachUnusedIssueSessions(ctx, service, logger)
+  // that join for every unused scope conversation; the first turn rejoins.
+  detachUnusedScopeSessions(ctx, service, logger)
 
   logger.info(`plugin loaded v${config.version} (gateway=${redactGateway(config.coding.gateway)})`)
 }
@@ -176,21 +176,23 @@ export {
   getBinding,
   getBindingBySession,
   getIterationBinding,
+  getScopeBinding,
   putBinding,
   putIterationBinding,
+  putScopeBinding,
 } from './runs/bindings.js'
 export { FileKV } from './kv.js'
 export {
-  adoptIssueSession,
+  adoptSession,
   applyIssueTitle,
   applyIterationTitle,
-  detachUnusedIssueSessions,
+  detachUnusedScopeSessions,
   ensureIssueSession,
   ensureIterationSession,
   issueSessionTitle,
   iterationSessionTitle,
   makeContextMessage,
-  registerIssueContextOnAgentCreate,
+  registerScopeContextOnAgentCreate,
   registerIssuePrompt,
   registerIterationPrompt,
   renderIssueContext,
