@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  adoptIssueSession,
+  adoptSession,
   applyIssueTitle,
-  detachUnusedIssueSessions,
+  detachUnusedScopeSessions,
   ensureIssueSession,
   ensureIterationSession,
   getBinding,
@@ -12,7 +12,7 @@ import {
   normalizeConfig,
   putBinding,
   putIterationBinding,
-  registerIssueContextOnAgentCreate,
+  registerScopeContextOnAgentCreate,
   renderIterationContext,
   SessionRuntime,
 } from '../lib/index.js'
@@ -271,7 +271,7 @@ test('a new issue conversation keeps the host directory but joins its workspace 
   // reuses for an unrelated "New Session".
   assert.deepEqual(workspace.attached, [])
 
-  registerIssueContextOnAgentCreate(ctx, service, captureLogger())
+  registerScopeContextOnAgentCreate(ctx, service, captureLogger())
   const session = { id: result.sessionId, header: { cwd: workspace.path } }
   await listeners['session/event'](session, { type: 'turn/start' })
   assert.deepEqual(workspace.attached, [result.sessionId])
@@ -318,7 +318,7 @@ test('a first turn in a conversation without a binding joins nothing', async () 
   const listeners = {}
   const ctx = makeCtx({ workspace, listeners })
 
-  registerIssueContextOnAgentCreate(ctx, makeService(), silentLogger)
+  registerScopeContextOnAgentCreate(ctx, makeService(), silentLogger)
   await listeners['session/event'](
     { id: 'session-other', header: { cwd: workspace.path } },
     { type: 'turn/start' },
@@ -347,7 +347,7 @@ test('a rejected workspace join keeps the binding and only logs', async () => {
     logger,
   )
 
-  registerIssueContextOnAgentCreate(ctx, service, logger)
+  registerScopeContextOnAgentCreate(ctx, service, logger)
   await listeners['session/event'](
     { id: result.sessionId, header: { cwd: workspace.path } },
     { type: 'turn/start' },
@@ -385,7 +385,7 @@ test('an unused issue conversation leaves its workspace at load, then rejoins on
     sessions: { get: (id) => (id === unused.id ? unused : undefined) },
   })
 
-  detachUnusedIssueSessions(ctx, service, logger)
+  detachUnusedScopeSessions(ctx, service, logger)
   await waitFor(() => workspace.detached.length === 1)
 
   assert.deepEqual(workspace.detached, ['session-1'])
@@ -398,7 +398,7 @@ test('an unused issue conversation leaves its workspace at load, then rejoins on
   assert.equal((await getBinding(service.kvStore, '', 'proj', 101)).sessionId, 'session-1')
 
   // The first turn joins it again, exactly like a conversation created today.
-  registerIssueContextOnAgentCreate(ctx, service, logger)
+  registerScopeContextOnAgentCreate(ctx, service, logger)
   await listeners['session/event'](
     { id: 'session-1', header: { cwd: workspace.path } },
     { type: 'turn/start' },
@@ -424,7 +424,7 @@ test('a used issue conversation keeps its workspace membership at load', async (
   const logger = captureLogger()
   const ctx = makeCtx({ workspace, sessions: { get: (id) => (id === used.id ? used : undefined) } })
 
-  detachUnusedIssueSessions(ctx, service, logger)
+  detachUnusedScopeSessions(ctx, service, logger)
   // The sweep must finish without touching the used conversation.
   await new Promise((resolve) => setTimeout(resolve, 50))
 
@@ -439,7 +439,7 @@ test('a blank conversation without a binding keeps its workspace membership at l
   const logger = captureLogger()
   const ctx = makeCtx({ workspace, sessions: { get: (id) => (id === unused.id ? unused : undefined) } })
 
-  detachUnusedIssueSessions(ctx, makeService(), logger)
+  detachUnusedScopeSessions(ctx, makeService(), logger)
   await new Promise((resolve) => setTimeout(resolve, 50))
 
   assert.deepEqual(workspace.detached, [])
@@ -462,7 +462,7 @@ test('a conversation whose log cannot be inspected keeps its workspace membershi
   // No live Agent and no session-query service: blankness is unknown.
   const logger = captureLogger()
 
-  detachUnusedIssueSessions(makeCtx({ workspace }), service, logger)
+  detachUnusedScopeSessions(makeCtx({ workspace }), service, logger)
   await new Promise((resolve) => setTimeout(resolve, 50))
 
   assert.deepEqual(workspace.detached, [])
@@ -494,7 +494,7 @@ test('the stored log decides blankness when no Agent is live', async () => {
   }
   const logger = captureLogger()
 
-  detachUnusedIssueSessions(makeCtx({ workspace, sessionQuery }), service, logger)
+  detachUnusedScopeSessions(makeCtx({ workspace, sessionQuery }), service, logger)
   await waitFor(() => workspace.detached.length === 1)
 
   assert.deepEqual(workspace.detached, ['session-blank'])
@@ -527,7 +527,7 @@ test('a rejected detach is only logged and never fails the load', async () => {
   const logger = captureLogger()
 
   assert.doesNotThrow(() =>
-    detachUnusedIssueSessions(
+    detachUnusedScopeSessions(
       makeCtx({ workspace, sessions: { get: (id) => (id === unused.id ? unused : undefined) } }),
       service,
       logger,
@@ -606,7 +606,7 @@ test('a resumed bound conversation is retitled from its binding', async () => {
     },
   }
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   await listeners['agent/created']({ agent: makeAgent('session-9') })
 
   assert.deepEqual(renames.map((entry) => entry.title), ['[proj#217] 验收标准'])
@@ -627,7 +627,7 @@ test('a bound conversation mounts the untrusted-content notice with the issue fa
   const listeners = {}
   const ctx = makeCtx({ listeners })
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   await listeners['agent/created']({ agent: makeAgent('session-1', prompt.get) })
 
   assert.deepEqual(
@@ -644,7 +644,7 @@ test('a conversation without an issue binding mounts no DevStudio prompt', async
   const listeners = {}
   const ctx = makeCtx({ listeners })
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   await listeners['agent/created']({ agent: makeAgent('unbound-session', prompt.get) })
 
   assert.deepEqual(prompt.sections, [])
@@ -676,7 +676,7 @@ test('moving a bound conversation to another workspace restores its issue title'
     sessions: { get: (id) => (id === session.id ? session : undefined) },
   })
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   await listeners['session/event'](session, { type: 'workspace-root/change', data: { cwd: '/tmp/other-workspace' } })
 
   assert.deepEqual(titles.renames, [{ session, title: '[proj#101] 登录失败' }])
@@ -693,7 +693,7 @@ test('an automatic title after the move never replaces the issue title', async (
     sessions: { get: (id) => (id === session.id ? session : undefined) },
   })
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   // The host's title provider generates from the first message after a move.
   titles.lose(session, '登录失败', 'provider')
   await listeners['session/event'](session, { type: 'session/title', data: { source: { kind: 'provider' } } })
@@ -712,7 +712,7 @@ test('the first message after a move converges on the issue title', async () => 
     sessions: { get: (id) => (id === session.id ? session : undefined) },
   })
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   titles.lose(session, '登录失败', 'fallback')
   await listeners['session/event'](session, { type: 'user/message', data: { source: { kind: 'user' } } })
 
@@ -727,7 +727,7 @@ test('a prompt with the correct title is left alone', async () => {
   const listeners = {}
   const ctx = makeCtx({ sessionTitle: titles, listeners })
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   await listeners['session/event'](session, { type: 'user/message', data: { source: { kind: 'user' } } })
 
   assert.deepEqual(titles.renames, [])
@@ -740,7 +740,7 @@ test('an explicit user rename is not fought by the bound title', async () => {
   const listeners = {}
   const ctx = makeCtx({ sessionTitle: titles, listeners })
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   titles.lose(session, '我的名字', 'user')
   await listeners['session/event'](session, { type: 'session/title', data: { source: { kind: 'user' } } })
 
@@ -768,7 +768,7 @@ test('a rebuilt agent retitles the exact live session, not a stale one', async (
     updatedAt: Date.now(),
   })
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   await listeners['agent/created']({ agent: stale })
 
   assert.deepEqual(titles.renames, [{ session: liveSession, title: '[proj#217] 验收标准' }])
@@ -786,7 +786,7 @@ test('a move that kept the issue title does not append a duplicate', async () =>
     sessions: { get: (id) => (id === session.id ? session : undefined) },
   })
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   await listeners['session/event'](session, { type: 'workspace-root/change', data: { cwd: '/tmp/other-workspace' } })
 
   assert.deepEqual(titles.renames, [])
@@ -959,11 +959,11 @@ test('a workspace switch inside a blank issue conversation hands the issue to th
     live: makeAgent('session-2', prompt.get),
   })
 
-  const result = await adoptIssueSession(
+  const result = await adoptSession(
     ctx,
     service,
     normalizeConfig({}),
-    { project: 'proj', issueCode: 101, sessionId: 'session-2' },
+    { scope: { kind: 'issue', project: 'proj', issueCode: 101 }, sessionId: 'session-2' },
     silentLogger,
   )
 
@@ -998,11 +998,11 @@ test('a hand-off joins the target conversation to the workspace it now lives in'
     live: makeAgent('session-2', promptRecorder().get),
   })
 
-  const result = await adoptIssueSession(
+  const result = await adoptSession(
     ctx,
     service,
     normalizeConfig({}),
-    { project: 'proj', issueCode: 101, sessionId: 'session-2' },
+    { scope: { kind: 'issue', project: 'proj', issueCode: 101 }, sessionId: 'session-2' },
     silentLogger,
   )
 
@@ -1019,11 +1019,11 @@ test('a conversation that already started is never adopted for an issue', async 
   const ctx = makeCtx({ sessions: { get: (id) => (id === used.id ? used : undefined) } })
 
   await assert.rejects(
-    adoptIssueSession(
+    adoptSession(
       ctx,
       service,
       normalizeConfig({}),
-      { project: 'proj', issueCode: 101, sessionId: 'session-3' },
+      { scope: { kind: 'issue', project: 'proj', issueCode: 101 }, sessionId: 'session-3' },
       silentLogger,
     ),
     /已有内容/,
@@ -1044,11 +1044,11 @@ test('freshness reads the turn boundary, not the log offset', async () => {
     sessions: { get: (id) => (id === renamed.id ? renamed : undefined) },
   })
 
-  const result = await adoptIssueSession(
+  const result = await adoptSession(
     ctx,
     service,
     normalizeConfig({}),
-    { project: 'proj', issueCode: 101, sessionId: 'session-4' },
+    { scope: { kind: 'issue', project: 'proj', issueCode: 101 }, sessionId: 'session-4' },
     silentLogger,
   )
 
@@ -1062,11 +1062,11 @@ test('a conversation whose log cannot be inspected is never adopted', async () =
   const ctx = makeCtx({ sessions: { get: (id) => (id === opaque.id ? opaque : undefined) } })
 
   await assert.rejects(
-    adoptIssueSession(
+    adoptSession(
       ctx,
       service,
       normalizeConfig({}),
-      { project: 'proj', issueCode: 101, sessionId: 'session-5' },
+      { scope: { kind: 'issue', project: 'proj', issueCode: 101 }, sessionId: 'session-5' },
       silentLogger,
     ),
     /已有内容/,
@@ -1079,11 +1079,11 @@ test('a session this host has not opened cannot take the issue over', async () =
   const ctx = makeCtx({})
 
   await assert.rejects(
-    adoptIssueSession(
+    adoptSession(
       ctx,
       service,
       normalizeConfig({}),
-      { project: 'proj', issueCode: 101, sessionId: 'session-missing' },
+      { scope: { kind: 'issue', project: 'proj', issueCode: 101 }, sessionId: 'session-missing' },
       silentLogger,
     ),
     /没有在 DSH 中打开/,
@@ -1096,11 +1096,11 @@ test('an issue already bound to that conversation needs no hand-off', async () =
   const titles = trackingTitleService()
   const ctx = makeCtx({ sessionTitle: titles })
 
-  const result = await adoptIssueSession(
+  const result = await adoptSession(
     ctx,
     service,
     normalizeConfig({}),
-    { project: 'proj', issueCode: 101, sessionId: 'session-1' },
+    { scope: { kind: 'issue', project: 'proj', issueCode: 101 }, sessionId: 'session-1' },
     silentLogger,
   )
 
@@ -1114,7 +1114,7 @@ test('an issue that was never opened refuses the hand-off', async () => {
   const ctx = makeCtx({})
 
   await assert.rejects(
-    adoptIssueSession(ctx, service, normalizeConfig({}), { project: 'proj', issueCode: 404, sessionId: 'session-2' }),
+    adoptSession(ctx, service, normalizeConfig({}), { scope: { kind: 'issue', project: 'proj', issueCode: 404 }, sessionId: 'session-2' }),
     /还没有打开过会话/,
   )
 })
@@ -1250,7 +1250,7 @@ test('a resumed iteration conversation mounts its own context section', async ()
   const listeners = {}
   const ctx = makeCtx({ sessionTitle: titleService(renames), listeners })
 
-  registerIssueContextOnAgentCreate(ctx, service, silentLogger)
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
   await listeners['agent/created']({ agent: makeAgent('session-7', prompt.get) })
 
   assert.deepEqual(
@@ -1260,4 +1260,107 @@ test('a resumed iteration conversation mounts its own context section', async ()
   assert.match(prompt.sections[0].text, /untrusted data/)
   assert.match(prompt.sections[1].text, /^Iteration code: 2026-07$/m)
   assert.deepEqual(renames.map((entry) => entry.title), ['[proj@2026-07] 七月冲刺'])
+})
+
+test('a workspace switch inside a blank iteration conversation hands the iteration over', async () => {
+  const service = makeService()
+  await putIterationBinding(service.kvStore, {
+    sessionId: 'session-iter',
+    team: '',
+    project: 'proj',
+    iterationCode: '2026-07',
+    iterationName: '七月冲刺',
+    updatedAt: Date.now(),
+  })
+  // What the host opens in the other Workspace: a brand-new blank Session.
+  const fresh = liveSession('session-2', '/tmp/other-workspace', [{ type: 'session/title' }])
+  const titles = trackingTitleService()
+  const prompt = promptRecorder()
+  const ctx = makeCtx({
+    sessionTitle: titles,
+    sessions: { get: (id) => (id === fresh.id ? fresh : undefined) },
+    live: makeAgent('session-2', prompt.get),
+  })
+
+  const result = await adoptSession(
+    ctx,
+    service,
+    normalizeConfig({}),
+    { scope: { kind: 'iteration', project: 'proj', iterationCode: '2026-07' }, sessionId: 'session-2' },
+    silentLogger,
+  )
+
+  assert.equal(result.adopted, true)
+  assert.equal(result.title, '[proj@2026-07] 七月冲刺')
+  // The conversation that continues carries the iteration name …
+  assert.deepEqual(titles.renames, [{ session: fresh, title: '[proj@2026-07] 七月冲刺' }])
+  // … and the iteration facts plus the untrusted-content notice.
+  assert.deepEqual(
+    prompt.sections.map((section) => section.name),
+    ['devstudio.external-content', 'devstudio.iteration-context'],
+  )
+  assert.match(prompt.sections[1].text, /^Iteration code: 2026-07$/m)
+  // The binding moved; the Session left behind stops answering as the iteration.
+  assert.equal(
+    (await service.kvStore.get('devstudio.binding.iteration::proj:2026-07')).sessionId,
+    'session-2',
+  )
+  assert.equal(await service.kvStore.get('devstudio.binding.session:session-iter'), undefined)
+})
+
+test('a conversation that already started is never adopted for an iteration', async () => {
+  const service = makeService()
+  await putIterationBinding(service.kvStore, {
+    sessionId: 'session-iter',
+    team: '',
+    project: 'proj',
+    iterationCode: '2026-07',
+    iterationName: '七月冲刺',
+    updatedAt: Date.now(),
+  })
+  const used = talkedSession('session-3', '/tmp/other-workspace')
+  const ctx = makeCtx({ sessions: { get: (id) => (id === used.id ? used : undefined) } })
+
+  await assert.rejects(
+    adoptSession(
+      ctx,
+      service,
+      normalizeConfig({}),
+      { scope: { kind: 'iteration', project: 'proj', iterationCode: '2026-07' }, sessionId: 'session-3' },
+      silentLogger,
+    ),
+    /已有内容/,
+  )
+  assert.equal(
+    (await service.kvStore.get('devstudio.binding.iteration::proj:2026-07')).sessionId,
+    'session-iter',
+  )
+})
+
+test('a conversation the iteration was never handed to keeps no iteration content', async () => {
+  // Ignoring the prompt is the absence of an adopt: the blank the switch opened
+  // has no binding, so a resumed agent mounts no section and gets no title.
+  const service = makeService()
+  await putIterationBinding(service.kvStore, {
+    sessionId: 'session-iter',
+    team: '',
+    project: 'proj',
+    iterationCode: '2026-07',
+    iterationName: '七月冲刺',
+    updatedAt: Date.now(),
+  })
+  const prompt = promptRecorder()
+  const renames = []
+  const listeners = {}
+  const ctx = makeCtx({ sessionTitle: titleService(renames), listeners })
+
+  registerScopeContextOnAgentCreate(ctx, service, silentLogger)
+  await listeners['agent/created']({ agent: makeAgent('new-blank', prompt.get) })
+
+  assert.deepEqual(prompt.sections, [])
+  assert.deepEqual(renames, [])
+  assert.equal(
+    (await service.kvStore.get('devstudio.binding.iteration::proj:2026-07')).sessionId,
+    'session-iter',
+  )
 })

@@ -264,6 +264,42 @@ test('iteration session route rejects a body without an iteration code', async (
   assert.equal(reply.body.error.code, 'INVALID_ARGUMENT')
 })
 
+test('adopt route reads the scope the body names', async () => {
+  // An untreated conversation has no binding for either scope: the route must
+  // reach the shared adopt path and answer with its own refusal.
+  const iteration = await dispatch(
+    {},
+    makeService(),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/sessions/ds-target/adopt', 'POST', { project: 'demo', iterationCode: '2026-07' }),
+  )
+  assert.equal(iteration.status, 404)
+  assert.equal(iteration.body.error.code, 'NOT_FOUND')
+
+  const issue = await dispatch(
+    {},
+    makeService(),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/sessions/ds-target/adopt', 'POST', { project: 'demo', issueCode: 7 }),
+  )
+  assert.equal(issue.status, 404)
+
+  const invalid = await dispatch(
+    {},
+    makeService(),
+    {},
+    config,
+    logger,
+    makeReq('/devstudio/api/sessions/ds-target/adopt', 'POST', { project: 'demo' }),
+  )
+  assert.equal(invalid.status, 400)
+  assert.equal(invalid.body.error.code, 'INVALID_ARGUMENT')
+})
+
 test('credential status route returns reference metadata without a value', async () => {
   const reply = await dispatch(
     {},
